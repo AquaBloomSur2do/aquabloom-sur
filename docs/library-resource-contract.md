@@ -46,6 +46,35 @@ publicación de versiones de Dataset. La regla se mantiene aunque
 `type` tenga el valor `dataset`: publicar el recurso no publica ni modifica
 ningún dataset.
 
-Este contrato define la regla para el flujo futuro de biblioteca. Actualmente
-no hay un endpoint de biblioteca en `apps/api`; por tanto, esta tarea no
-implementa ni valida en runtime una operación de publicación.
+## Auditoría de publicación de versión
+
+`POST /api/v1/library/versions/{version_id}/publish` publica únicamente una
+versión en estado `approved` y requiere una membresía activa `org_admin` en la
+organización propietaria. La respuesta y el evento usan el UUID `sub` del JWT
+como actor; el evento registra `action: publish`, `resource_type:
+library_resource_version`, el UUID de versión, la organización y `event_date`
+UTC. `metadata` contiene exclusivamente el número de versión.
+
+El evento se escribe en `public.audit_events`, cuya fecha es `event_date` y
+cuyo registro es inmutable ante `UPDATE`. No se copian título, atribución,
+fuente, licencia, cuerpo/archivo, tokens ni otros datos de la versión al evento.
+La implementación solo consulta los identificadores, estado y número de
+versión necesarios.
+
+Limitaciones del esquema/flujo actual:
+
+- `library.resource_versions` no tiene `published_at`; la fecha de publicación
+  se conserva en `audit_events.event_date`.
+- La tabla de auditoría y la transición de estado se escriben en dos llamadas
+  PostgREST, no en una transacción. Si falla la inserción de auditoría después
+  de publicar, la API responde `500` explícitamente, pero el estado permanece
+  `published` y el evento no queda garantizado.
+- La migración de biblioteca concede acceso a `service_role`, pero el esquema
+  `library` debe estar habilitado en los esquemas expuestos por la API REST de
+  Supabase para que PostgREST lo resuelva.
+- La migración `008_create_audit_events_table.sql` no declara un `GRANT` explícito
+  para `service_role`; el despliegue debe confirmar que sus permisos efectivos
+  permiten insertar eventos. Si no, el endpoint devuelve `500` tras publicar.
+- El logger general de la API usa el nombre `audit_logs` y suprime fallos; este
+  flujo escribe directamente a `audit_events` para usar la tabla definida por
+  migración y no ocultar errores de auditoría.
