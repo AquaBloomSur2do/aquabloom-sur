@@ -81,3 +81,13 @@ Cada versión se consulta individualmente con
 `GET /api/v1/library/resources/{resource_id}/versions/{version_id}`. Cualquier
 miembro activo de la organización propietaria puede consultar sus datos de
 atribución y estado, sin alterar las versiones anteriores.
+
+## Listado autorizado de recursos (S3-32)
+
+`GET /api/v1/library/resources` requiere un JWT y una membresía activa indicada
+por `X-Organization-ID`. Devuelve los recursos de esa organización, incluso
+los privados y con versiones en borrador, y los recursos públicos de otras
+organizaciones solo si tienen una versión `published`. Para recursos propios
+selecciona la versión más reciente; para recursos públicos ajenos devuelve la
+versión publicada más reciente. No incluye borradores ni recursos privados de
+otras organizaciones. Los filtros y la paginación quedan fuera de este alcance.

@@ -7,6 +7,7 @@ from apps.api.app.domains.library.domain_library import RESOURCE_CREATE_ROLES
 from apps.api.app.domains.library.schemas_library import (
     LibraryResourceCreate,
     LibraryResourceCreated,
+    LibraryResourceListItem,
     LibraryResourceVersionCreate,
     LibraryResourceVersionDetails,
 )
@@ -203,3 +204,49 @@ def get_library_resource_version_service(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La base de datos devolvió una versión con formato inválido.",
         ) from exc
+
+
+def list_library_resources_service(
+    client,
+    user_id: str,
+    organization_id: UUID,
+) -> list[LibraryResourceListItem]:
+    reader_id = _parse_user_id(user_id)
+    _validate_membership(client, reader_id, organization_id)
+
+    response = client.rpc(
+        "list_authorized_library_resources",
+        {"p_owner_organization_id": str(organization_id)},
+    ).execute()
+    if not isinstance(response.data, list):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se devolvió un listado válido de recursos.",
+        )
+
+    resources = []
+    try:
+        for resource in response.data:
+            if not isinstance(resource, dict):
+                raise TypeError("El recurso no es un objeto.")
+
+            is_owned_by_organization = str(
+                resource.get("owner_organization_id")
+            ) == str(organization_id)
+            version = resource.get("version")
+            has_published_public_version = (
+                resource.get("visibility") == "public"
+                and isinstance(version, dict)
+                and version.get("status") == "published"
+            )
+            if not is_owned_by_organization and not has_published_public_version:
+                continue
+
+            resources.append(LibraryResourceListItem.model_validate(resource))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La base de datos devolvió un recurso con formato inválido.",
+        ) from exc
+
+    return resources
