@@ -57,10 +57,30 @@ class LibraryResourceCreate(BaseModel):
     source: ResourceSource
 
 
+class LibraryResourceVersionCreate(BaseModel):
+    version: SemVer
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
+
+
 class LibraryResourceVersionCreated(BaseModel):
     id: UUID
     version: str
     status: Literal["draft"]
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LibraryResourceVersionDetails(BaseModel):
+    id: UUID
+    resource_id: UUID
+    version: str
+    status: Literal["draft"]
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

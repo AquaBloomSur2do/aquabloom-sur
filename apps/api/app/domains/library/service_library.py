@@ -7,10 +7,17 @@ from apps.api.app.domains.library.domain_library import RESOURCE_CREATE_ROLES
 from apps.api.app.domains.library.schemas_library import (
     LibraryResourceCreate,
     LibraryResourceCreated,
+    LibraryResourceVersionCreate,
+    LibraryResourceVersionDetails,
 )
 
 
-def _validate_creator_membership(client, user_id: UUID, organization_id: UUID) -> None:
+def _validate_membership(
+    client,
+    user_id: UUID,
+    organization_id: UUID,
+    allowed_roles: set[str] | None = None,
+) -> None:
     response = (
         client.table("memberships")
         .select("role")
@@ -21,14 +28,32 @@ def _validate_creator_membership(client, user_id: UUID, organization_id: UUID) -
         .execute()
     )
     memberships = response.data or []
-    if not any(
-        str(membership.get("role", "")).strip().lower() in RESOURCE_CREATE_ROLES
-        for membership in memberships
-    ):
+    authorized = bool(memberships) and (
+        allowed_roles is None
+        or any(
+            str(membership.get("role", "")).strip().lower() in allowed_roles
+            for membership in memberships
+        )
+    )
+    if not authorized:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Se requiere una membresía activa con rol author u org_admin.",
+            detail=(
+                "Se requiere una membresía activa con rol author u org_admin."
+                if allowed_roles is not None
+                else "Se requiere una membresía activa en la organización."
+            ),
         )
+
+
+def _parse_user_id(user_id: str) -> UUID:
+    try:
+        return UUID(user_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin un identificador de usuario válido.",
+        ) from exc
 
 
 def create_library_resource_service(
@@ -37,15 +62,8 @@ def create_library_resource_service(
     organization_id: UUID,
     resource_input: LibraryResourceCreate,
 ) -> LibraryResourceCreated:
-    try:
-        creator_id = UUID(user_id)
-    except (ValueError, TypeError, AttributeError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token sin un identificador de usuario válido.",
-        ) from exc
-
-    _validate_creator_membership(client, creator_id, organization_id)
+    creator_id = _parse_user_id(user_id)
+    _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
 
     params = {
         "p_owner_organization_id": str(organization_id),
@@ -93,4 +111,95 @@ def create_library_resource_service(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La base de datos devolvió un recurso con formato inválido.",
+        ) from exc
+
+
+def create_library_resource_version_service(
+    client,
+    user_id: str,
+    organization_id: UUID,
+    resource_id: UUID,
+    version_input: LibraryResourceVersionCreate,
+) -> LibraryResourceVersionDetails:
+    creator_id = _parse_user_id(user_id)
+    _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
+
+    params = {
+        "p_resource_id": str(resource_id),
+        "p_owner_organization_id": str(organization_id),
+        "p_version": version_input.version,
+        "p_author": version_input.author.model_dump(mode="json"),
+        "p_license": (
+            version_input.license.model_dump(mode="json")
+            if version_input.license
+            else None
+        ),
+        "p_source": version_input.source.model_dump(mode="json"),
+    }
+
+    try:
+        response = client.rpc("create_library_resource_version", params).execute()
+    except APIError as exc:
+        if str(getattr(exc, "code", "")) == "23505":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La versión indicada ya existe para este recurso.",
+            ) from exc
+        if str(getattr(exc, "code", "")) == "P0002":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No se encontró el recurso en la organización.",
+            ) from exc
+        raise
+
+    if not isinstance(response.data, dict):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se devolvieron los datos de la versión creada.",
+        )
+
+    try:
+        return LibraryResourceVersionDetails.model_validate(response.data)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La base de datos devolvió una versión con formato inválido.",
+        ) from exc
+
+
+def get_library_resource_version_service(
+    client,
+    user_id: str,
+    organization_id: UUID,
+    resource_id: UUID,
+    version_id: UUID,
+) -> LibraryResourceVersionDetails:
+    reader_id = _parse_user_id(user_id)
+    _validate_membership(client, reader_id, organization_id)
+
+    response = client.rpc(
+        "get_library_resource_version",
+        {
+            "p_resource_id": str(resource_id),
+            "p_version_id": str(version_id),
+            "p_owner_organization_id": str(organization_id),
+        },
+    ).execute()
+    if response.data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró la versión del recurso en la organización.",
+        )
+    if not isinstance(response.data, dict):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La base de datos devolvió una versión con formato inválido.",
+        )
+
+    try:
+        return LibraryResourceVersionDetails.model_validate(response.data)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La base de datos devolvió una versión con formato inválido.",
         ) from exc
