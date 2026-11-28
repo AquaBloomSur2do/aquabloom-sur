@@ -1,6 +1,6 @@
 # Política de retención de resultados piloto (S3-18)
 
-## Alcance y estado actual
+## 1. Alcance y estado actual
 
 Esta política se aplica a los trabajos creados por `/api/v1/executions/` y por
 el puente del Gateway `/api/v1/executions/jobs`. Ambos invocan
@@ -8,18 +8,16 @@ el puente del Gateway `/api/v1/executions/jobs`. Ambos invocan
 el proceso FastAPI, no en la cola Redis de `measurement-summary`. El código
 dirige la persistencia a `public.scientific_jobs`.
 
-**Discrepancia de esquema que debe verificarse en el entorno:** el código
-escribe `dataset_version_id` en `public.scientific_jobs`, y `JobStatus` también
-lo modela. Sin embargo, la migración `022_scientific_jobs_idempotency.sql` no
-crea esa columna; la migración `019_create_scientific_jobs_table.sql` la crea
-en otra tabla, `scientific.jobs`. Por tanto, las migraciones versionadas aquí
-no bastan para garantizar que un entrenamiento complete su inserción y
-actualización en `public.scientific_jobs`: el servicio agrega el campo al
-payload de inserción y luego a la actualización de finalización. Aplicar solo
-las migraciones del repo puede hacer que PostgREST rechace la inserción del
-trabajo. La política no supone que exista una migración externa: el operador
-debe comprobar el esquema desplegado antes de considerar operativa la retención
-de entrenamientos.
+**Discrepancia de esquema corregida en el repositorio:** el código escribe
+`dataset_version_id` en `public.scientific_jobs` y `JobStatus` también lo
+modela. Las migraciones históricas `022_scientific_jobs_idempotency.sql` y
+`019_create_scientific_jobs_table.sql` no resolvían esa discrepancia: la segunda
+creaba la columna en `scientific.jobs`. La nueva migración
+`030_add_dataset_version_id_to_public_scientific_jobs.sql` agrega la columna
+UUID nullable a la tabla pública, con FK a `dataset.versions(id)` e índice.
+Debe aplicarse en cada entorno antes de esperar que ese vínculo esté disponible
+en la base de datos; los registros anteriores a su aplicación pueden mantener
+el valor `NULL`.
 
 El repositorio no define un plazo de retención, una tarea programada de
 limpieza, una papelera, ni un endpoint de borrado para esos trabajos. Por tanto,
@@ -27,32 +25,35 @@ la retención de la fila y de los datos de Storage es indefinida mientras no se
 apruebe una limpieza manual para el piloto. La limpieza descrita aquí es una
 regla operativa; no está automatizada por la aplicación.
 
-## Qué se retiene
+## 2. Qué se retiene
 
 | Dato | Capa y campos reales | Regla |
 | --- | --- | --- |
-| Registro del trabajo | PostgreSQL/Supabase, `public.scientific_jobs`: `id`, `organization_id`, `requested_by`, `job_type`, `status`, `config`, `result`, `error_message`, `idempotency_key`, `created_at`, `updated_at`, `started_at`, `completed_at`, `model_version_id` y `scene_id`. El código también espera/escribe `dataset_version_id`, pero esa columna no está en la migración de `public.scientific_jobs` del repositorio (ver discrepancia arriba). | Retener la fila completa durante el piloto y hasta que el responsable autorice su cierre. En la API `JobStatus.id` se serializa con el alias `job_id`; la columna persistida sigue llamándose `id`. No asumir que `dataset_version_id` persiste sin verificar el esquema desplegado. |
+| Registro del trabajo | PostgreSQL/Supabase, `public.scientific_jobs`: `id`, `organization_id`, `requested_by`, `job_type`, `status`, `config`, `result`, `error_message`, `idempotency_key`, `created_at`, `updated_at`, `started_at`, `completed_at`, `model_version_id`, `scene_id` y `dataset_version_id` (agregado por la migración 030). | Retener la fila completa durante el piloto y hasta que el responsable autorice su cierre. En la API `JobStatus.id` se serializa con el alias `job_id`; la columna persistida sigue llamándose `id`. La columna de versión es nullable y los trabajos previos a la migración pueden no tenerla poblada. |
 | Resultado y reproducibilidad de entrenamiento | `scientific_jobs.result` (JSONB), serializado desde `TrainingResult`: `model`, `baseline`, `prediction_value`, `predictions`, `metrics`, `version`, `dataset_version_id`, `model_version_id`, `reproducibility`, `status` y `warnings`. `reproducibility` contiene `dataset_version_id`, `partition` (`strategy`, `split_ratio`, `train_sample_count`, `validation_sample_count`), `seed`, `configuration`, `code_version` y `environment`. | Retener el resultado completo y sus métricas. El entrenamiento actual usa partición secuencial 80/20 y `seed: null`; no se debe reconstruir ni sustituir esta evidencia por logs. |
 | Datos de entrada versionados | Esquema `dataset`: `versions`, `training_manifests` y el CSV referenciado por `training_manifests.storage_path` en el bucket privado `training_files`. El manifiesto registra `version_id`, `storage_path`, `checksum`, `variables` y `created_at`. | No purgar una versión, su manifiesto o su archivo mientras un resultado retenido dependa de `dataset_version_id`. El trabajador verifica el SHA-256 del CSV antes de procesarlo. |
-| Referencias de modelo/escena, cuando aplican | `scientific_jobs.model_version_id` y `scientific_jobs.scene_id`; para entrenamiento, `config.version_id` y los `dataset_version_id` que aparecen en el resultado. La columna superior `scientific_jobs.dataset_version_id` la escribe el código, pero no está creada por la migración de la tabla pública. Para estimación, `result` incluye `model_id`, `scene_id`, `model_type`, `artifact_checksum`, `point_count` y `predictions`. | Retener los UUID de origen y los registros referenciados mientras se conserve el trabajo. No borrar escenas referenciadas: la FK de `scene_id` usa `ON DELETE RESTRICT`. |
+| Referencias de modelo/escena, cuando aplican | `scientific_jobs.model_version_id`, `scientific_jobs.scene_id` y `scientific_jobs.dataset_version_id`; para entrenamiento, también `config.version_id` y los identificadores de versión del resultado. Para estimación, `result` incluye `model_id`, `scene_id`, `model_type`, `artifact_checksum`, `point_count` y `predictions`. | Retener los UUID de origen y los registros referenciados mientras se conserve el trabajo. No borrar escenas referenciadas: la FK de `scene_id` usa `ON DELETE RESTRICT`; la nueva FK de versión usa `ON DELETE SET NULL`. |
 | Resultados de estimación guardados por el flujo de predicciones | Separadamente, `scientific.predictions`: `id`, `organization_id` (agregado por migración), `model_version_id`, `scene_id`, `result`, `rules` y `created_at`. | Es un registro distinto: la tabla no tiene `job_id` y no se debe tratar como parte de una limpieza de `scientific_jobs`. Retenerlo según su propia decisión de piloto; la FK a escena también usa `ON DELETE RESTRICT`. |
 | Correlación y logs | `X-Correlation-ID` se devuelve en la respuesta y aparece como `correlation_id` en los logs de inicio/finalización/error. No es una columna de `scientific_jobs` ni parte de `JobStatus`. | Mantener los logs según la política del entorno. Antes de eliminarlos, el operador debe copiar manualmente el valor de correlación junto a `job_id` y `organization_id` en el registro de auditoría aprobado para el piloto. Esa captura no la realiza el código de AquaBloom Sur. |
 
-`TraceabilityEvidence` no está definido en los esquemas ni se persiste en el
-flujo actual. La evidencia disponible para entrenamiento es la fila del trabajo,
-`result.reproducibility` y el vínculo a la versión/manifiesto del dataset. El
-checksum del archivo está en `dataset.training_manifests`; no se incluye
-automáticamente como campo de `TrainingResult`.
+`TraceabilityEvidence` está definido como modelo Pydantic en
+`schemas_execution.py` y `JobStatus` lo expone como campo opcional. El flujo de
+entrenamiento actual no lo genera automáticamente ni hay una columna o tabla
+SQL independiente para ese tipo. La evidencia de entrenamiento disponible
+incluye la fila del trabajo, `result.reproducibility`, el vínculo a la
+versión/manifiesto y el checksum que también aparece en
+`result.pilot_report.provenance.manifest`.
 
 El módulo `model_artifacts.py` ofrece `save_model_artifact`, que puede añadir
 `result.model_artifact` con `job_id`, `bucket`, `storage_path`, `checksum` y
-`size_bytes`. Sin embargo, el flujo actual de `process_scientific_job` no llama
-a ese helper y las migraciones revisadas no crean el bucket `model_artifacts`.
-Por tanto, no se considera un artefacto producido por defecto ni se debe
-presuponer que exista. Si una ejecución concreta sí tiene ese objeto, conservar
-tanto la referencia como el archivo del bucket hasta que se apruebe su limpieza.
+`size_bytes`. La migración 028 crea el bucket privado `model_artifacts` y su
+política restrictiva, pero el flujo actual de `process_scientific_job` no llama
+a `save_model_artifact`. Por tanto, el bucket existe como infraestructura, pero
+no se debe presumir que cada ejecución haya producido un artefacto. Si una
+ejecución concreta sí tiene ese objeto, conservar tanto la referencia como el
+archivo hasta que se apruebe su limpieza.
 
-## Qué puede limpiarse y procedimiento
+## 3. Qué puede limpiarse y procedimiento
 
 La limpieza solo se autoriza al cerrar o depurar un piloto, con aprobación del
 responsable de los datos y después de comprobar que se conservaron los campos y
@@ -80,7 +81,7 @@ eliminaría sus trabajos. `requested_by` puede quedar en `NULL` al eliminar al
 usuario, por su FK `ON DELETE SET NULL`; por ello no es un sustituto de
 `organization_id` ni de `job_id`.
 
-## Referencias mínimas que deben sobrevivir
+## 4. Referencias mínimas que deben sobrevivir
 
 Para cualquier resultado retenido, mantener juntos:
 
@@ -93,8 +94,9 @@ Para cualquier resultado retenido, mantener juntos:
 - Los vínculos aplicables: `config.version_id`; `model_version_id` y
   `scene_id`; además de `result.dataset_version_id`,
   `result.reproducibility.dataset_version_id` y `result.model_artifact` cuando
-  existan. La columna de nivel superior `dataset_version_id` solo puede
-  considerarse persistida tras verificar que la instalación la tiene.
+  existan. La columna de nivel superior `dataset_version_id` se agrega mediante
+  la migración 030; verifica que esté aplicada en el entorno y considera que
+  los trabajos anteriores pueden tenerla en `NULL`.
 - `idempotency_key` cuando se haya enviado; es opcional, pero forma parte de la
   fila y su índice único es por `organization_id`.
 - `X-Correlation-ID` mediante el registro manual indicado arriba si se exige
@@ -103,26 +105,31 @@ Para cualquier resultado retenido, mantener juntos:
 
 Los UUID de dataset, modelo y escena solo son referencias útiles si los
 registros de origen y, para entrenamiento, el manifiesto/archivo necesario
-siguen disponibles. No hay un esquema llamado `TraceabilityEvidence`; no se
-debe declarar que existe una evidencia de ese tipo.
+siguen disponibles. `TraceabilityEvidence` es un modelo de la API, no una tabla
+de base de datos ni evidencia que el entrenamiento genere automáticamente.
 
-## Ejemplo ficticio de una ejecución antes y después
+## 5. Ejemplo ficticio de una ejecución antes y después
 
-El ejemplo representa un entrenamiento completado con diez mediciones
-sintéticas de `clorofila_a`: las primeras ocho tienen media `5.0` y las dos de
-validación son `6.0` y `8.0`. El baseline predice `[5.0, 5.0]`, por lo que
-`mae = 2.0` y `rmse = 2.23606797749979`. Los UUID, checksum y valores son datos
-de prueba, no identificadores ni credenciales reales.
+Este ejemplo es completamente ficticio e ilustrativo: UUID, checksum, fechas,
+identificadores y valores son sintéticos y no corresponden a datos reales ni a
+credenciales. Representa diez filas de datos CSV (además de la cabecera) con
+las cuatro columnas que exige el manifiesto: `temperatura`, `clorofila_a`,
+`turbidez` y `ph`. Las primeras ocho filas tienen media `5.0` para
+`clorofila_a`; las dos filas de validación son `6.0` y `8.0`. El baseline
+predice `[5.0, 5.0]`, por lo que `mae = 2.0` y
+`rmse = 2.23606797749979`. El manifiesto de la base de datos no declara el
+conteo de filas; en este ejemplo, las diez filas corresponden a los conteos de
+entrenamiento (8) y validación (2) del resultado.
 
 ### Antes de la limpieza
 
 Ejemplo de fila y resultado que el flujo de entrenamiento intenta guardar en
 `public.scientific_jobs` (se omiten solo campos que no son relevantes). La
 columna superior `dataset_version_id` refleja el payload generado por el
-código; como se indicó arriba, solo queda persistida en un entorno cuyo esquema
-la tenga provisionada. Si el entorno usa únicamente las migraciones del repo,
-no se debe interpretar este JSON como evidencia de que el entrenamiento haya
-completado correctamente:
+código. La migración 030 ya define esa columna para `public.scientific_jobs`;
+en un entorno debe aplicarse antes de ejecutar el flujo. Este objeto es una
+representación ilustrativa y no una prueba de que una instalación concreta haya
+aplicado la migración:
 
 ```json
 {
@@ -198,21 +205,21 @@ completado correctamente:
 ```
 
 La versión usada sigue apuntando a su fila `dataset.training_manifests`. Para
-que el ejemplo del insumo sea verificable, el CSV UTF-8 de prueba (incluida la
-última línea nueva) es:
+que el ejemplo del insumo sea verificable, el CSV UTF-8 sintético (con diez
+filas de datos y una línea nueva final) es:
 
 ```csv
-clorofila_a
-4
-4
-4
-4
-6
-6
-6
-6
-6
-8
+temperatura,clorofila_a,turbidez,ph
+15.0,4,0.5,7.0
+15.1,4,0.5,7.0
+15.2,4,0.5,7.0
+15.3,4,0.5,7.0
+15.4,6,0.6,7.1
+15.5,6,0.6,7.1
+15.6,6,0.6,7.1
+15.7,6,0.6,7.1
+15.8,6,0.7,7.2
+15.9,8,0.8,7.3
 ```
 
 Su fila ficticia de manifiesto en `dataset.training_manifests` es:
@@ -222,7 +229,7 @@ Su fila ficticia de manifiesto en `dataset.training_manifests` es:
   "id": "d27dcc64-4636-477d-94d2-d2b112e111a6",
   "version_id": "1b603793-0d67-4a82-97a3-27eb8bc09ab4",
   "storage_path": "pilot/s3-18/training.csv",
-  "checksum": "e5dd5cffade5d81038ee910e7530d1d54961fcedf972da46000c0c33a4c04d63",
+  "checksum": "7d562e08846e1df0572eeaf8cccc573c615bdf0657f8c374f69a17b89fcf4f2b",
   "variables": ["temperatura", "clorofila_a", "turbidez", "ph"],
   "created_at": "2026-10-12T09:59:00Z"
 }
@@ -239,8 +246,10 @@ ni una entrada en Redis para este `job_id`.
 
 La fila `scientific_jobs`, incluidos `config`, `result` y todos los UUID,
 permanece igual que antes. Se conserva también el manifiesto y el CSV de la
-versión publicada. Los bytes/filas de trabajo ya no son una copia persistente;
-no hay una clave Redis de este trabajo que borrar. Antes de retirar los logs,
+versión publicada. Tras aplicar la migración 030, `dataset_version_id` queda
+disponible como columna nullable para nuevos trabajos. Los bytes/filas de
+trabajo ya no son una copia persistente ni hay una clave Redis de este trabajo
+que borrar. Antes de retirar los logs,
 el operador copia manualmente esta relación en el registro de auditoría
 aprobado para el piloto:
 
@@ -248,13 +257,26 @@ aprobado para el piloto:
 | --- | --- | --- |
 | `job_id` (columna `id`) | `a418ad18-1595-4db8-ae78-4e7924d35bf0` | `public.scientific_jobs` y registro de auditoría |
 | `organization_id` | `ea67a33e-9694-4e8f-aad8-5d055f1c89ab` | `public.scientific_jobs` y registro de auditoría |
-| `dataset_version_id` | `1b603793-0d67-4a82-97a3-27eb8bc09ab4` | `config.version_id`, resultado, reproducibilidad y manifiesto; columna superior solo si existe en el esquema desplegado |
+| `dataset_version_id` | `1b603793-0d67-4a82-97a3-27eb8bc09ab4` | `public.scientific_jobs.dataset_version_id`, `config.version_id`, resultado, reproducibilidad y manifiesto (columna creada por la migración 030) |
 | Estado/resultado final | `completed`, métricas, predicciones y `reproducibility` mostrados arriba | `public.scientific_jobs.result` |
 | `X-Correlation-ID` / `correlation_id` | `pilot-s3-18-corr-001` | Logs hasta captura; luego registro manual de auditoría |
 
 Así, la limpieza ejemplificada no borra el trabajo ni la evidencia de
 reproducibilidad. El registro manual de correlación es una acción exigida por
 esta política, no una persistencia que ya implemente la aplicación.
+
+## 6. Limitaciones Científicas y Brechas de Trazabilidad Detectadas
+
+Las siguientes limitaciones describen el comportamiento del código y del
+esquema revisados; no deben interpretarse como evidencia científica adicional:
+
+| Brecha o limitación | Estado comprobado | Implicación para la retención |
+| --- | --- | --- |
+| Columna `dataset_version_id` de `public.scientific_jobs` | La migración 030 la agrega como UUID nullable con FK `ON DELETE SET NULL` a `dataset.versions(id)`. Las filas históricas pueden conservar `NULL`; el entorno debe aplicar la migración. | Conservar también `config.version_id`, `result.dataset_version_id` y el manifiesto. La columna por sí sola no recupera referencias que no se hayan escrito antes de aplicar la migración. |
+| **Sin vínculo persistido a `satellite.scenes.id` para entrenamientos** | `public.scientific_jobs.scene_id` se persiste para estimaciones y tiene FK a `satellite.scenes(id)`; las membresías de dataset almacenan `scene_provider` y `scene_external_id`, no una FK a la escena satelital. | No afirmar que un trabajo de entrenamiento permite reconstruir una relación directa con cada escena catalogada. Para estimaciones, conservar `scene_id` y la fila de escena referenciada. |
+| Correlación de la petición | `X-Correlation-ID` se registra en logs, pero no se persiste como columna de `public.scientific_jobs`. | Capturar manualmente la relación con `job_id` y `organization_id` antes de eliminar o rotar los logs, si el piloto la requiere. |
+| Evidencia de trazabilidad estructurada | `TraceabilityEvidence` existe como modelo Pydantic opcional; el flujo de entrenamiento no lo genera automáticamente y no hay una tabla SQL dedicada. | No tratar el tipo del contrato como evidencia persistida. Retener `result.reproducibility`, `pilot_report` y los vínculos a los datos de origen disponibles. |
+| Alcance del modelo de entrenamiento | El baseline actual predice la media de `clorofila_a`; no incorpora variables espectrales ni espaciales. La partición es secuencial 80/20 y `seed` es `null`. | Conservar las limitaciones, configuración y tamaños de muestra del resultado; no presentar las métricas de este ejemplo como validación generalizable. |
 
 ## Fuentes de implementación
 
@@ -272,8 +294,10 @@ esta política, no una persistencia que ya implemente la aplicación.
   [documentación del worker](./scientific-worker.md).
 - [Versiones y manifiestos de datasets](./dataset-versioning.md),
   [migración de manifiestos](../database/migrations/018_create_training_manifests.sql),
+  [bucket privado de artefactos](../database/migrations/028_create_private_model_artifacts_bucket.sql),
   [tabla científica anterior](../database/migrations/019_create_scientific_jobs_table.sql),
   [migración de trabajos](../database/migrations/022_scientific_jobs_idempotency.sql),
+  [columna de versión de dataset en trabajos públicos](../database/migrations/030_add_dataset_version_id_to_public_scientific_jobs.sql),
   [alcance organizacional](../database/migrations/023_scientific_jobs_organization_scope.sql),
   [referencias de estimación](../database/migrations/027_link_estimation_jobs.sql) y
   [resultados de predicción](../database/migrations/025_create_scientific_predictions.sql),

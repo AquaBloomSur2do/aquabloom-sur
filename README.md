@@ -290,13 +290,14 @@ El archivo `compose.yaml` define servicios de API, web y PostGIS. Su configuraci
 
 5. Abre un Pull Request hacia `main`. Describe el objetivo y los cambios, enlaza el ticket, indica las pruebas ejecutadas y anota cualquier configuración, migración o variable de entorno nueva. Para cambios visuales, añade capturas cuando ayuden a revisar el resultado. Atiende los comentarios de revisión y espera las aprobaciones y verificaciones requeridas antes de integrar.
 
-```markdown
+````markdown
 ### 🛡️ Reglas Arquitectónicas Inquebrantables (Auditoría de Code Review)
 Para mantener la integridad del sistema, **los revisores deben rechazar (Request Changes)** cualquier Pull Request que viole estas directrices, incluso si la aplicación funciona visualmente:
 - **Cero SQL en Controladores/Servicios:** Ningún archivo `controller_` o `service_` puede importar Supabase ni ejecutar comandos `.table()`. Todo acceso a datos va en `model_`.
 - **Cero HTTP en Dominio/Modelos:** Los archivos `domain_` y `model_` no pueden importar `HTTPException` ni leer tokens/headers. Devuelven errores estándar (ej. `ValueError`, `LookupError`) que el `service_` captura y traduce a HTTP.
 - **Aislamiento de Microservicios:** Un archivo de `apps/satellite/` no puede importar absolutamente nada de `apps/api/` (ni viceversa). Cada servicio debe ser capaz de compilar y testearse en su propio contenedor sin conocer el código del otro.
 - **Contratos Strictos:** Uso exclusivo de Pydantic V2 (`model_config`). No se permite sintaxis de Pydantic V1 (`class Config:`).
+````
 
 ## Configuración y Ejecución del Entorno Docker (S2-089)
 
