@@ -1818,6 +1818,26 @@ def test_training_execution_persists_validated_pilot_report(fake_database, monke
         "fetch_training_file",
         lambda _version_id, _organization_id, _user_id: (csv_data, checksum),
     )
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "a" * 64,
+            "origin": "synthetic",
+            "sources": [
+                {
+                    "id": "src-01",
+                    "source_name": "Sentinel-2 L2A (Piloto)",
+                    "checksum": "b" * 64,
+                    "is_synthetic": True,
+                    "is_experimental": False,
+                }
+            ],
+        },
+    )
 
     create_response = client.post(
         "/api/v1/executions/",
@@ -1839,4 +1859,48 @@ def test_training_execution_persists_validated_pilot_report(fake_database, monke
     assert validated.results.prediction_value == 15.0
     assert len(validated.limitations) >= 1
     assert validated.provenance.dataset_version_id == VERSION_ID
-    assert validated.provenance.manifest.manifest_checksum == checksum
+    assert validated.provenance.manifest.manifest_checksum == "a" * 64
+
+
+def test_training_execution_fails_on_invalid_provenance_contract(
+    fake_database, monkeypatch
+):
+    """Un contrato de procedencia inválido desde Core marca el entrenamiento como fallido (S2-191)."""
+    csv_data = b"clorofila_a\n10.0\n20.0\n30.0\n"
+    checksum = hashlib.sha256(csv_data).hexdigest()
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_training_file",
+        lambda _version_id, _organization_id, _user_id: (csv_data, checksum),
+    )
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "short-checksum",
+            "origin": "invalid-origin",
+        },
+    )
+
+    create_response = client.post(
+        "/api/v1/executions/",
+        json=training_payload(),
+        headers=HEADERS,
+    )
+    assert create_response.status_code == 202
+    job_id = create_response.json()["job_id"]
+
+    status_response = client.get(
+        f"/api/v1/executions/{job_id}",
+        headers=AUTH_HEADERS,
+    )
+    assert status_response.status_code == 200
+    body = status_response.json()
+    assert body["status"] == "failed"
+    assert (
+        body["error_message"]
+        == "La procedencia recibida desde Core no cumple el contrato esperado."
+    )

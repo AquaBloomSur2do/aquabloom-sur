@@ -76,6 +76,8 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'artifact_checksum',
   'provenance',
   'limitations',
+  'reproducibility',
+  'pilot_report',
 ]);
 
 const datasetOriginLabels = {
@@ -113,6 +115,17 @@ function normalizeWarnings(warnings: string[] | undefined): string[] {
   return warnings
     .map((warning) => warning.trim())
     .filter((warning) => warning.length > 0);
+}
+
+function normalizeLimitations(
+  limitations: string[] | undefined
+): string[] {
+  if (!Array.isArray(limitations)) {
+    return [];
+  }
+  return limitations
+    .map((limitation) => limitation.trim())
+    .filter((limitation) => limitation.length > 0);
 }
 
 function formatPointValue(value: number | null | undefined): string {
@@ -655,6 +668,13 @@ export function ScientificJobDetail({
                         </b>
                       </div>
                       <div className="detail">
+                        <span>Dataset de origen</span>
+                        <b>
+                          {job.result.provenance?.dataset_id ??
+                            'No informado por la API'}
+                        </b>
+                      </div>
+                      <div className="detail">
                         <span>Versión del dataset</span>
                         <b>
                           {job.result.provenance?.version_number ??
@@ -672,7 +692,11 @@ export function ScientificJobDetail({
                               {job.result.provenance.manifest_checksum}
                             </span>
                           </div>
-                          {job.result.provenance.pilot_fixture && (
+                          {job.result.provenance.pilot_fixture &&
+                            (job.result.provenance.pilot_fixture.dataset_version ||
+                              job.result.provenance.pilot_fixture.scene_identifier ||
+                              typeof job.result.provenance.pilot_fixture.random_seed ===
+                                'number') && (
                             <div className="detail detail-full">
                               <span>Fixture piloto</span>
                               <dl className="traceability-list">
@@ -726,6 +750,9 @@ export function ScientificJobDetail({
                                     {source.is_synthetic
                                       ? ' — sintética'
                                       : ' — no marcada como sintética'}
+                                    {source.is_experimental
+                                      ? ' — experimental'
+                                      : ''}
                                   </li>
                                 ))}
                               </ul>
@@ -740,11 +767,13 @@ export function ScientificJobDetail({
                         Limitaciones científicas
                       </h3>
                       <div className="detail detail-full">
-                        {job.result.limitations?.length ? (
+                        {normalizeLimitations(job.result.limitations).length ? (
                           <ul className="traceability-list">
-                            {job.result.limitations.map((limitation) => (
-                              <li key={limitation}>{limitation}</li>
-                            ))}
+                            {normalizeLimitations(job.result.limitations).map(
+                              (limitation) => (
+                                <li key={limitation}>{limitation}</li>
+                              )
+                            )}
                           </ul>
                         ) : (
                           <b>No informadas por la API</b>

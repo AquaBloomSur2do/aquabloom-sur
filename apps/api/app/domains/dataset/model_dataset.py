@@ -21,6 +21,9 @@ except (ImportError, ModuleNotFoundError):
                     self.code = str(error.get("code", self.code))
 
 
+logger = logging.getLogger(__name__)
+
+
 def raise_database_error(exc: Exception) -> NoReturn:
     error_code = getattr(exc, "code", None)
     if str(error_code) == "23505":
@@ -96,7 +99,14 @@ def fetch_manifest_sources_with_fallback(client) -> list[dict]:
         )
         return scenes_res.data if scenes_res.data else []
     except Exception:  # noqa: BLE001
-        return [{"id": "src-fallback", "provider": "Sentinel-2", "status": "mock"}]
+        return [
+            {
+                "id": "src-fallback",
+                "provider": "Sentinel-2",
+                "status": "mock",
+                "is_synthetic": True,
+            }
+        ]
 
 
 def fetch_manifest_observations_with_fallback(client) -> list[dict]:
@@ -121,7 +131,6 @@ def fetch_manifest_samples_with_fallback(client) -> list[dict]:
         return samples_res.data if samples_res.data else []
     except Exception:  # noqa: BLE001
         return [{"id": "rec-fallback", "value": "demo"}]
-logger = logging.getLogger(__name__)
 
 
 def fetch_pilot_satellite_metadata() -> dict[str, Any]:

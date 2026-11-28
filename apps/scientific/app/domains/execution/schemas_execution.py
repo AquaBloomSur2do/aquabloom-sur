@@ -116,13 +116,15 @@ class ProvenanceSource(BaseModel):
 
 
 class DatasetProvenanceInfo(BaseModel):
-    dataset_id: str
-    version_id: str
-    version_number: str
-    manifest_checksum: str
+    dataset_id: str = Field(min_length=1)
+    version_id: str = Field(min_length=1)
+    version_number: str = Field(min_length=1)
+    manifest_checksum: str = Field(min_length=64, max_length=64)
     origin: Literal["synthetic", "real", "mixed", "unknown"]
     sources: list[ProvenanceSource] = Field(default_factory=list)
     pilot_fixture: dict[str, Any] | None = None
+
+
 class PilotManifestLink(BaseModel):
     manifest_checksum: str = Field(min_length=64, max_length=64)
     storage_path: str | None = None

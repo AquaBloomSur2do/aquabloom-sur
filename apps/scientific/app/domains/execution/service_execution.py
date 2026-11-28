@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import BackgroundTasks, HTTPException, status
 from postgrest.exceptions import APIError
+from pydantic import ValidationError
 
 from apps.scientific.app.core.config import settings
 from apps.scientific.app.core.correlation import resolve_correlation_id
@@ -79,7 +80,12 @@ async def _resolve_and_validate_training_provenance(
         raise ValueError(
             "Core no devolvió la procedencia de la versión del dataset."
         )
-    provenance_model = DatasetProvenanceInfo.model_validate(raw_provenance)
+    try:
+        provenance_model = DatasetProvenanceInfo.model_validate(raw_provenance)
+    except ValidationError as exc:
+        raise ValueError(
+            "La procedencia recibida desde Core no cumple el contrato esperado."
+        ) from exc
     if provenance_model.version_id != version_id or (
         expected_dataset_id is not None
         and provenance_model.dataset_id != str(expected_dataset_id)
@@ -368,13 +374,12 @@ async def run_scientific_algorithm(
         train_sample_count=result["baseline"]["train_sample_count"],
         validation_sample_count=result["baseline"]["validation_sample_count"],
     )
-    dataset_id_value = config.get("dataset_id")
-    raw_sources = config.get("sources")
-    sources_list = (
-        [str(item) for item in raw_sources if item is not None]
-        if isinstance(raw_sources, list)
-        else []
-    )
+    dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
+    sources_list = [
+        str(src.get("source_name") or src["id"])
+        for src in provenance.get("sources") or []
+        if isinstance(src, dict) and (src.get("source_name") or src.get("id"))
+    ]
     result["pilot_report"] = build_pilot_report(
         method=build_pilot_report_method(
             model=result["model"],
@@ -394,11 +399,11 @@ async def run_scientific_algorithm(
             train_sample_count=result["baseline"]["train_sample_count"],
             validation_sample_count=result["baseline"]["validation_sample_count"],
         ),
-        limitations=list(result.get("warnings") or []),
+        limitations=list(result["limitations"]),
         dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,
         dataset_version_id=str(version_id),
         model_version_id=str(model_version_id) if model_version_id else None,
-        manifest_checksum=checksum,
+        manifest_checksum=str(provenance["manifest_checksum"]),
         sources=sources_list,
     )
     return result

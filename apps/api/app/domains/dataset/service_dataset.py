@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from httpx import HTTPError
+from pydantic import ValidationError
 from storage3.utils import StorageException
 
 from apps.api.app.domains.dataset.domain_dataset import (
@@ -866,10 +867,16 @@ def build_version_manifest_service(
         pilot_provider = metadata.get("provider", pilot_provider)
         is_synthetic = metadata.get("is_synthetic", is_synthetic)
         raster_sha256 = metadata.get("sha256", raster_sha256)
-        if "pilot_fixture" in metadata:
-            pilot_fixture = PilotFixtureMetadata.model_validate(
-                metadata["pilot_fixture"]
-            )
+        if metadata.get("pilot_fixture") is not None:
+            try:
+                pilot_fixture = PilotFixtureMetadata.model_validate(
+                    metadata["pilot_fixture"]
+                )
+            except ValidationError as exc:
+                logger.warning(
+                    "pilot_fixture de metadata.json no es válido: %s",
+                    exc,
+                )
 
     raw_sources = fetch_manifest_sources_with_fallback(client)
     raw_obs = fetch_manifest_observations_with_fallback(client)
@@ -893,7 +900,7 @@ def build_version_manifest_service(
         if is_pilot_source:
             src_checksum = raster_sha256 or generate_deterministic_checksum(src)
             src_name = pilot_provider
-            src_synthetic = is_synthetic
+            src_synthetic = True if source_id == "src-fallback" else is_synthetic
         else:
             src_checksum = generate_deterministic_checksum(src)
             src_name = (
@@ -903,7 +910,9 @@ def build_version_manifest_service(
                 or src.get("scene_provider")
                 or f"Fuente Externa {idx + 1}"
             )
-            src_synthetic = bool(src.get("is_synthetic", False))
+            src_synthetic = source_id == "src-fallback" or bool(
+                src.get("is_synthetic", False)
+            )
 
         sources.append(
             ManifestItem(

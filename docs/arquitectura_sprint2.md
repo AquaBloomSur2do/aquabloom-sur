@@ -108,6 +108,7 @@ una versión publicada cuyo manifiesto identifique las fuentes, consultar el
 estado del trabajo y registrar la evidencia real observada (`job_id`,
 `dataset_id`, `version_id`, `origin`, `manifest_checksum`, `MAE`/`RMSE`,
 tamaños de partición y limitaciones científicas detectadas).
+
 ## Datos mínimos del informe piloto (S3-09)
 
 Todo resultado de entrenamiento piloto incluye el objeto `result.pilot_report`,
