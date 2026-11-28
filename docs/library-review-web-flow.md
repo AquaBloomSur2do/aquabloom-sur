@@ -43,6 +43,7 @@ Bandeja de solicitudes
 │                                                             │
 │ Versión 1.2.0 · Borrador                                    │
 │ Autor: Equipo de monitoreo   Licencia: CC-BY-4.0            │
+│ Fuente: Repositorio Lago Azul · URL: example.org/datos      │
 │ Lago: Lago Azul             Archivo: Validado               │
 │                                                             │
 │ [Volver al recurso]                    [Enviar a revisión]  │
@@ -51,12 +52,18 @@ Bandeja de solicitudes
 
 - El selector lista las versiones `draft` del recurso; cada opción incluye
   número de versión y estado.
-- El resumen muestra autor, licencia, lago y resultado de la comprobación del
-  archivo antes de enviar.
+- El resumen muestra autor, licencia, fuente/procedencia y resultado de la
+  comprobación del archivo antes de enviar. El lago puede no estar asociado.
+- Los metadatos opcionales o desconocidos se etiquetan explícitamente: **Sin
+  lago asociado**, **Autor desconocido** o **Licencia no declarada**. No se
+  dejan espacios que puedan confundirse con datos no cargados.
 - Si no hay versiones elegibles, se reemplaza el selector por el estado vacío
   **“No hay versiones en borrador disponibles”** y se ofrece volver al recurso.
 - El envío se habilita solo cuando existe una versión seleccionada y satisface
   los requisitos de metadatos y archivo del proceso de revisión.
+- Si no está habilitado, se explica junto al botón qué requisito falta (por
+  ejemplo, **“Completa la fuente y valida el archivo para enviar”**); no se
+  deja el botón deshabilitado sin explicación.
 
 ### 2. Envío y espera de decisión
 
@@ -68,6 +75,7 @@ solicitud. Si tiene éxito, la versión pasa a `submitted` y la pantalla muestra
 │ Solicitud enviada                                           │
 │ Guía del Lago Azul · versión 1.2.0                           │
 │ Estado: EN REVISIÓN                                         │
+│ Enviada: 26 nov. 2026, 14:32                                │
 │                                                             │
 │ La versión quedó bloqueada para edición mientras se revisa. │
 │ Consulta el estado desde el seguimiento de la versión.       │
@@ -76,9 +84,9 @@ solicitud. Si tiene éxito, la versión pasa a `submitted` y la pantalla muestra
 └─────────────────────────────────────────────────────────────┘
 ```
 
-La vista de espera mantiene el estado `submitted`, muestra la fecha de envío y
-no ofrece otro botón para enviar la misma versión. Si la carga falla, conserva
-la selección y muestra un error con una acción **Reintentar**.
+La vista de espera mantiene el estado `submitted`, muestra la fecha y hora de
+envío y no ofrece otro botón para enviar la misma versión. Si la carga falla,
+conserva la selección y muestra un error con una acción **Reintentar**.
 
 ### 3. Bandeja de solicitudes del revisor
 
@@ -90,8 +98,8 @@ envío; cada fila permite abrir el detalle de revisión.
 │ Solicitudes de revisión                                     │
 │ [Pendientes] [Resueltas]                                    │
 │                                                             │
-│ Recurso              Versión    Autor       Enviado    Ver  │
-│ Guía del Lago Azul   1.2.0      Equipo A    26 nov.    [›]  │
+│ Recurso              Versión    Autor     Lago    Enviado Ver│
+│ Guía del Lago Azul   1.2.0      Equipo A  Azul    26 nov. [›]│
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -101,6 +109,7 @@ ejemplo ni un panel en blanco:
 ```text
 ┌─────────────────────────────────────────────────────────────┐
 │ Solicitudes de revisión                                     │
+│ [Pendientes] [Resueltas]                                    │
 │                                                             │
 │             No tienes solicitudes pendientes                │
 │       Cuando se envíe una versión, aparecerá aquí.            │
@@ -120,12 +129,13 @@ vacío sin afectar la bandeja pendiente.
 │ ← Solicitudes de revisión                                   │
 │ Guía del Lago Azul · versión 1.2.0 · EN REVISIÓN            │
 │ Autor: Equipo de monitoreo · Lago: Lago Azul                │
-│ Licencia: CC-BY-4.0 · Archivo: Validado                     │
+│ Licencia: CC-BY-4.0 · Fuente: Repositorio Lago Azul         │
+│ URL: example.org/datos · Archivo: Validado                  │
 │                                                             │
 │ [Metadatos y archivo de la versión]                          │
 │                                                             │
-│ Comentario de revisión                                       │
-│ [Observaciones para el autor...                         ]   │
+│ Motivo de decisión (obligatorio)                            │
+│ [Registra el motivo de aprobación o las observaciones... ]  │
 │                                                             │
 │ [Solicitar cambios]                    [Aprobar versión]    │
 └─────────────────────────────────────────────────────────────┘
@@ -136,9 +146,27 @@ vacío sin afectar la bandeja pendiente.
   publicación por el rol autorizado.
 - **Solicitar cambios** requiere un comentario no vacío, vuelve la versión a
   `draft` y muestra las observaciones para el autor.
+- El motivo es obligatorio para ambas acciones, según el contrato de revisión.
+  Se puede conservar una etiqueta contextual por acción, pero no permitir una
+  decisión con texto vacío.
 - Mientras se guarda una decisión se deshabilitan ambas acciones. Un error
   conserva el comentario y permite reintentar; un éxito muestra la decisión y
-  quién la registró.
+  quién la registró y cuándo.
+
+### 5. Versión que cambió antes de registrar la decisión
+
+Si otro revisor ya resolvió la solicitud o la versión fue retirada mientras el
+detalle estaba abierto, un intento de decisión no se muestra como exitoso. La
+interfaz informa que el estado cambió, refresca los datos y vuelve a la bandeja;
+no invita a reintentar la decisión sobre el estado anterior.
+
+### 6. Observaciones devueltas al autor
+
+Cuando una solicitud regresa a `draft`, la ficha del autor muestra el motivo
+registrado, la identidad de quien decidió y la fecha. Desde allí el autor puede
+editar la versión y crear un nuevo envío a revisión. Si la versión fue retirada
+(`withdrawn`), no ofrece edición ni reenvío: indica que se debe crear otra
+versión.
 
 ## Reglas comunes de interacción
 
