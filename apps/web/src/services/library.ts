@@ -1,0 +1,129 @@
+import { apiClient } from './apiClient';
+
+export interface LibraryLakeOption {
+  id: string;
+  name: string;
+}
+
+export interface LibraryResource {
+  id: string;
+  title: string;
+  resource_type: string;
+}
+
+interface LakesPage {
+  items: unknown[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function parseLakesPage(payload: unknown): LakesPage {
+  if (
+    !isRecord(payload) ||
+    !Array.isArray(payload.items) ||
+    typeof payload.page !== 'number' ||
+    typeof payload.page_size !== 'number' ||
+    typeof payload.total !== 'number' ||
+    payload.page < 1 ||
+    payload.page_size < 1 ||
+    payload.total < 0
+  ) {
+    throw new Error('La respuesta paginada de lagos no tiene un formato válido.');
+  }
+
+  return {
+    items: payload.items,
+    page: payload.page,
+    page_size: payload.page_size,
+    total: payload.total,
+  };
+}
+
+function parseLakeOption(value: unknown): LibraryLakeOption & { status: string } {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.name !== 'string' ||
+    typeof value.status !== 'string'
+  ) {
+    throw new Error('Un lago no contiene los campos requeridos para el filtro.');
+  }
+
+  return {
+    id: value.id,
+    name: value.name,
+    status: value.status.trim().toLowerCase(),
+  };
+}
+
+export async function fetchActiveLibraryLakes(
+  signal?: AbortSignal,
+): Promise<LibraryLakeOption[]> {
+  const firstPage = parseLakesPage(
+    await apiClient.get<unknown>('lakes?page=1&limit=100', { signal }),
+  );
+  const pageCount = Math.ceil(firstPage.total / firstPage.page_size);
+  const remainingPages = await Promise.all(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) =>
+      apiClient
+        .get<unknown>(`lakes?page=${index + 2}&limit=100`, { signal })
+        .then(parseLakesPage),
+    ),
+  );
+  const pages = [firstPage, ...remainingPages];
+  const rows = pages.flatMap((page) => page.items);
+
+  if (rows.length < firstPage.total) {
+    throw new Error('No se pudieron cargar todas las páginas de lagos.');
+  }
+
+  return rows
+    .map(parseLakeOption)
+    .filter((lake) => lake.status === 'active')
+    .map(({ id, name }) => ({ id, name }));
+}
+
+export async function fetchLibraryResources(
+  lakeId: string,
+  signal?: AbortSignal,
+): Promise<LibraryResource[]> {
+  const query = lakeId ? `?lake_id=${encodeURIComponent(lakeId)}` : '';
+  const payload = await apiClient.get<unknown>(`library/resources${query}`, {
+    signal,
+  });
+  const rows = Array.isArray(payload)
+    ? payload
+    : isRecord(payload) && Array.isArray(payload.items)
+      ? payload.items
+      : isRecord(payload) && Array.isArray(payload.data)
+        ? payload.data
+        : null;
+
+  if (rows === null) {
+    throw new Error('La respuesta de recursos de Biblioteca no tiene un formato válido.');
+  }
+
+  return rows.map((value, index) => {
+    if (
+      !isRecord(value) ||
+      typeof value.id !== 'string' ||
+      typeof value.title !== 'string' ||
+      typeof value.resource_type !== 'string'
+    ) {
+      throw new Error(
+        `El recurso ${index + 1} no contiene los campos requeridos de Biblioteca.`,
+      );
+    }
+
+    return {
+      id: value.id,
+      title: value.title,
+      resource_type: value.resource_type,
+    };
+  });
+}

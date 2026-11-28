@@ -29,6 +29,20 @@ const MENU_ITEMS = [
     ],
   },
   {
+    path: '/library',
+    label: 'Biblioteca',
+    allowedRoles: [
+      'admin',
+      'administrador',
+      'supervisor',
+      'investigador',
+      'auditor',
+      'author',
+      'org_admin',
+      'reviewer',
+    ],
+  },
+  {
     path: '/organizations',
     label: 'Administración',
     allowedRoles: ['administrador'],
