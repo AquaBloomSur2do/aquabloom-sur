@@ -1,9 +1,11 @@
 import logging
+import os
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
@@ -108,6 +110,21 @@ COMMON_RESPONSES = {
 }
 
 
+class VersionResponse(BaseModel):
+    service: str
+    version: str
+    commit: str
+
+
+def resolve_deployed_commit() -> str:
+    """Resuelve el identificador de commit/versión desde variables de entorno."""
+    for env_var in ("GIT_SHA", "APP_VERSION"):
+        value = os.getenv(env_var, "").strip()
+        if value:
+            return value
+    return "unknown"
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
     return JSONResponse(
@@ -191,12 +208,22 @@ def read_root():
     return {"message": f"API inicializada en ambiente: {settings.environment}"}
 
 
+@app.get("/api/v1/version", response_model=VersionResponse, tags=["System"])
+def get_version() -> VersionResponse:
+    return VersionResponse(
+        service="AquaBloom Sur",
+        version="v1",
+        commit=resolve_deployed_commit(),
+    )
+
+
 @app.get("/api/v1/health", tags=["System"])
 def health_check():
     db_status = check_supabase_connection()
     return {
         "service": "AquaBloom Sur",
         "version": "v1",
+        "commit": resolve_deployed_commit(),
         "status": "ok" if db_status["status"] == "ok" else "degraded",
         "database": db_status,
     }
@@ -209,3 +236,5 @@ def health_check():
 )
 def test_permission_route() -> dict:
     return {"message": "Acceso permitido. Tienes el rol correcto."}
+
+
