@@ -235,15 +235,15 @@ Compara estructuralmente antes y después sin acoplar la prueba a un mensaje
 temporal de estimación:
 
 ```bash
-jq '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
+jq -S '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
   "$TMP_DIR/before-completed.json" >"$TMP_DIR/completed-before-fields.json"
-jq '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
+jq -S '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
   "$TMP_DIR/after-completed.json" >"$TMP_DIR/completed-after-fields.json"
 diff -u "$TMP_DIR/completed-before-fields.json" "$TMP_DIR/completed-after-fields.json"
 
-jq '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
+jq -S '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
   "$TMP_DIR/before-failed.json" >"$TMP_DIR/failed-before-fields.json"
-jq '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
+jq -S '{status,result,error_message,requested_by,created_at,started_at,completed_at}' \
   "$TMP_DIR/after-failed.json" >"$TMP_DIR/failed-after-fields.json"
 diff -u "$TMP_DIR/failed-before-fields.json" "$TMP_DIR/failed-after-fields.json"
 
