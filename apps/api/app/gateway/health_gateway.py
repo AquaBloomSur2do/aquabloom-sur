@@ -1,0 +1,199 @@
+"""Comprobación de salud de dependencias del piloto desde el Gateway (S3-28)."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Any, Literal
+
+import httpx
+from pydantic import BaseModel
+
+HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
+SATELLITE_HEALTH_PATH = "/health"
+SCIENTIFIC_HEALTH_PATH = "/api/v1/health"
+
+
+class DependencyHealth(BaseModel):
+    """Estado estructurado de una dependencia individual del piloto."""
+
+    status: Literal["ok", "degraded", "error"]
+    healthy: bool
+    detail: str
+    http_status: int | None = None
+
+
+class GatewayHealthResponse(BaseModel):
+    """Respuesta consolidada de salud del Gateway con desglose por dependencia."""
+
+    service: str
+    version: str
+    status: Literal["ok", "degraded"]
+    database: dict[str, Any]
+    dependencies: dict[str, DependencyHealth]
+    unhealthy_dependencies: list[str]
+
+
+def _safe_check_database(
+    db_checker: Callable[[], dict[str, Any]],
+) -> dict[str, Any]:
+    """Ejecuta el diagnóstico de base de datos sin fugas ni errores no capturados."""
+    try:
+        result = db_checker()
+    except Exception:  # noqa: BLE001
+        return {
+            "status": "error",
+            "detail": "Error inesperado al comprobar la base de datos.",
+        }
+
+    if not isinstance(result, dict):
+        return {
+            "status": "error",
+            "detail": "Respuesta de diagnóstico de base de datos inválida.",
+        }
+    return result
+
+
+def _build_database_dependency_health(
+    db_status: dict[str, Any],
+) -> DependencyHealth:
+    if db_status.get("status") == "ok":
+        return DependencyHealth(
+            status="ok",
+            healthy=True,
+            detail="Base de datos operativa.",
+        )
+
+    detail = str(db_status.get("detail") or "Base de datos no disponible.")
+    return DependencyHealth(
+        status="error",
+        healthy=False,
+        detail=detail,
+    )
+
+
+def _evaluate_http_health_response(
+    response: httpx.Response,
+) -> DependencyHealth:
+    """Evalúa la respuesta HTTP de un microservicio sin exponer datos internos."""
+    if response.status_code != 200:
+        return DependencyHealth(
+            status="error",
+            healthy=False,
+            detail=f"Respuesta HTTP inesperada ({response.status_code}).",
+            http_status=response.status_code,
+        )
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return DependencyHealth(
+            status="error",
+            healthy=False,
+            detail="Respuesta de salud con formato inválido.",
+            http_status=response.status_code,
+        )
+
+    if not isinstance(payload, dict):
+        return DependencyHealth(
+            status="error",
+            healthy=False,
+            detail="Respuesta de salud con formato inválido.",
+            http_status=response.status_code,
+        )
+
+    reported_status = str(payload.get("status", "")).strip().lower()
+    if reported_status == "ok":
+        return DependencyHealth(
+            status="ok",
+            healthy=True,
+            detail="Servicio operativo.",
+            http_status=response.status_code,
+        )
+
+    status_label = reported_status or "desconocido"
+    return DependencyHealth(
+        status="degraded",
+        healthy=False,
+        detail=f"El servicio reportó estado '{status_label}'.",
+        http_status=response.status_code,
+    )
+
+
+async def probe_http_dependency(
+    client: httpx.AsyncClient,
+    *,
+    base_url: str,
+    health_path: str,
+    headers: dict[str, str],
+) -> DependencyHealth:
+    """Consulta el endpoint de salud de un microservicio con error controlado."""
+    normalized_base = base_url.strip().rstrip("/")
+    if not normalized_base:
+        return DependencyHealth(
+            status="error",
+            healthy=False,
+            detail="URL del servicio no configurada.",
+        )
+
+    target_url = f"{normalized_base}{health_path}"
+    try:
+        response = await client.get(target_url, headers=headers)
+    except httpx.TimeoutException:
+        return DependencyHealth(
+            status="error",
+            healthy=False,
+            detail="Tiempo de espera agotado al consultar el servicio.",
+        )
+    except httpx.RequestError:
+        return DependencyHealth(
+            status="error",
+            healthy=False,
+            detail="Servicio no disponible o error de conexión.",
+        )
+
+    return _evaluate_http_health_response(response)
+
+
+async def check_pilot_dependencies(
+    *,
+    db_checker: Callable[[], dict[str, Any]],
+    satellite_url: str,
+    scientific_url: str,
+    correlation_id: str | None = None,
+    timeout_seconds: float = HEALTH_CHECK_TIMEOUT_SECONDS,
+) -> tuple[dict[str, Any], dict[str, DependencyHealth], list[str]]:
+    """Comprueba database, satellite y scientific en paralelo."""
+    headers: dict[str, str] = {}
+    if correlation_id:
+        headers["X-Correlation-ID"] = correlation_id
+
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        db_status, satellite_health, scientific_health = await asyncio.gather(
+            asyncio.to_thread(_safe_check_database, db_checker),
+            probe_http_dependency(
+                client,
+                base_url=satellite_url,
+                health_path=SATELLITE_HEALTH_PATH,
+                headers=headers,
+            ),
+            probe_http_dependency(
+                client,
+                base_url=scientific_url,
+                health_path=SCIENTIFIC_HEALTH_PATH,
+                headers=headers,
+            ),
+        )
+
+    dependencies: dict[str, DependencyHealth] = {
+        "database": _build_database_dependency_health(db_status),
+        "satellite": satellite_health,
+        "scientific": scientific_health,
+    }
+    unhealthy_dependencies = [
+        name for name, state in dependencies.items() if not state.healthy
+    ]
+    return db_status, dependencies, unhealthy_dependencies
+
+
+

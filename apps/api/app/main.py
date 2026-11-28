@@ -36,6 +36,10 @@ from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
 )
+from apps.api.app.gateway.health_gateway import (
+    GatewayHealthResponse,
+    check_pilot_dependencies,
+)
 from apps.satellite.app.domains.observations.controller_observations import (
     router as observations_router,
 )
@@ -191,15 +195,23 @@ def read_root():
     return {"message": f"API inicializada en ambiente: {settings.environment}"}
 
 
-@app.get("/api/v1/health", tags=["System"])
-def health_check():
-    db_status = check_supabase_connection()
-    return {
-        "service": "AquaBloom Sur",
-        "version": "v1",
-        "status": "ok" if db_status["status"] == "ok" else "degraded",
-        "database": db_status,
-    }
+@app.get("/api/v1/health", response_model=GatewayHealthResponse, tags=["System"])
+async def health_check(request: Request) -> GatewayHealthResponse:
+    correlation_id = getattr(request.state, "correlation_id", None)
+    db_status, dependencies, unhealthy = await check_pilot_dependencies(
+        db_checker=check_supabase_connection,
+        satellite_url=settings.satellite_service_url,
+        scientific_url=settings.scientific_service_url,
+        correlation_id=correlation_id,
+    )
+    return GatewayHealthResponse(
+        service="AquaBloom Sur",
+        version="v1",
+        status="ok" if not unhealthy else "degraded",
+        database=db_status,
+        dependencies=dependencies,
+        unhealthy_dependencies=unhealthy,
+    )
 
 
 @app.get(
@@ -209,3 +221,7 @@ def health_check():
 )
 def test_permission_route() -> dict:
     return {"message": "Acceso permitido. Tienes el rol correcto."}
+
+
+
+
