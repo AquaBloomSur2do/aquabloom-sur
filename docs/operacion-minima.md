@@ -318,3 +318,86 @@ Compose no configura un volumen de Redis ni una política propia de persistencia
 de cola; no trates Redis como almacenamiento duradero. Detener o reiniciar el
 worker no equivale a recuperar ni reintentar un trabajo que ya consumió. La
 descripción detallada de esa cola está en [scientific-worker.md](scientific-worker.md).
+
+## Registro de resultados de simulacro operativo (S3-92)
+
+El registrador `apps.ops.drill_results` valida un acta estructurada y agrega
+cada resultado como una línea JSON en una bitácora JSONL. Es una herramienta
+local de registro: no despliega servicios, no restaura datos, no provoca
+fallos ni confirma por sí sola el resultado de una prueba. La validación local
+con pytest comprueba el contrato del registrador, no una ejecución de simulacro
+en staging o producción.
+
+Cada acta requiere `schema_version`, `executed_at`, `system_revision` y los
+tres objetos `deployment`, `restoration` y `recovery`. Cada prueba incluye un
+estado (`passed`, `failed` o `blocked`), una referencia (`https://`,
+`artifact://` o `s3://`) y observaciones no vacías. Los resultados fallidos o
+bloqueados también se registran; no se convierten en aprobados. `system_revision`
+contiene `revision` (SHA Git de al menos siete caracteres hexadecimales o
+versión SemVer) y `environment`. El registrador rechaza campos incompletos,
+fechas que no sean UTC ISO-8601 y campos o textos con formato de secreto o
+credencial. La referencia se valida sintácticamente; quien registra debe
+comprobar que apunta a evidencia accesible y pertinente.
+
+Guarda el borrador JSON y la bitácora fuera del repositorio. Ejemplo de
+borrador sintético (`draft.json`; no es evidencia ni una ejecución real):
+
+```json
+{
+  "schema_version": "1",
+  "system_revision": {
+    "environment": "staging"
+  },
+  "deployment": {
+    "status": "passed",
+    "evidence_ref": "https://evidence.example/deployment/run-123",
+    "observations": "Reemplazar por el resultado observado y su contexto."
+  },
+  "restoration": {
+    "status": "passed",
+    "evidence_ref": "artifact://operations/restore/run-123",
+    "observations": "Reemplazar por el resultado observado y su contexto."
+  },
+  "recovery": {
+    "status": "passed",
+    "evidence_ref": "s3://evidence-bucket/recovery/run-123",
+    "observations": "Reemplazar por el resultado observado y su contexto."
+  }
+}
+```
+
+Desde la raíz del checkout, registra el borrador. `executed_at` se genera en
+UTC y la revisión se resuelve desde `git rev-parse HEAD` si no se proporciona.
+Para una prueba sobre un despliegue existente, indica explícitamente el SHA o
+la versión realmente desplegada; no asumas que coincide con el checkout local.
+El entorno puede estar en el borrador, en `--environment` o en la variable
+`ENVIRONMENT`:
+
+```powershell
+python -m apps.ops.drill_results record `
+  --input C:\ops\aqua\simulacro.json `
+  --ledger C:\ops\aqua\simulacros.jsonl `
+  --system-revision v0.0.0-sintetico `
+  --environment staging
+python -m apps.ops.drill_results list --ledger C:\ops\aqua\simulacros.jsonl
+```
+
+También se aceptan `--executed-at` en UTC ISO-8601 para registrar la hora
+observada del simulacro. El modo `list` valida todas las líneas y las devuelve
+en orden; si detecta una línea dañada, el registrador se niega a agregar
+registros nuevos para no ocultar la corrupción previa.
+
+Las referencias de despliegue pueden incluir el build desplegado y sus
+healthchecks/smoke checks; restauración debe referir a la ejecución y
+verificación de recuperación de los datos/estado respaldados; recuperación debe
+referir a la falla controlada, reinicio/remediación y comprobación posterior de
+estado operativo. Anota alcance, servicio y resultado observado, sin incluir
+tokens, contraseñas, cadenas de conexión ni URLs con credenciales.
+
+El repositorio contiene una evidencia histórica de despliegue/reinicio aislado
+de Satellite en [despliegue-independiente-satellite.md](despliegue-independiente-satellite.md).
+No acredita un simulacro que cubra los tres tipos de prueba ni una restauración.
+El runbook describe reinicios y recuperación manual, pero no define un
+procedimiento general de backup/restauración. No hay un acta S3-92 prellenada:
+el registro real debe completarse después de ejecutar las tres pruebas en el
+entorno desplegado y verificar cada referencia.
