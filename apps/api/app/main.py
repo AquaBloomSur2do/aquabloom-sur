@@ -32,6 +32,9 @@ from apps.api.app.domains.ingestion.controller_ingestion import (
 from apps.api.app.domains.internal.controller_internal import (
     router as internal_router,
 )
+from apps.api.app.domains.library.controller_library import (
+    router as library_router,
+)
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
@@ -110,12 +113,17 @@ COMMON_RESPONSES = {
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
+    content = {
+        "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
+        "message": str(exc.detail),
+    }
+    error_code = (exc.headers or {}).get("X-Error-Code")
+    if error_code:
+        content["code"] = error_code
     return JSONResponse(
         status_code=exc.status_code,
-        content={
-            "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
-            "message": str(exc.detail),
-        },
+        content=content,
+        headers=exc.headers,
     )
 
 
@@ -140,6 +148,7 @@ app.include_router(executions_bridge_router)
 app.include_router(identity_router)
 app.include_router(catalog_router)
 app.include_router(ingestion_router)
+app.include_router(library_router)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(scenes_router)
 app.include_router(observations_router, responses=COMMON_RESPONSES)
