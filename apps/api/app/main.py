@@ -2,6 +2,7 @@ import logging
 from typing import Annotated
 
 from fastapi import Depends, FastAPI
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -66,7 +67,10 @@ tags_metadata = [
     {"name": "Observations", "description": "Observaciones espectrales."},
     {"name": "Datasets", "description": "Versionado y manifiestos de datasets."},
     {"name": "Manifests", "description": "Trazabilidad y validación criptográfica."},
-    {"name": "Library", "description": "Módulo habilitable de biblioteca en Core."},
+    {
+        "name": "Library",
+        "description": "Módulo habilitable y versionado de recursos de biblioteca.",
+    },
 ]
 
 logger = logging.getLogger(__name__)
@@ -140,7 +144,7 @@ async def validation_exception_handler(request, exc):
         content={
             "error": "Validation Error",
             "message": "Parámetros de entrada inválidos",
-            "details": exc.errors(),
+            "details": jsonable_encoder(exc.errors()),
         },
     )
 
@@ -155,8 +159,8 @@ app.include_router(executions_bridge_router)
 app.include_router(identity_router)
 app.include_router(catalog_router)
 app.include_router(ingestion_router)
-app.include_router(library_router)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
+app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
 app.include_router(internal_router)
 
