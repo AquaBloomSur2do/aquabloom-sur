@@ -239,6 +239,7 @@ aquabloom-sur/
 ## Documentación de servicios
 
 - [Worker científico y flujo de ejecuciones](./docs/scientific-worker.md)
+- [Verificación de estados terminales tras reinicio en staging](./docs/verificacion-estado-terminal-reinicio-staging.md)
 - [Ensayo de reinicio controlado del worker en staging (S3-89)](./docs/reinicio-controlado-worker-staging.md)
 - [Formato de errores operativos del worker científico](./docs/formato-errores-operativos-worker.md)
 - [Manifiesto de evidencia del piloto (S3-44)](./docs/manifiesto-evidencia-piloto.md)
