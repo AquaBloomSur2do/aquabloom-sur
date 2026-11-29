@@ -1,10 +1,11 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 
 from apps.api.app.core.auth import verify_supabase_jwt
+from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import supabase
 from apps.api.app.domains.dataset.schemas_dataset import (
     CandidateValidationPayload,
@@ -124,12 +125,19 @@ def publish_dataset_version(
 def create_membership_decision(
     membership_id: UUID,
     decision_input: DatasetDecisionInput,
+    request: Request,
     payload: dict = Depends(verify_supabase_jwt),  # noqa: B008
 ):
     client = _require_database()
     user_id = extract_valid_user_id(payload)
+    correlation_id = resolve_correlation_id(
+        getattr(request.state, "correlation_id", None)
+        or request.headers.get("X-Correlation-ID")
+        or request.headers.get("X-Request-ID")
+        or request.headers.get("correlation_id")
+    )
     return create_membership_decision_service(
-        client, membership_id, decision_input, user_id
+        client, membership_id, decision_input, user_id, correlation_id
     )
 
 

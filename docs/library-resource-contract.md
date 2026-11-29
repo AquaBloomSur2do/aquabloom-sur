@@ -47,5 +47,47 @@ publicación de versiones de Dataset. La regla se mantiene aunque
 ningún dataset.
 
 Este contrato define la regla para el flujo futuro de biblioteca. Actualmente
-no hay un endpoint de biblioteca en `apps/api`; por tanto, esta tarea no
-implementa ni valida en runtime una operación de publicación.
+el endpoint de creación no publica el recurso ni modifica datasets.
+
+## Creación de un recurso en borrador (S3-30)
+
+`POST /api/v1/library/resources` crea un recurso y su primera versión
+`draft` en una única operación. Requiere un JWT válido, el encabezado
+`X-Organization-ID` y una membresía activa en esa organización con rol
+`author` u `org_admin`. El identificador del recurso se conserva para las
+operaciones posteriores de la biblioteca.
+
+El cuerpo usa `resource_type` para el campo `type` del contrato y requiere
+`title`, `author`, `license` y `source`. También admite `version` (por defecto
+`1.0.0`), `lake_id` (por defecto `null`) y `visibility` (por defecto
+`private`). `license` debe enviarse incluso cuando su valor sea `null`.
+La respuesta exitosa es `201 Created` e incluye el recurso y el identificador
+de su versión inicial. Un título ya usado por la misma organización responde
+`409 Conflict`.
+
+La creación no envía la versión a revisión ni la publica. La operación no
+crea ni modifica datasets, versiones de dataset, membresías o manifiestos.
+
+## Crear y consultar versiones (S3-31)
+
+`POST /api/v1/library/resources/{resource_id}/versions` agrega una versión
+inmutable al recurso. Requiere una membresía activa `author` u `org_admin` en
+`X-Organization-ID`; el cuerpo incluye `version`, `author`, `license` y
+`source`. La nueva versión queda en `draft`, y un SemVer ya usado para ese
+recurso responde `409 Conflict`. Un recurso inexistente o ajeno a la
+organización responde `404 Not Found`.
+
+Cada versión se consulta individualmente con
+`GET /api/v1/library/resources/{resource_id}/versions/{version_id}`. Cualquier
+miembro activo de la organización propietaria puede consultar sus datos de
+atribución y estado, sin alterar las versiones anteriores.
+
+## Listado autorizado de recursos (S3-32)
+
+`GET /api/v1/library/resources` requiere un JWT y una membresía activa indicada
+por `X-Organization-ID`. Devuelve los recursos de esa organización, incluso
+los privados y con versiones en borrador, y los recursos públicos de otras
+organizaciones solo si tienen una versión `published`. Para recursos propios
+selecciona la versión más reciente; para recursos públicos ajenos devuelve la
+versión publicada más reciente. No incluye borradores ni recursos privados de
+otras organizaciones. Los filtros y la paginación quedan fuera de este alcance.
