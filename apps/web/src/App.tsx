@@ -13,7 +13,7 @@ import { StationForm } from './pages/StationForm';
 import { LakeDetail } from './pages/LakeDetail';
 import { DatasetReview } from './pages/DatasetReview';
 import { LibraryPage } from './pages/LibraryPage';
-import { LibraryResourceDetail } from './pages/LibraryResourceDetail';
+import { LibraryResourceDetail } from './pages/Library';
 import { NotFound } from './pages/NotFound';
 import { ScientificJobDetail } from './pages/ScientificJobDetail';
 import { ProtectedRoute } from './components/ProtectedRoute';

@@ -239,6 +239,7 @@ aquabloom-sur/
 ## Documentación de servicios
 
 - [Worker científico y flujo de ejecuciones](./docs/scientific-worker.md)
+- [Ensayo de reinicio controlado del worker en staging (S3-89)](./docs/reinicio-controlado-worker-staging.md)
 - [Formato de errores operativos del worker científico](./docs/formato-errores-operativos-worker.md)
 - [Manifiesto de evidencia del piloto (S3-44)](./docs/manifiesto-evidencia-piloto.md)
 
@@ -249,6 +250,12 @@ La autenticación del cliente web usa Supabase Auth. La API valida y procesa las
 Las migraciones SQL están numeradas en `database/migrations/` y las semillas en `database/seeds/`. Aplícalas al proyecto de base de datos de desarrollo en orden cuando corresponda; no hay en este repositorio un comando automático de migración integrado en el arranque local.
 
 El archivo `compose.yaml` define servicios de API, web y PostGIS. Su configuración de variables todavía no coincide completamente con el backend: Compose entrega `SUPABASE_ANON_KEY`, mientras `apps/api/app/config.py` exige `SUPABASE_KEY`. Por este motivo, usa los pasos locales de esta guía como ruta de desarrollo verificada y no asumas que `docker compose up` iniciará correctamente la API sin ajustar primero esa configuración.
+
+## Documentación del piloto científico
+
+- [Retención de resultados piloto](docs/politica-retencion-resultados-piloto.md): datos persistidos, limpieza manual y referencias de auditoría.
+- [Worker científico en Redis](docs/scientific-worker.md): alcance de la cola y correlación.
+- [Versionado de datasets](docs/dataset-versioning.md): manifiestos y reproducibilidad del entrenamiento.
 
 ## Guía de Contribución
 
@@ -285,13 +292,14 @@ El archivo `compose.yaml` define servicios de API, web y PostGIS. Su configuraci
 
 5. Abre un Pull Request hacia `main`. Describe el objetivo y los cambios, enlaza el ticket, indica las pruebas ejecutadas y anota cualquier configuración, migración o variable de entorno nueva. Para cambios visuales, añade capturas cuando ayuden a revisar el resultado. Atiende los comentarios de revisión y espera las aprobaciones y verificaciones requeridas antes de integrar.
 
-```markdown
+````markdown
 ### 🛡️ Reglas Arquitectónicas Inquebrantables (Auditoría de Code Review)
 Para mantener la integridad del sistema, **los revisores deben rechazar (Request Changes)** cualquier Pull Request que viole estas directrices, incluso si la aplicación funciona visualmente:
 - **Cero SQL en Controladores/Servicios:** Ningún archivo `controller_` o `service_` puede importar Supabase ni ejecutar comandos `.table()`. Todo acceso a datos va en `model_`.
 - **Cero HTTP en Dominio/Modelos:** Los archivos `domain_` y `model_` no pueden importar `HTTPException` ni leer tokens/headers. Devuelven errores estándar (ej. `ValueError`, `LookupError`) que el `service_` captura y traduce a HTTP.
 - **Aislamiento de Microservicios:** Un archivo de `apps/satellite/` no puede importar absolutamente nada de `apps/api/` (ni viceversa). Cada servicio debe ser capaz de compilar y testearse en su propio contenedor sin conocer el código del otro.
 - **Contratos Strictos:** Uso exclusivo de Pydantic V2 (`model_config`). No se permite sintaxis de Pydantic V1 (`class Config:`).
+````
 
 ## Configuración y Ejecución del Entorno Docker (S2-089)
 
