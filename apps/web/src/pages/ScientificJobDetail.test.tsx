@@ -1,5 +1,12 @@
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { executionsService } from '../services/executions';
@@ -880,5 +887,195 @@ describe('ScientificJobDetail', () => {
     expect(requestSignal).toBeInstanceOf(AbortSignal);
     unmount();
     expect(requestSignal?.aborted).toBe(true);
+  });
+
+  it('muestra advertencias científicas explícitas en el informe piloto con datos sintéticos', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-report-s3-82',
+      job_type: 'training',
+      status: 'completed',
+      config: {
+        dataset_id: 'dataset-panguipulli',
+        version_id: 'ver-2026-01',
+      },
+      result: {
+        model: 'baseline',
+        baseline: {
+          strategy: 'mean_clorofila_a',
+          target_variable: 'clorofila_a',
+          prediction_value: 11.4,
+          train_sample_count: 10,
+          validation_sample_count: 4,
+        },
+        prediction_value: 11.4,
+        predictions: [11.4],
+        metrics: {
+          mae: 1.12,
+          rmse: 1.48,
+        },
+        provenance: {
+          dataset_id: 'dataset-panguipulli',
+          version_id: 'ver-2026-01',
+          version_number: '1',
+          manifest_checksum: 'c'.repeat(64),
+          origin: 'synthetic',
+          sources: [
+            {
+              id: 'src-syn-1',
+              source_name: 'Muestra sintética Panguipulli',
+              checksum: 'd'.repeat(64),
+              is_synthetic: true,
+              is_experimental: true,
+            },
+          ],
+        },
+        pilot_report: {
+          method: {
+            model: 'baseline',
+            strategy: 'mean_clorofila_a',
+            target_variable: 'clorofila_a',
+            code_version: 's3-pilot',
+            environment: 'staging',
+          },
+          results: {
+            prediction_value: 11.4,
+            metrics: {
+              mae: 1.12,
+              rmse: 1.48,
+            },
+          },
+          limitations: [
+            'Muestra piloto acotada al periodo de prueba.',
+          ],
+          provenance: {
+            dataset_id: 'dataset-panguipulli',
+            dataset_version_id: 'ver-2026-01',
+            model_version_id: 'model-ver-01',
+          },
+        },
+      },
+      dataset_version_id: 'ver-2026-01',
+      model_version_id: 'model-ver-01',
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-29T12:00:00Z',
+      started_at: '2026-11-29T12:00:01Z',
+      completed_at: '2026-11-29T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-report-s3-82']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const reportSection = await screen.findByRole('region', {
+      name: 'Informe piloto',
+    });
+    const scopedReport = within(reportSection);
+
+    expect(
+      scopedReport.getByText(
+        /Valores experimentales generados con datos sintéticos/i
+      )
+    ).toBeInTheDocument();
+    expect(
+      scopedReport.getByText(/no incluye incertidumbre calibrada/i)
+    ).toBeInTheDocument();
+    expect(
+      scopedReport.getByText(
+        /clorofila-a es un indicador de biomasa algal y no confirma toxicidad/i
+      )
+    ).toBeInTheDocument();
+
+    const resultSection = screen.getByRole('region', { name: 'Resultado' });
+    const scopedResult = within(resultSection);
+    expect(
+      scopedResult.getByText(/no incluye incertidumbre calibrada/i)
+    ).toBeInTheDocument();
+  });
+
+  it('distingue datos mixtos en resultados de estimación', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-est-s3-82',
+      job_type: 'estimation',
+      status: 'completed',
+      config: { model_id: 'model-1', scene_id: 'scene-1' },
+      result: {
+        model_name: 'random_forest',
+        model_id: 'model-1',
+        unit: 'ug/L',
+        provenance: {
+          dataset_id: 'dataset-panguipulli',
+          version_id: 'version-mixed',
+          version_number: '2',
+          manifest_checksum: 'e'.repeat(64),
+          origin: 'mixed',
+          sources: [
+            {
+              id: 'source-synthetic',
+              checksum: 'f'.repeat(64),
+              is_synthetic: true,
+              is_experimental: true,
+            },
+            {
+              id: 'source-observational',
+              checksum: 'a'.repeat(64),
+              is_synthetic: false,
+              is_experimental: true,
+            },
+          ],
+        },
+        predictions: [
+          {
+            point_id: 'p1',
+            predicted_value: 9.5,
+            unit: 'ug/L',
+          },
+        ],
+      },
+      dataset_version_id: null,
+      model_version_id: 'model-version-1',
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-29T12:00:00Z',
+      started_at: '2026-11-29T12:00:01Z',
+      completed_at: '2026-11-29T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-est-s3-82']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const resultSection = await screen.findByRole('region', {
+      name: 'Resultado',
+    });
+    const scopedResult = within(resultSection);
+
+    expect(
+      scopedResult.getByText(/datos mixtos/i)
+    ).toBeInTheDocument();
+    expect(
+      scopedResult.getByText(/no incluye incertidumbre calibrada/i)
+    ).toBeInTheDocument();
+    expect(
+      scopedResult.getByText(
+        /clorofila-a es un indicador de biomasa algal y no confirma toxicidad/i
+      )
+    ).toBeInTheDocument();
   });
 });
