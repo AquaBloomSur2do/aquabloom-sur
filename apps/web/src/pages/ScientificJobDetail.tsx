@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
+import { PageState } from '../components/PageState';
+import {
+  getApiErrorCorrelationId,
+  isRetryableQueryError,
+} from '../services/apiClient';
 import { executionsService } from '../services/executions';
 import {
   buildPilotReportFilename,
@@ -28,6 +33,12 @@ const statusPresentation: Record<
 
 interface ScientificJobDetailProps {
   pollIntervalMs?: number;
+}
+
+interface JobLoadError {
+  message: string;
+  correlationId: string | null;
+  retryable: boolean;
 }
 
 function isInProgressStatus(status: JobStatusResponse['status']): boolean {
@@ -217,11 +228,25 @@ export function ScientificJobDetail({
   const { jobId } = useParams<{ jobId: string }>();
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<JobLoadError | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [retryRequest, setRetryRequest] = useState<{
+    jobId: string;
+    token: number;
+  } | null>(null);
+  const handledRetryTokenRef = useRef(0);
 
   useEffect(() => {
     if (!jobId) return;
 
+    const isManualRetry = Boolean(
+      retryRequest &&
+        retryRequest.jobId === jobId &&
+        retryRequest.token > handledRetryTokenRef.current
+    );
+    if (isManualRetry && retryRequest) {
+      handledRetryTokenRef.current = retryRequest.token;
+    }
     let active = true;
     let activeController = new AbortController();
     let pollTimer: number | null = null;
@@ -232,9 +257,13 @@ export function ScientificJobDetail({
       pollAttempts += 1;
 
       if (isInitialLoad) {
-        setLoading(true);
-        setError(null);
-        setJob(null);
+        if (isManualRetry) {
+          setIsRetrying(true);
+        } else {
+          setLoading(true);
+          setError(null);
+          setJob(null);
+        }
       }
 
       activeController = new AbortController();
@@ -251,9 +280,12 @@ export function ScientificJobDetail({
 
         if (isInProgressStatus(response.status)) {
           if (pollAttempts >= MAX_POLL_ATTEMPTS) {
-            setError(
-              'El sondeo automático se detuvo después de 40 consultas. Vuelve a cargar la vista para consultar el estado actualizado.'
-            );
+            setError({
+              message:
+                'El sondeo automático se detuvo después de 40 consultas. Vuelve a cargar la vista para consultar el estado actualizado.',
+              correlationId: null,
+              retryable: true,
+            });
             return;
           }
 
@@ -263,15 +295,19 @@ export function ScientificJobDetail({
         }
       } catch (loadError) {
         if (active && !activeController.signal.aborted) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : 'No se pudo cargar el detalle del trabajo.'
-          );
+          setError({
+            message:
+              loadError instanceof Error
+                ? loadError.message
+                : 'No se pudo cargar el detalle del trabajo.',
+            correlationId: getApiErrorCorrelationId(loadError),
+            retryable: isRetryableQueryError(loadError),
+          });
         }
       } finally {
         if (active && isInitialLoad) {
           setLoading(false);
+          setIsRetrying(false);
         }
       }
     };
@@ -285,7 +321,16 @@ export function ScientificJobDetail({
         window.clearTimeout(pollTimer);
       }
     };
-  }, [jobId, pollIntervalMs]);
+  }, [jobId, pollIntervalMs, retryRequest]);
+
+  const handleRetry = () => {
+    if (!jobId || isRetrying) return;
+    setIsRetrying(true);
+    setRetryRequest((current) => ({
+      jobId,
+      token: (current?.jobId === jobId ? current.token : 0) + 1,
+    }));
+  };
 
   const resolvedDatasetVersionId = job ? resolveDatasetVersionId(job) : null;
   const processingRevision =
@@ -458,14 +503,49 @@ export function ScientificJobDetail({
       ) : loading ? (
         <p role="status">Cargando detalle del trabajo...</p>
       ) : error && !job ? (
-        <div className="status-banner danger" role="alert">
-          {error}
-        </div>
+        <PageState
+          variant="error"
+          title="No se pudo consultar el trabajo"
+          message={error.message}
+          onRetry={error.retryable ? handleRetry : undefined}
+          isRetrying={isRetrying}
+          correlationId={error.correlationId}
+        />
       ) : job ? (
         <main className="grid">
           {error && (
-            <div className="status-banner danger detail-full" role="alert">
-              {error}
+            <div
+              className={`status-banner ${
+                error.retryable ? 'warning' : 'danger'
+              } detail-full`}
+              role="alert"
+              aria-busy={isRetrying || undefined}
+            >
+              <div>
+                <p>{error.message}</p>
+                {error.correlationId && (
+                  <p className="card-note">
+                    Referencia de correlación:{' '}
+                    <span className="code-pill">{error.correlationId}</span>
+                  </p>
+                )}
+                {!error.retryable && (
+                  <p className="card-note">
+                    Este error no admite reintento automático.
+                  </p>
+                )}
+              </div>
+              {error.retryable && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleRetry}
+                  disabled={isRetrying}
+                  aria-busy={isRetrying || undefined}
+                >
+                  {isRetrying ? 'Reintentando...' : 'Reintentar'}
+                </button>
+              )}
             </div>
           )}
           <section className="card">
