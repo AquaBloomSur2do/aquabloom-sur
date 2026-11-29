@@ -679,7 +679,7 @@ def test_execution_job_sanitizes_oversized_exception_message(
 
 
 def test_execution_job_persists_failed_state_on_cancellation(
-    monkeypatch, fake_database
+    monkeypatch, fake_database, caplog
 ):
     """Una cancelación del worker deja el trabajo en failed y relanza CancelledError."""
     job_id = str(uuid.uuid4())
@@ -704,9 +704,21 @@ def test_execution_job_persists_failed_state_on_cancellation(
         "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
         cancel_algorithm,
     )
+    caplog.set_level(
+        "WARNING", logger="apps.scientific.app.domains.execution.service_execution"
+    )
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(process_scientific_job(job_id, "estimation", config))
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "failed"
+    )
+    assert execution_record.job_id == job_id
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
 
     status_response = client.get(f"/api/v1/executions/{job_id}", headers=AUTH_HEADERS)
     assert status_response.status_code == 200
@@ -714,6 +726,147 @@ def test_execution_job_persists_failed_state_on_cancellation(
     assert data["status"] == "failed"
     assert data["completed_at"] is not None
     assert "cancelada" in data["error_message"].lower()
+
+
+def test_execution_completion_log_includes_duration_and_status(
+    monkeypatch, fake_database, caplog
+):
+    job_id = str(uuid.uuid4())
+    sentinels = (
+        "S3-42-CSV-SENTINEL",
+        "S3-42-INPUT-PAYLOAD-SENTINEL",
+        "S3-42-SECRET-SENTINEL",
+    )
+    config = {
+        "model_id": MODEL_VERSION_ID,
+        "scene_id": SCENE_ID,
+        "csv_row": sentinels[0],
+        "input_payload": sentinels[1],
+        "secret": sentinels[2],
+    }
+    fake_database.rows.append(
+        {
+            "id": job_id,
+            "job_type": "estimation",
+            "config": config,
+            "status": "queued",
+            "organization_id": ORGANIZATION_ID,
+            "requested_by": USER_ID,
+            "result": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    async def succeed(*_args, **_kwargs):
+        return {"status": "completed", "predictions": [1.0]}
+
+    monkeypatch.setattr(
+        "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
+        succeed,
+    )
+    caplog.set_level(
+        "INFO", logger="apps.scientific.app.domains.execution.service_execution"
+    )
+
+    asyncio.run(
+        process_scientific_job(
+            job_id,
+            "estimation",
+            config,
+            correlation_id="corr-execution-success",
+        )
+    )
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "completed"
+    )
+    assert execution_record.job_id == job_id
+    assert execution_record.status == "completed"
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
+    assert execution_record.correlation_id == "corr-execution-success"
+    assert job_id in execution_record.getMessage()
+    assert "status=completed" in execution_record.getMessage()
+
+    for record in caplog.records:
+        assert sentinels[0] not in record.getMessage()
+        assert sentinels[1] not in record.getMessage()
+        assert sentinels[2] not in record.getMessage()
+        for value in record.__dict__.values():
+            assert sentinels[0] not in str(value)
+            assert sentinels[1] not in str(value)
+            assert sentinels[2] not in str(value)
+
+
+def test_execution_failed_log_includes_safe_duration_and_no_input_data(
+    monkeypatch, fake_database, caplog
+):
+    job_id = str(uuid.uuid4())
+    sentinels = (
+        "S3-42-CSV-SENTINEL",
+        "S3-42-INPUT-PAYLOAD-SENTINEL",
+        "S3-42-SECRET-SENTINEL",
+    )
+    config = {
+        "model_id": MODEL_VERSION_ID,
+        "scene_id": SCENE_ID,
+        "csv_row": sentinels[0],
+        "input_payload": sentinels[1],
+        "secret": sentinels[2],
+    }
+    fake_database.rows.append(
+        {
+            "id": job_id,
+            "job_type": "estimation",
+            "config": config,
+            "status": "queued",
+            "organization_id": ORGANIZATION_ID,
+            "requested_by": USER_ID,
+            "result": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError("Fallo controlado sin datos de entrada")
+
+    monkeypatch.setattr(
+        "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
+        fail,
+    )
+    caplog.set_level(
+        "INFO", logger="apps.scientific.app.domains.execution.service_execution"
+    )
+
+    asyncio.run(
+        process_scientific_job(
+            job_id,
+            "estimation",
+            config,
+            correlation_id="corr-execution-failed",
+        )
+    )
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "failed"
+    )
+    assert execution_record.job_id == job_id
+    assert execution_record.status == "failed"
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
+    assert execution_record.correlation_id == "corr-execution-failed"
+
+    for record in caplog.records:
+        record_text = " ".join(
+            [record.getMessage(), *(str(value) for value in record.__dict__.values())]
+        )
+        assert sentinels[0] not in record_text
+        assert sentinels[1] not in record_text
+        assert sentinels[2] not in record_text
 
 
 def test_failed_job_error_is_isolated_by_organization(monkeypatch, fake_database):
