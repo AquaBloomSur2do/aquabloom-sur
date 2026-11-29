@@ -7,39 +7,76 @@ from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
 from apps.api.app.core.auth import verify_supabase_jwt
+from apps.api.app.domains.library import controller_library
 from apps.api.app.main import app
 
-client = TestClient(app)
 RESOURCE_ID = uuid4()
 VERSION_ID = uuid4()
 NEXT_VERSION_ID = uuid4()
 ORGANIZATION_ID = uuid4()
 
 
-class FakeMembershipQuery:
-    def __init__(self, memberships):
-        self.memberships = memberships
+@pytest.fixture
+def client():
+    original_overrides = app.dependency_overrides.copy()
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(original_overrides)
+
+
+class FakeQuery:
+    def __init__(self, rows):
+        self.rows = rows
         self.filters = {}
+        self.neq_filters = {}
+        self.updated = None
 
     def select(self, *_args, **_kwargs):
+        return self
+
+    def update(self, payload):
+        self.updated = payload
         return self
 
     def eq(self, field, value):
         self.filters[field] = str(value)
         return self
 
+    def neq(self, field, value):
+        self.neq_filters[field] = str(value)
+        return self
+
     def limit(self, _limit):
         return self
 
     def execute(self):
-        rows = [
+        matching = [
             row
-            for row in self.memberships
+            for row in self.rows
             if all(
                 str(row.get(field)) == value for field, value in self.filters.items()
             )
+            and all(
+                str(row.get(field)) != value
+                for field, value in self.neq_filters.items()
+            )
         ]
-        return SimpleNamespace(data=rows)
+        if self.updated is not None:
+            for row in matching:
+                row.update(self.updated)
+        return SimpleNamespace(data=[row.copy() for row in matching])
+
+
+class FakeSchema:
+    def __init__(self, database, schema_name):
+        self.database = database
+        self.schema_name = schema_name
+
+    def table(self, table_name):
+        return FakeQuery(self.database.rows_for(self.schema_name, table_name))
 
 
 class FakeRpc:
@@ -81,27 +118,28 @@ class FakeDataRpc:
         return SimpleNamespace(data=self.data)
 
 
-class FakeLibraryClient:
-    def __init__(self, error=None):
-        self.error = error
+class FakeDatabase:
+    def __init__(self, memberships, rpc_error=None, review_request=None):
+        self.memberships = memberships
+        self.review_requests = [review_request] if review_request else []
+        self.rpc_error = rpc_error
+
+    def rows_for(self, schema_name, table_name):
+        if schema_name == "library" and table_name == "review_requests":
+            return self.review_requests
+        if schema_name == "public" and table_name == "memberships":
+            return self.memberships
+        raise AssertionError(f"Unexpected table: {schema_name}.{table_name}")
+
+    def schema(self, schema_name):
+        return FakeSchema(self, schema_name)
+
+    def table(self, table_name):
+        return FakeQuery(self.rows_for("public", table_name))
 
     def rpc(self, function_name, params):
         assert function_name == "create_library_resource_with_initial_version"
-        self.params = params
-        return FakeRpc(params, self.error)
-
-
-class FakeDatabase:
-    def __init__(self, memberships, rpc_error=None):
-        self.memberships = memberships
-        self.library_client = FakeLibraryClient(rpc_error)
-
-    def table(self, table_name):
-        assert table_name == "memberships"
-        return FakeMembershipQuery(self.memberships)
-
-    def rpc(self, function_name, params):
-        return self.library_client.rpc(function_name, params)
+        return FakeRpc(params, self.rpc_error)
 
 
 class FakeVersionDatabase(FakeDatabase):
@@ -123,9 +161,10 @@ class FakeVersionDatabase(FakeDatabase):
 
     def rpc(self, function_name, params):
         if function_name == "create_library_resource_version":
-            if params["p_resource_id"] != str(RESOURCE_ID) or params[
-                "p_owner_organization_id"
-            ] != str(ORGANIZATION_ID):
+            if (
+                params["p_resource_id"] != str(RESOURCE_ID)
+                or params["p_owner_organization_id"] != str(ORGANIZATION_ID)
+            ):
                 raise APIError(
                     {"code": "P0002", "message": "Resource not found in organization"}
                 )
@@ -235,8 +274,24 @@ def resource_list_item(
     }
 
 
+def make_review_request(author_id):
+    return {
+        "id": str(uuid4()),
+        "resource_version_id": str(uuid4()),
+        "organization_id": str(uuid4()),
+        "author_id": str(author_id),
+        "status": "submitted",
+        "decision": None,
+        "reason": None,
+        "decided_by": None,
+        "decided_at": None,
+    }
+
+
 @pytest.mark.parametrize("role", ["author", "org_admin"])
-def test_authorized_member_creates_resource_and_initial_draft(monkeypatch, role):
+def test_authorized_member_creates_resource_and_initial_draft(
+    client, monkeypatch, role
+):
     user_id = uuid4()
     database = FakeDatabase(
         [
@@ -248,9 +303,7 @@ def test_authorized_member_creates_resource_and_initial_draft(monkeypatch, role)
             }
         ]
     )
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
-    )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -271,7 +324,7 @@ def test_authorized_member_creates_resource_and_initial_draft(monkeypatch, role)
     assert response.json()["visibility"] == "private"
 
 
-def test_member_without_author_role_cannot_create_resource(monkeypatch):
+def test_member_without_author_role_cannot_create_resource(client, monkeypatch):
     user_id = uuid4()
     database = FakeDatabase(
         [
@@ -283,9 +336,7 @@ def test_member_without_author_role_cannot_create_resource(monkeypatch):
             }
         ]
     )
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
-    )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -302,7 +353,7 @@ def test_member_without_author_role_cannot_create_resource(monkeypatch):
     assert "membresía activa" in response.json()["message"]
 
 
-def test_duplicate_resource_title_returns_conflict(monkeypatch):
+def test_duplicate_resource_title_returns_conflict(client, monkeypatch):
     user_id = uuid4()
     database = FakeDatabase(
         [
@@ -318,9 +369,7 @@ def test_duplicate_resource_title_returns_conflict(monkeypatch):
             "message": "duplicate key value violates unique constraint",
         },
     )
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
-    )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -337,12 +386,12 @@ def test_duplicate_resource_title_returns_conflict(monkeypatch):
     assert "Ya existe un recurso" in response.json()["message"]
 
 
-def test_new_resource_version_preserves_and_returns_each_version(monkeypatch):
+def test_new_resource_version_preserves_and_returns_each_version(
+    client, monkeypatch
+):
     user_id = uuid4()
     database = FakeVersionDatabase([authorized_membership(user_id)])
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
-    )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -376,12 +425,10 @@ def test_new_resource_version_preserves_and_returns_each_version(monkeypatch):
     assert new_response.json()["version"] == "1.1.0"
 
 
-def test_duplicate_resource_version_returns_conflict(monkeypatch):
+def test_duplicate_resource_version_returns_conflict(client, monkeypatch):
     user_id = uuid4()
     database = FakeVersionDatabase([authorized_membership(user_id)])
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
-    )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -398,12 +445,10 @@ def test_duplicate_resource_version_returns_conflict(monkeypatch):
     assert "versión indicada ya existe" in response.json()["message"]
 
 
-def test_unknown_resource_version_returns_not_found(monkeypatch):
+def test_unknown_resource_version_returns_not_found(client, monkeypatch):
     user_id = uuid4()
     database = FakeVersionDatabase([authorized_membership(user_id)])
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
-    )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -419,7 +464,7 @@ def test_unknown_resource_version_returns_not_found(monkeypatch):
 
 
 def test_resource_list_includes_owned_drafts_and_published_public_resources(
-    monkeypatch,
+    client, monkeypatch
 ):
     user_id = uuid4()
     another_organization_id = uuid4()
@@ -456,9 +501,7 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
             ),
         ],
     )
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
-    )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -475,3 +518,69 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
     assert set(resources) == {"Borrador propio", "Recurso público publicado"}
     assert resources["Borrador propio"]["version"]["status"] == "draft"
     assert resources["Recurso público publicado"]["version"]["status"] == "published"
+
+
+@pytest.mark.parametrize("role", ["org_admin", "reviewer"])
+def test_author_cannot_approve_own_version_with_review_role(client, monkeypatch, role):
+    author_id = uuid4()
+    review_request = make_review_request(author_id)
+    database = FakeDatabase(
+        [
+            {
+                "user_id": str(author_id),
+                "organization_id": review_request["organization_id"],
+                "status": "active",
+                "role": role,
+            }
+        ],
+        review_request=review_request,
+    )
+    monkeypatch.setattr(controller_library, "supabase", database)
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(author_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/review-requests/{review_request['id']}/decision",
+        json={"decision": "approved", "reason": "Revisión completa."},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "SELF_REVIEW_FORBIDDEN"
+    assert review_request["status"] == "submitted"
+    assert review_request["decided_by"] is None
+
+
+def test_second_authorized_reviewer_can_approve_request(client, monkeypatch):
+    author_id = uuid4()
+    reviewer_id = uuid4()
+    review_request = make_review_request(author_id)
+    database = FakeDatabase(
+        [
+            {
+                "user_id": str(reviewer_id),
+                "organization_id": review_request["organization_id"],
+                "status": "active",
+                "role": "reviewer",
+            }
+        ],
+        review_request=review_request,
+    )
+    monkeypatch.setattr(controller_library, "supabase", database)
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(reviewer_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/review-requests/{review_request['id']}/decision",
+        json={"decision": "approved", "reason": "Criterios satisfechos."},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "approved"
+    assert response.json()["decided_by"] == str(reviewer_id)
+    assert response.json()["author_id"] == str(author_id)

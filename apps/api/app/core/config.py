@@ -1,24 +1,358 @@
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REDACTED_VALUE = "[REDACTED]"
+ALLOWED_URL_SCHEMES: frozenset[str] = frozenset({"http", "https"})
+STRICT_STARTUP_ENVIRONMENTS: frozenset[str] = frozenset(
+    {"staging", "production"}
+)
+SENSITIVE_QUERY_KEYS: frozenset[str] = frozenset(
+    {
+        "apikey",
+        "api_key",
+        "key",
+        "token",
+        "access_token",
+        "secret",
+        "password",
+        "passwd",
+        "pwd",
+        "auth",
+        "authorization",
+    }
+)
+SENSITIVE_ENV_MARKERS: tuple[str, ...] = (
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+)
+CONTROL_OR_SPACE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigValidationIssue:
+    """Representa una observación de configuración inválida al arranque."""
+
+    variable: str
+    reason: str
+    sanitized_value: str
+
+
+class StartupConfigurationError(RuntimeError):
+    """Error de arranque con diagnóstico sanitizado y sin credenciales."""
+
+    def __init__(
+        self,
+        environment: str,
+        issues: list[ConfigValidationIssue],
+        diagnostic: dict[str, Any],
+    ) -> None:
+        self.environment = environment
+        self.issues = tuple(issues)
+        self.diagnostic = diagnostic
+        lines = [
+            f"Configuración de arranque inválida en ambiente '{environment}':"
+        ]
+        for issue in self.issues:
+            lines.append(
+                f"- {issue.variable}: {issue.reason} "
+                f"(valor: {issue.sanitized_value})"
+            )
+        message = "\n".join(lines)
+        super().__init__(message)
+
+
+def redact_sensitive_text(text: str, secret_values: Iterable[str] = ()) -> str:
+    """Reemplaza valores sensibles conocidos por `[REDACTED]`."""
+    sanitized = text
+    candidates = sorted(
+        {value for value in secret_values if value and len(value) >= 3},
+        key=len,
+        reverse=True,
+    )
+    for secret in candidates:
+        sanitized = sanitized.replace(secret, REDACTED_VALUE)
+    return sanitized
+
+
+def sanitize_url_for_diagnostic(
+    raw_url: str,
+    secret_values: Iterable[str] = (),
+) -> str:
+    """Sanitiza una URL para diagnóstico sin exponer credenciales ni tokens."""
+    stripped = raw_url.strip()
+    if not stripped:
+        return "<vacía>"
+
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError:
+        return "<url-malformada>"
+
+    netloc = parsed.netloc
+    if "@" in netloc:
+        _, host_part = netloc.rsplit("@", 1)
+        netloc = f"{REDACTED_VALUE}@{host_part}"
+
+    sanitized_query = ""
+    if parsed.query:
+        query_pairs = parse_qsl(parsed.query, keep_blank_values=True)
+        redacted_pairs = [
+            (
+                key,
+                REDACTED_VALUE
+                if key.lower() in SENSITIVE_QUERY_KEYS
+                else redact_sensitive_text(val, secret_values),
+            )
+            for key, val in query_pairs
+        ]
+        sanitized_query = "&".join(f"{key}={val}" for key, val in redacted_pairs)
+
+    rebuilt = urlunsplit(
+        (parsed.scheme, netloc, parsed.path, sanitized_query, "")
+    )
+    return redact_sensitive_text(rebuilt, secret_values)
+
+
+def _find_url_error_reason(value: str) -> str | None:
+    """Evalúa una URL no vacía y devuelve la razón de invalidez si existe."""
+    if CONTROL_OR_SPACE_RE.search(value):
+        return "contiene espacios o caracteres de control no permitidos."
+
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return "formato de URL o puerto inválido."
+
+    scheme = parsed.scheme.lower()
+    reason: str | None = None
+    if scheme not in ALLOWED_URL_SCHEMES:
+        scheme_label = scheme or "ausente"
+        reason = (
+            f"esquema '{scheme_label}' no permitido; "
+            "se requiere 'http' o 'https'."
+        )
+    elif not parsed.hostname:
+        reason = "falta el host en la URL de dependencia."
+    elif parsed.username is not None or parsed.password is not None:
+        reason = "no debe incluir credenciales embebidas en la URL."
+    elif port is not None and not (1 <= port <= 65535):
+        reason = "puerto fuera de rango válido (1-65535)."
+    return reason
+
+
+def validate_dependency_url(
+    variable: str,
+    raw_url: str | None,
+    *,
+    secret_values: Iterable[str] = (),
+) -> ConfigValidationIssue | None:
+    """Valida que una URL de dependencia sea HTTP(S) válida y sin credenciales."""
+    if raw_url is None or not raw_url.strip():
+        return ConfigValidationIssue(
+            variable=variable,
+            reason=(
+                "valor vacío o no definido; "
+                "se requiere una URL http/https válida."
+            ),
+            sanitized_value="<vacía>",
+        )
+
+    value = raw_url.strip()
+    reason = _find_url_error_reason(value)
+    if reason is None:
+        return None
+
+    return ConfigValidationIssue(
+        variable=variable,
+        reason=reason,
+        sanitized_value=sanitize_url_for_diagnostic(value, secret_values),
+    )
+
+
+def _collect_secret_values(cfg: Settings) -> list[str]:
+    secrets: list[str] = []
+    for attr in ("supabase_key", "supabase_jwt_secret", "internal_service_token"):
+        secret_obj = getattr(cfg, attr, None)
+        if isinstance(secret_obj, SecretStr):
+            raw = secret_obj.get_secret_value().strip()
+            if raw:
+                secrets.append(raw)
+
+    for env_name, env_val in os.environ.items():
+        upper_name = env_name.upper()
+        if any(marker in upper_name for marker in SENSITIVE_ENV_MARKERS):
+            stripped = env_val.strip()
+            if stripped:
+                secrets.append(stripped)
+    return secrets
+
+
+def build_startup_diagnostic(
+    cfg: Settings,
+    issues: list[ConfigValidationIssue],
+    *,
+    secret_values: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Construye un diagnóstico estructurado sin imprimir credenciales."""
+
+    def _credential_status(secret_obj: SecretStr | None) -> str:
+        if secret_obj is None or not secret_obj.get_secret_value().strip():
+            return "missing"
+        return REDACTED_VALUE
+
+    dependencies: dict[str, str] = {
+        "SUPABASE_URL": sanitize_url_for_diagnostic(
+            cfg.supabase_url, secret_values
+        ),
+        "SATELLITE_SERVICE_URL": sanitize_url_for_diagnostic(
+            cfg.satellite_service_url, secret_values
+        ),
+        "SCIENTIFIC_SERVICE_URL": sanitize_url_for_diagnostic(
+            cfg.scientific_service_url, secret_values
+        ),
+    }
+    if cfg.core_api_url is not None:
+        dependencies["CORE_API_URL"] = sanitize_url_for_diagnostic(
+            cfg.core_api_url, secret_values
+        )
+
+    return {
+        "environment": cfg.environment,
+        "status": "invalid" if issues else "ok",
+        "dependencies": dependencies,
+        "credentials": {
+            "SUPABASE_KEY": _credential_status(cfg.supabase_key),
+            "SUPABASE_JWT_SECRET": _credential_status(cfg.supabase_jwt_secret),
+            "INTERNAL_SERVICE_TOKEN": _credential_status(
+                cfg.internal_service_token
+            ),
+        },
+        "errors": [
+            {
+                "variable": issue.variable,
+                "reason": issue.reason,
+                "value": issue.sanitized_value,
+            }
+            for issue in issues
+        ],
+    }
+
+
+def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
+    """Valida la configuración de dependencias y credenciales al arrancar."""
+    secret_values = _collect_secret_values(cfg)
+    issues: list[ConfigValidationIssue] = []
+
+    url_checks: list[tuple[str, str | None]] = [
+        ("SUPABASE_URL", cfg.supabase_url),
+        ("SATELLITE_SERVICE_URL", cfg.satellite_service_url),
+        ("SCIENTIFIC_SERVICE_URL", cfg.scientific_service_url),
+    ]
+    if cfg.core_api_url is not None:
+        url_checks.append(("CORE_API_URL", cfg.core_api_url))
+
+    for env_var, raw_url in url_checks:
+        issue = validate_dependency_url(
+            env_var,
+            raw_url,
+            secret_values=secret_values,
+        )
+        if issue is not None:
+            issues.append(issue)
+
+    if not cfg.supabase_key.get_secret_value().strip():
+        issues.append(
+            ConfigValidationIssue(
+                variable="SUPABASE_KEY",
+                reason="credencial obligatoria vacía.",
+                sanitized_value=REDACTED_VALUE,
+            )
+        )
+
+    optional_secrets: tuple[tuple[str, SecretStr | None, str], ...] = (
+        (
+            "INTERNAL_SERVICE_TOKEN",
+            cfg.internal_service_token,
+            "token interno definido pero vacío.",
+        ),
+        (
+            "SUPABASE_JWT_SECRET",
+            cfg.supabase_jwt_secret,
+            "secreto JWT definido pero vacío.",
+        ),
+    )
+    for var_name, secret_obj, reason in optional_secrets:
+        if secret_obj is not None and not secret_obj.get_secret_value().strip():
+            issues.append(
+                ConfigValidationIssue(
+                    variable=var_name,
+                    reason=reason,
+                    sanitized_value=REDACTED_VALUE,
+                )
+            )
+
+    diagnostic = build_startup_diagnostic(
+        cfg,
+        issues,
+        secret_values=secret_values,
+    )
+    if issues:
+        raise StartupConfigurationError(
+            environment=cfg.environment,
+            issues=issues,
+            diagnostic=diagnostic,
+        )
+    return diagnostic
 
 
 class Settings(BaseSettings):
     environment: str = "development"
     cors_origins: str = "http://localhost:5173"
+    core_api_url: str | None = None
     satellite_service_url: str = "http://satellite:8000"
     scientific_service_url: str = "http://scientific:8000"
     internal_service_token: SecretStr | None = None
+    git_sha: str | None = None
+    app_version: str | None = None
 
     # Variables obligatorias (sin valor por defecto)
     supabase_url: str
     supabase_key: SecretStr
     supabase_jwt_secret: SecretStr | None = None
-    
-    model_config = SettingsConfigDict(env_file=(".env", "apps/api/.env", "../../.env"), extra="ignore")
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", "apps/api/.env", "../../.env"),
+        extra="ignore",
+    )
+
+    def model_post_init(self, _context: Any) -> None:
+        if self.environment.strip().lower() in STRICT_STARTUP_ENVIRONMENTS:
+            validate_startup_configuration(self)
 
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",")]
 
-settings = Settings()
+    @property
+    def deployed_commit(self) -> str:
+        """Resuelve el commit o versión desplegada desde Settings."""
+        for candidate in (self.git_sha, self.app_version):
+            if candidate is not None and candidate.strip():
+                return candidate.strip()
+        return "unknown"
 
+
+settings = Settings()

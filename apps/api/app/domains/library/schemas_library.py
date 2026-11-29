@@ -4,6 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
+
+class ReviewDecisionInput(BaseModel):
+    decision: Literal["approved", "changes_requested"]
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
+    ]
+
+
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SemVer = Annotated[
     str,
