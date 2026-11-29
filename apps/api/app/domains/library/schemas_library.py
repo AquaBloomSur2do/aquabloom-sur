@@ -5,6 +5,25 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 
+class LibraryAuthorizationInfo(BaseModel):
+    provider: Literal["core_supabase_jwt_rbac"] = "core_supabase_jwt_rbac"
+    required_permission: str
+    authenticated_subject: str | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class LibraryStartupStatus(BaseModel):
+    module: Literal["library"] = "library"
+    status: Literal["ready", "disabled"]
+    enabled: bool
+    environment: str
+    authorization: LibraryAuthorizationInfo
+    routes: list[str]
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class ReviewDecisionInput(BaseModel):
     decision: Literal["approved", "changes_requested"]
     reason: Annotated[
@@ -13,7 +32,9 @@ class ReviewDecisionInput(BaseModel):
     ]
 
 
-NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+NonEmptyText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1)
+]
 SemVer = Annotated[
     str,
     StringConstraints(
@@ -32,12 +53,16 @@ class ResourceAuthor(BaseModel):
 
     @model_validator(mode="after")
     def validate_author(self) -> "ResourceAuthor":
-        if self.status == "known" and (self.name is None or not self.name.strip()):
+        if self.status == "known" and (
+            self.name is None or not self.name.strip()
+        ):
             raise ValueError("Un autor conocido requiere un nombre no vacío.")
         if self.status == "unknown" and (
             self.name is not None or self.orcid is not None
         ):
-            raise ValueError("Un autor desconocido debe tener nombre y ORCID nulos.")
+            raise ValueError(
+                "Un autor desconocido debe tener nombre y ORCID nulos."
+            )
         return self
 
 
@@ -53,7 +78,8 @@ class ResourceSource(BaseModel):
 
 class LibraryResourceCreate(BaseModel):
     title: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
     ]
     resource_type: Annotated[
         str,
