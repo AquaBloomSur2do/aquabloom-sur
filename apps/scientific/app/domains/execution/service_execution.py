@@ -14,6 +14,7 @@ from apps.scientific.app.core.correlation import resolve_correlation_id
 from apps.scientific.app.core.database import supabase
 from apps.scientific.app.domains.execution.domain_execution import (
     JobLimitExceededError,
+    PilotReportConflictError,
     build_completed_update_payload,
     build_failure_update_payload,
     build_job_accepted_response,
@@ -29,6 +30,7 @@ from apps.scientific.app.domains.execution.domain_execution import (
     format_limit_exceeded_error_message,
     job_matches_request,
     parse_training_csv,
+    prepare_pilot_report_persistence_payload,
     resolve_job_timeout,
     split_training_validation,
     validate_and_normalize_inference_points,
@@ -42,18 +44,23 @@ from apps.scientific.app.domains.execution.model_execution import (
     download_model_artifact_from_storage,
     fetch_dataset_provenance,
     fetch_training_file,
+    find_pilot_report_by_id_in_db,
+    find_pilot_report_by_job_in_db,
     find_scientific_job_in_db,
     get_dataset_version_for_training,
     get_registered_model_artifact_ref,
     get_training_origin_for_estimation,
     has_active_organization_membership,
     insert_scientific_job_in_db,
+    list_pilot_reports_in_db,
     update_scientific_job_in_db,
+    upsert_pilot_report_in_db,
 )
 from apps.scientific.app.domains.execution.schemas_execution import (
     DatasetProvenanceInfo,
     EstimationConfig,
     JobCreate,
+    PilotReportSaveRequest,
     ReproducibilityMetadata,
     TrainingConfig,
     TrainingPartitionMetadata,
@@ -376,9 +383,13 @@ async def run_scientific_algorithm(
     )
     dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
     sources_list = [
-        str(src.get("source_name") or src["id"])
+        {
+            "id": str(src["id"]),
+            "name": str(src.get("source_name") or "No informado"),
+            "checksum": str(src["checksum"]),
+        }
         for src in provenance.get("sources") or []
-        if isinstance(src, dict) and (src.get("source_name") or src.get("id"))
+        if isinstance(src, dict) and src.get("id") and src.get("checksum")
     ]
     result["pilot_report"] = build_pilot_report(
         method=build_pilot_report_method(
@@ -753,3 +764,143 @@ def create_execution_job_service(
         extra={**log_context, "job_id": str(inserted_job["id"])},
     )
     return build_job_accepted_response(inserted_job)
+
+
+def _serialize_saved_pilot_report(row: dict[str, Any]) -> dict[str, Any]:
+    serialized = dict(row)
+    if "report_id" in serialized and "id" not in serialized:
+        serialized["id"] = serialized["report_id"]
+    return serialized
+
+
+def save_pilot_report_service(
+    client,
+    *,
+    job_id: UUID,
+    payload: PilotReportSaveRequest | None,
+    user_id: UUID,
+    organization_id: UUID,
+) -> tuple[dict[str, Any], bool]:
+    """Guarda o actualiza un informe piloto vinculado a una ejecución científica (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    job = find_scientific_job_in_db(
+        client,
+        job_id=str(job_id),
+        organization_id=organization_id,
+    )
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró el trabajo.",
+        )
+
+    try:
+        db_payload = prepare_pilot_report_persistence_payload(
+            job=job,
+            organization_id=str(organization_id),
+            created_by=str(user_id),
+            requested_report=payload.report if payload is not None else None,
+            requested_title=payload.title if payload is not None else None,
+        )
+    except PilotReportConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Informe piloto inválido: {exc}",
+        ) from exc
+
+    try:
+        saved_row, created = upsert_pilot_report_in_db(
+            client,
+            organization_id=organization_id,
+            job_id=job_id,
+            db_payload=db_payload,
+            updated_at_iso=_utc_now_iso(),
+        )
+    except APIError as exc:
+        if getattr(exc, "code", None) == "23505":
+            existing = find_pilot_report_by_job_in_db(
+                client,
+                organization_id=organization_id,
+                job_id=job_id,
+            )
+            if existing is not None:
+                return _serialize_saved_pilot_report(existing), False
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="No se pudo guardar el informe piloto.",
+        ) from exc
+
+    if not saved_row:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo guardar el informe piloto.",
+        )
+
+    return _serialize_saved_pilot_report(saved_row), created
+
+
+def get_pilot_report_by_job_service(
+    client,
+    *,
+    job_id: UUID,
+    user_id: UUID,
+    organization_id: UUID,
+) -> dict[str, Any]:
+    """Recupera el informe piloto persistido asociado a un trabajo científico (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    report_row = find_pilot_report_by_job_in_db(
+        client,
+        organization_id=organization_id,
+        job_id=job_id,
+    )
+    if report_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró el informe piloto para el trabajo indicado.",
+        )
+    return _serialize_saved_pilot_report(report_row)
+
+
+def get_pilot_report_by_id_service(
+    client,
+    *,
+    report_id: UUID,
+    user_id: UUID,
+    organization_id: UUID,
+) -> dict[str, Any]:
+    """Recupera un informe piloto persistido por su identificador UUID (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    report_row = find_pilot_report_by_id_in_db(
+        client,
+        organization_id=organization_id,
+        report_id=report_id,
+    )
+    if report_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró el informe piloto.",
+        )
+    return _serialize_saved_pilot_report(report_row)
+
+
+def list_pilot_reports_service(
+    client,
+    *,
+    user_id: UUID,
+    organization_id: UUID,
+    job_id: UUID | None = None,
+) -> dict[str, Any]:
+    """Lista informes piloto persistidos dentro de la organización activa (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    rows = list_pilot_reports_in_db(
+        client,
+        organization_id=organization_id,
+        job_id=job_id,
+    )
+    items = [_serialize_saved_pilot_report(row) for row in rows]
+    return {"items": items, "total": len(items)}

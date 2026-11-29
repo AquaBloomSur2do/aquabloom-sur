@@ -1771,6 +1771,7 @@ def test_pilot_report_schema_validates_complete_and_rejects_missing_provenance()
         },
         "results": {
             "prediction_value": 15.0,
+            "unit": "ug/L",
             "predictions": [15.0],
             "metrics": {"mae": 15.0, "rmse": 15.0},
             "train_sample_count": 2,
@@ -1782,11 +1783,17 @@ def test_pilot_report_schema_validates_complete_and_rejects_missing_provenance()
         "provenance": {
             "dataset_id": DATASET_ID,
             "dataset_version_id": VERSION_ID,
-            "model_version_id": None,
+            "model_version_id": "No informado",
             "manifest": {
                 "manifest_checksum": "a" * 64,
                 "storage_path": f"datasets/{DATASET_ID}/v1/manifest.json",
-                "sources": ["sentinel-2:S2A_MSIL2A_20261120"],
+                "sources": [
+                    {
+                        "id": "sentinel-2",
+                        "name": "Sentinel-2",
+                        "checksum": "b" * 64,
+                    }
+                ],
             },
         },
     }
@@ -1797,6 +1804,7 @@ def test_pilot_report_schema_validates_complete_and_rejects_missing_provenance()
     assert len(report.limitations) == 1
     assert report.provenance.dataset_version_id == VERSION_ID
     assert report.provenance.manifest.manifest_checksum == "a" * 64
+    assert report.results.unit == "ug/L"
 
     invalid_payload = {
         key: value for key, value in valid_payload.items() if key != "provenance"
@@ -1860,6 +1868,7 @@ def test_training_execution_persists_validated_pilot_report(fake_database, monke
     assert len(validated.limitations) >= 1
     assert validated.provenance.dataset_version_id == VERSION_ID
     assert validated.provenance.manifest.manifest_checksum == "a" * 64
+    assert validated.provenance.manifest.sources[0].id == "src-01"
 
 
 def test_training_execution_fails_on_invalid_provenance_contract(
