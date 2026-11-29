@@ -460,6 +460,7 @@ curl -X GET "https://api.aquabloomsur.cl/api/v1/executions/99999999-9999-4999-89
   },
   "dataset_version_id": "88888888-8888-4888-8888-888888888888",
   "model_version_id": null,
+  "scene_id": null,
   "requested_by": "11111111-1111-4111-8111-111111111111",
   "error_message": null,
   "created_at": "2026-10-29T14:30:00Z",

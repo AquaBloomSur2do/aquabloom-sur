@@ -40,7 +40,7 @@ revisar primero el código HTTP y luego leer `message` o `detail`.
 | `HTTPException` (API y `scientific`) | `401`, `403`, `404`, `422`, `503` | `{"error":"HTTP Error","message":"..."}` o `{"error":"Not Found","message":"..."}` | Permisos, recursos, reglas de negocio y dependencias no disponibles. |
 | `RequestValidationError` (API y `scientific`) | `422` | `{"error":"Validation Error","message":"...","details":[...]}` | Body, query o encabezados que no cumplen el esquema. |
 | Proxy del Gateway (`httpx.TransportError`) | `503` | `{"error":"ServiceUnavailable","message":"La dependencia solicitada no está disponible.","details":null}` | Fallo de transporte/conexión del Gateway hacia un microservicio. Incluye `X-Correlation-ID`. |
-| `satellite` (a través del Gateway) | `422`, `503` | `{"detail":"..."}` | Validación o dependencia caída en el servicio Satellite. El Gateway conserva el cuerpo y agrega `X-Correlation-ID`. |
+| `satellite` (a través del Gateway) | `422`, `503` | `{"detail":"..."}` o `{"detail":[...]}` | Validación FastAPI/Pydantic o dependencia caída en el servicio Satellite. El Gateway conserva el cuerpo y agrega `X-Correlation-ID`. |
 | Excepción no controlada | `500` | `{"error":"InternalServerError","message":"..."}` | Fallo inesperado no modelado. |
 
 > Nota de contrato: los ejemplos de `apps/api/app/core/responses.py`
@@ -51,7 +51,9 @@ revisar primero el código HTTP y luego leer `message` o `detail`.
 ### Normalizador TypeScript compartido
 
 El siguiente adaptador sirve tanto para web como para React Native y tolera los
-sobres `{error, message}`, `{code, message}` y `{detail}`:
+sobres `{error, message, details}`, `{code, message}` y `{detail}` (tanto texto
+como arreglo de validación FastAPI/Pydantic en `satellite`), además de extraer
+el subcódigo real `details.code` en respuestas `AuthException` (`401`):
 
 ```ts
 export type NormalizedApiError = {
@@ -69,24 +71,44 @@ export function normalizeApiError(
 ): NormalizedApiError {
   const payload =
     body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const detailsObj =
+    payload.details &&
+    typeof payload.details === 'object' &&
+    !Array.isArray(payload.details)
+      ? (payload.details as Record<string, unknown>)
+      : null;
+  const isDetailArray = Array.isArray(payload.detail);
+
   const code =
-    typeof payload.code === 'string'
-      ? payload.code
-      : typeof payload.error === 'string'
-        ? payload.error
-        : `HTTP_${status}`;
+    typeof detailsObj?.code === 'string'
+      ? detailsObj.code
+      : typeof payload.code === 'string'
+        ? payload.code
+        : typeof payload.error === 'string'
+          ? payload.error
+          : `HTTP_${status}`;
+
   const message =
     typeof payload.message === 'string'
       ? payload.message
       : typeof payload.detail === 'string'
         ? payload.detail
-        : 'Error inesperado al consultar la API.';
+        : isDetailArray
+          ? 'Parámetros de entrada inválidos'
+          : 'Error inesperado al consultar la API.';
+
+  const details =
+    payload.details !== undefined
+      ? payload.details
+      : isDetailArray
+        ? payload.detail
+        : undefined;
 
   return {
     status,
     code,
     message,
-    details: payload.details,
+    details,
     correlationId: correlationId ?? undefined,
   };
 }
@@ -160,29 +182,47 @@ Códigos posibles en `details.code`: `TOKEN_EXPIRED`, `INVALID_TOKEN`,
 ### 3.3 Manejo en web
 
 ```ts
-async function loadProfile(): Promise<void> {
+async function loadProfile(token: string): Promise<Profile | null> {
   const res = await fetch(`${API_URL}/auth/me`, {
-    headers: { Accept: 'application/json' },
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
   });
 
   if (res.status === 401) {
-    await supabase.auth.signOut();
-    if (!window.location.pathname.includes('/login')) {
-      window.location.replace('/login');
-    }
     const body = await res.json().catch(() => null);
-    throw normalizeApiError(
+    const error = normalizeApiError(
       res.status,
       body,
       res.headers.get('X-Correlation-ID')
     );
+    console.warn('Sesión inválida', {
+      code: error.code,
+      correlationId: error.correlationId,
+    });
+    await supabase.auth.signOut();
+    if (!window.location.pathname.includes('/login')) {
+      window.location.replace('/login');
+    }
+    return null;
   }
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const error = normalizeApiError(
+      res.status,
+      body,
+      res.headers.get('X-Correlation-ID')
+    );
+    setErrorMessage(error.message);
+    return null;
+  }
+
+  return (await res.json()) as Profile;
 }
 ```
 
 El cliente existente `apps/web/src/services/apiClient.ts` ya redirige a `/login`
-ante `401`. Mantener ese comportamiento y conservar `X-Correlation-ID` para
-soporte.
+ante `401`. Leer siempre el cuerpo y `X-Correlation-ID` antes de cerrar sesión
+o redirigir para conservar la trazabilidad en soporte.
 
 ### 3.4 Manejo en móvil
 
@@ -193,11 +233,18 @@ async function loadProfile(token: string): Promise<Profile | null> {
   });
 
   if (res.status === 401) {
-    await supabase.auth.signOut();
-    Alert.alert(
-      'Sesión requerida',
-      'Tu sesión expiró o no es válida. Inicia sesión nuevamente.'
+    const body = await res.json().catch(() => null);
+    const error = normalizeApiError(
+      res.status,
+      body,
+      res.headers.get('X-Correlation-ID')
     );
+    console.warn('Sesión inválida', {
+      code: error.code,
+      correlationId: error.correlationId,
+    });
+    await supabase.auth.signOut();
+    Alert.alert('Sesión requerida', error.message);
     navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
     return null;
   }
@@ -372,7 +419,9 @@ function mapValidationDetails(error: NormalizedApiError): Record<string, string>
     const location = Array.isArray((item as { loc?: unknown }).loc)
       ? (item as { loc: unknown[] }).loc
       : [];
-    const field = String(location[location.length - 1] ?? 'form');
+    const pathSegments = location.length > 1 ? location.slice(1) : location;
+    const field =
+      pathSegments.length > 0 ? pathSegments.map(String).join('.') : 'form';
     const msg = String((item as { msg?: unknown }).msg ?? error.message);
     fieldErrors[field] = msg;
   }
@@ -381,8 +430,9 @@ function mapValidationDetails(error: NormalizedApiError): Record<string, string>
 }
 ```
 
-Mostrar los errores junto a cada campo cuando exista `details`; si no existe,
-mostrar `error.message` como error general del formulario.
+Mostrar los errores junto a cada campo cuando exista `details` (usando la ruta
+completa para campos anidados como `config.model_id` para evitar colisiones);
+si no existe, mostrar `error.message` como error general del formulario.
 
 ### 5.4 Manejo en móvil
 
@@ -485,20 +535,28 @@ async function fetchWithBackoff<T>(
   maxAttempts = 3
 ): Promise<T> {
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const res = await request();
-    if (res.ok) {
-      return (await res.json()) as T;
-    }
+    try {
+      const res = await request();
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
 
-    const body = await res.json().catch(() => null);
-    const apiError = normalizeApiError(
-      res.status,
-      body,
-      res.headers.get('X-Correlation-ID')
-    );
+      const body = await res.json().catch(() => null);
+      const apiError = normalizeApiError(
+        res.status,
+        body,
+        res.headers.get('X-Correlation-ID')
+      );
 
-    if (res.status !== 503 || attempt === maxAttempts) {
-      throw apiError;
+      if (res.status !== 503 || attempt === maxAttempts) {
+        throw apiError;
+      }
+    } catch (err) {
+      const isApiError =
+        err !== null && typeof err === 'object' && 'status' in err;
+      if (isApiError || attempt === maxAttempts) {
+        throw err;
+      }
     }
 
     await new Promise((resolve) =>
@@ -509,22 +567,41 @@ async function fetchWithBackoff<T>(
 }
 ```
 
-Para `POST /api/v1/executions/jobs`, reutilizar la misma
-`X-Idempotency-Key` en cada reintento para evitar trabajos duplicados.
+Para `POST /api/v1/executions/jobs`, generar una sola vez `X-Idempotency-Key` y
+reutilizarla en cada reintento para evitar trabajos duplicados:
+
+```ts
+const idempotencyKey = crypto.randomUUID();
+
+await fetchWithBackoff(() =>
+  fetch(`${API_URL}/api/v1/executions/jobs`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'X-Organization-ID': organizationId,
+      'X-Idempotency-Key': idempotencyKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      job_type: 'estimation',
+      config: { model_id: modelId, scene_id: sceneId },
+    }),
+  })
+);
+```
 
 ### 6.5 Manejo en móvil
 
 ```ts
 if (error.status === 503) {
-  Alert.alert(
-    'Servicio temporalmente no disponible',
-    'La plataforma está experimentando problemas. Intenta nuevamente en unos segundos.'
-  );
+  Alert.alert('Servicio temporalmente no disponible', error.message);
   return;
 }
 ```
 
-Aplicar el mismo mensaje, número de reintentos y backoff que la web.
+Aplicar el mismo `error.message` de negocio, número de reintentos y backoff que
+la web (RF-75).
 
 ## 7. Paridad Web / Móvil
 
@@ -539,13 +616,13 @@ Aplicar el mismo mensaje, número de reintentos y backoff que la web.
 Checklist para ambos clientes:
 
 - [ ] Interpretar primero el código HTTP y después el cuerpo.
-- [ ] Aceptar `message`, `detail` y `details` (objeto o lista).
+- [ ] Aceptar `message`, `detail` (texto o arreglo) y `details` (objeto o lista).
 - [ ] Leer y registrar `X-Correlation-ID` en errores y en soporte.
 - [ ] Usar `https://` en producción para cualquier petición con JWT.
 - [ ] Mostrar los mismos mensajes de negocio en web y móvil.
 - [ ] No reintentar `401`, `403` ni `422`.
-- [ ] Reintentar `503` con backoff y `X-Idempotency-Key` en `POST`.
-- [ ] En `401`, cerrar la sesión y redirigir al login.
+- [ ] Reintentar `503` y fallos de red transitorios con backoff y `X-Idempotency-Key` en `POST`.
+- [ ] En `401`, leer el error y `X-Correlation-ID` antes de cerrar sesión y redirigir al login.
 
 ## 8. Reproducción local
 
@@ -557,19 +634,20 @@ export TOKEN="<jwt-de-emision-local>"
 export TOKEN_INVALIDO="token-invalido"
 ```
 
-Levantar la API local:
+Levantar la API local con `ENVIRONMENT=staging` para desactivar el bypass de
+desarrollo en `apps/api/app/core/auth.py` y reproducir `401 INVALID_TOKEN` real:
 
 ```bash
-PYTHONPATH=. uvicorn apps.api.app.main:app --port 8000
+ENVIRONMENT=staging PYTHONPATH=. uvicorn apps.api.app.main:app --port 8000
 ```
 
 Comandos de verificación:
 
 ```bash
 curl -i "$API_URL/auth/me"
+curl -i "$API_URL/auth/me" -H "Authorization: Bearer $TOKEN_INVALIDO"
 curl -i "$API_URL/api/v1/lakes?status=inactive"
 curl -i "$API_URL/api/v1/lakes?page=letras"
-curl -i "$API_URL/api/v1/datasets/review" -H "Authorization: Bearer $TOKEN"
 ```
 
 El `503` del proxy del Gateway ocurre ante fallos de conexión `httpx` con un
@@ -582,8 +660,8 @@ prueba para liberar el puerto.
 
 - Los ejemplos OpenAPI de `COMMON_ERRORS` incluyen `code` y `request_id`; el
   runtime devuelve `error` y expone la correlación solo en la cabecera.
-- `satellite` responde con `{"detail": "..."}` para `422` y `503`, mientras la
-  API, el proxy del Gateway y `scientific` usan `{error, message, details}`.
-  Los clientes deben normalizar ambos formatos.
+- `satellite` responde con `{"detail": "..."}` o `{"detail": [...]}` para `422`
+  y `503`, mientras la API, el proxy del Gateway y `scientific` usan
+  `{error, message, details}`. Los clientes deben normalizar ambos formatos.
 - Algunos errores de negocio usan `422` con el sobre `HTTP Error` en lugar de
   `Validation Error`. Nuevamente, el código HTTP es el criterio principal.
