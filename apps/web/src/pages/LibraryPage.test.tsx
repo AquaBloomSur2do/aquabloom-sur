@@ -10,6 +10,23 @@ vi.mock('../services/apiClient', async (importOriginal) => {
   return { ...original, apiClient: { ...original.apiClient, get: mockGet } };
 });
 
+vi.mock('../services/executions', () => ({
+  getActiveOrganizationId: vi.fn().mockResolvedValue('org-1'),
+}));
+
+function libraryResource(id: string, title: string) {
+  return {
+    id,
+    owner_organization_id: 'org-1',
+    title,
+    resource_type: 'dataset',
+    lake_id: null,
+    visibility: 'private' as const,
+    created_at: '2026-11-29T00:00:00Z',
+    version: null,
+  };
+}
+
 describe('LibraryPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -57,11 +74,7 @@ describe('LibraryPage', () => {
       if (path === 'library/resources?lake_id=lake-panguipulli') {
         return Promise.resolve({
           items: [
-            {
-              id: 'resource-1',
-              title: 'Recurso Panguipulli',
-              resource_type: 'dataset',
-            },
+            libraryResource('resource-1', 'Recurso Panguipulli'),
           ],
           page: 1,
           page_size: 10,
@@ -106,7 +119,7 @@ describe('LibraryPage', () => {
       }
       return Promise.resolve({
         items: [
-          { id: 'resource-1', title: 'Recurso disponible', resource_type: 'data' },
+          libraryResource('resource-1', 'Recurso disponible'),
         ],
         page: 1,
         page_size: 10,

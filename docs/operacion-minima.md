@@ -296,6 +296,61 @@ Fallos habituales:
   `VITE_API_URL` debe apuntar al Gateway correcto (`localhost:5000` en Compose,
   `localhost:8000` para el API local).
 
+## Comprobación de fallo recuperable en ejecuciones
+
+La prueba automatizada
+`test_web_execution_failure_is_safe_correlated_and_recoverable` en
+`apps/api/tests/test_training_integration.py` inyecta una excepción sintética
+durante la primera ejecución del Gateway y ejecuta luego un entrenamiento
+válido en la misma aplicación. Verifica el estado terminal, el error genérico,
+las marcas de tiempo, la correlación en los logs y que la segunda ejecución
+complete. Para repetirla desde la raíz del repositorio:
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+python -m pytest apps/api/tests/test_training_integration.py -k test_web_execution_failure_is_safe_correlated_and_recoverable -q
+```
+
+La inyección de excepción es exclusiva de la prueba; no hay un parámetro de
+producción para forzar fallos arbitrarios. En un entorno staging, se puede
+provocar un fallo controlado solicitando una estimación cuyo
+`training_job_id` sintético no exista. La solicitud debe estar autenticada y
+usar UUID sintéticos válidos para `model_id`, `scene_id` y `training_job_id`:
+
+```powershell
+$correlationId = "ops-S3-90-failure-001"
+$failed = Invoke-RestMethod `
+  -Uri http://localhost:5000/api/v1/executions/jobs `
+  -Method Post `
+  -Headers @{
+    "Authorization" = "Bearer <TOKEN_DE_PRUEBA>"
+    "X-Organization-ID" = "<ORGANIZATION_ID_DE_PRUEBA>"
+    "X-Correlation-ID" = $correlationId
+  } `
+  -ContentType "application/json" `
+  -Body '{"job_type":"ESTIMATION","config":{"model_id":"11111111-2222-4333-8444-555555555555","scene_id":"33333333-4444-4555-8666-777777777777","training_job_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}}'
+$failedJobId = $failed.job_id
+Invoke-RestMethod `
+  -Uri "http://localhost:5000/api/v1/executions/$failedJobId" `
+  -Headers @{
+    "Authorization" = "Bearer <TOKEN_DE_PRUEBA>"
+    "X-Organization-ID" = "<ORGANIZATION_ID_DE_PRUEBA>"
+  }
+docker compose logs --since=15m gateway |
+  Select-String -SimpleMatch -Pattern $correlationId, $failedJobId
+```
+
+Confirma `status: failed`, `result: null`, `started_at` y `completed_at`
+coherentes, y que `error_message` sea genérico y no contenga detalles de la
+excepción. El `correlation_id` no se guarda en la fila del trabajo: la
+asociación consultable se establece en los logs mediante `job_id` y
+`correlation_id`. Luego crea una nueva ejecución de entrenamiento con una
+versión publicada disponible en el entorno y consulta su estado; debe llegar a
+`completed` para confirmar recuperación real en ese despliegue. Usa siempre
+datos y credenciales sintéticos/autorizados. Esta receta describe una
+comprobación manual que debe ejecutarse en el entorno objetivo; no afirma que
+se haya ejecutado en staging.
+
 ## Recuperación básica y límites de las tareas
 
 1. Identifica el servicio afectado con `docker compose ps` y sus logs. Para el
