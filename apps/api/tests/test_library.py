@@ -110,6 +110,14 @@ class FakeRpc:
         )
 
 
+class FakeDataRpc:
+    def __init__(self, data):
+        self.data = data
+
+    def execute(self):
+        return SimpleNamespace(data=self.data)
+
+
 class FakeDatabase:
     def __init__(self, memberships, rpc_error=None, review_request=None):
         self.memberships = memberships
@@ -132,14 +140,6 @@ class FakeDatabase:
     def rpc(self, function_name, params):
         assert function_name == "create_library_resource_with_initial_version"
         return FakeRpc(params, self.rpc_error)
-
-
-class FakeDataRpc:
-    def __init__(self, data):
-        self.data = data
-
-    def execute(self):
-        return SimpleNamespace(data=self.data)
 
 
 class FakeVersionDatabase(FakeDatabase):
@@ -279,8 +279,45 @@ def authorized_membership(user_id, role="author", organization_id=ORGANIZATION_I
     return {
         "user_id": str(user_id),
         "organization_id": str(organization_id),
+def authorized_membership(user_id, role="author"):
+    return {
+        "user_id": str(user_id),
+        "organization_id": str(ORGANIZATION_ID),
         "status": "active",
         "role": role,
+    }
+
+
+def resource_list_item(
+    *,
+    resource_id,
+    owner_organization_id,
+    title,
+    visibility,
+    version,
+):
+    created_at = datetime(2026, 11, 28, tzinfo=UTC).isoformat()
+    version_row = None
+    if version is not None:
+        version_row = {
+            "id": str(uuid4()),
+            "resource_id": str(resource_id),
+            "version": version["number"],
+            "status": version["status"],
+            "author": {"status": "known", "name": "Equipo científico"},
+            "license": {"spdx_id": "CC-BY-4.0", "url": None},
+            "source": {"name": "Repositorio científico", "url": None},
+            "created_at": created_at,
+        }
+    return {
+        "id": str(resource_id),
+        "owner_organization_id": str(owner_organization_id),
+        "title": title,
+        "resource_type": "document",
+        "lake_id": None,
+        "visibility": visibility,
+        "created_at": created_at,
+        "version": version_row,
     }
 
 
@@ -433,16 +470,7 @@ def test_new_resource_version_preserves_and_returns_each_version(
     client, monkeypatch
 ):
     user_id = uuid4()
-    database = FakeVersionDatabase(
-        [
-            {
-                "user_id": str(user_id),
-                "organization_id": str(ORGANIZATION_ID),
-                "status": "active",
-                "role": "author",
-            }
-        ]
-    )
+    database = FakeVersionDatabase([authorized_membership(user_id)])
     monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
@@ -479,16 +507,7 @@ def test_new_resource_version_preserves_and_returns_each_version(
 
 def test_duplicate_resource_version_returns_conflict(client, monkeypatch):
     user_id = uuid4()
-    database = FakeVersionDatabase(
-        [
-            {
-                "user_id": str(user_id),
-                "organization_id": str(ORGANIZATION_ID),
-                "status": "active",
-                "role": "author",
-            }
-        ]
-    )
+    database = FakeVersionDatabase([authorized_membership(user_id)])
     monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
@@ -508,16 +527,7 @@ def test_duplicate_resource_version_returns_conflict(client, monkeypatch):
 
 def test_unknown_resource_version_returns_not_found(client, monkeypatch):
     user_id = uuid4()
-    database = FakeVersionDatabase(
-        [
-            {
-                "user_id": str(user_id),
-                "organization_id": str(ORGANIZATION_ID),
-                "status": "active",
-                "role": "author",
-            }
-        ]
-    )
+    database = FakeVersionDatabase([authorized_membership(user_id)])
     monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
@@ -574,6 +584,7 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
     monkeypatch.setattr(
         "apps.api.app.domains.library.controller_library.supabase", database
     )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
