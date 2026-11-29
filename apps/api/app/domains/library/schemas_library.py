@@ -66,13 +66,6 @@ class LibraryResourceCreate(BaseModel):
     source: ResourceSource
 
 
-class LibraryResourceVersionCreate(BaseModel):
-    version: SemVer
-    author: ResourceAuthor
-    license: ResourceLicense | None
-    source: ResourceSource
-
-
 class LibraryResourceVersionCreated(BaseModel):
     id: UUID
     version: str
@@ -80,6 +73,13 @@ class LibraryResourceVersionCreated(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class LibraryResourceVersionCreate(BaseModel):
+    version: SemVer
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
 
 
 class LibraryResourceVersionDetails(BaseModel):

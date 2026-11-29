@@ -54,6 +54,15 @@ def _validate_membership(
 
 
 def _parse_user_id(user_id: str) -> UUID:
+    try:
+        return UUID(user_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin un identificador de usuario válido.",
+        ) from exc
+
+
 def _fetch_rows(query) -> list[dict]:
     response = query.execute()
     return response.data or []
@@ -158,23 +167,10 @@ def create_library_resource_service(
     organization_id: UUID,
     resource_input: LibraryResourceCreate,
 ) -> LibraryResourceCreated:
-    try:
-        return UUID(user_id)
-    except (ValueError, TypeError, AttributeError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token sin un identificador de usuario válido.",
-        ) from exc
-
-
-def create_library_resource_service(
-    client,
-    user_id: str,
-    organization_id: UUID,
-    resource_input: LibraryResourceCreate,
-) -> LibraryResourceCreated:
     creator_id = _parse_user_id(user_id)
-    _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
+    _validate_membership(
+        client, creator_id, organization_id, RESOURCE_CREATE_ROLES
+    )
 
     params = {
         "p_owner_organization_id": str(organization_id),
@@ -233,7 +229,9 @@ def create_library_resource_version_service(
     version_input: LibraryResourceVersionCreate,
 ) -> LibraryResourceVersionDetails:
     creator_id = _parse_user_id(user_id)
-    _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
+    _validate_membership(
+        client, creator_id, organization_id, RESOURCE_CREATE_ROLES
+    )
 
     params = {
         "p_resource_id": str(resource_id),

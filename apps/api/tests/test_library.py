@@ -110,24 +110,6 @@ class FakeRpc:
         )
 
 
-class FakeDataRpc:
-    def __init__(self, data):
-        self.data = data
-
-    def execute(self):
-        return SimpleNamespace(data=self.data)
-
-
-class FakeLibraryClient:
-    def __init__(self, error=None):
-        self.error = error
-
-    def rpc(self, function_name, params):
-        assert function_name == "create_library_resource_with_initial_version"
-        self.params = params
-        return FakeRpc(params, self.error)
-
-
 class FakeDatabase:
     def __init__(self, memberships, rpc_error=None, review_request=None):
         self.memberships = memberships
@@ -152,6 +134,14 @@ class FakeDatabase:
         return FakeRpc(params, self.rpc_error)
 
 
+class FakeDataRpc:
+    def __init__(self, data):
+        self.data = data
+
+    def execute(self):
+        return SimpleNamespace(data=self.data)
+
+
 class FakeVersionDatabase(FakeDatabase):
     def __init__(self, memberships):
         super().__init__(memberships)
@@ -171,9 +161,10 @@ class FakeVersionDatabase(FakeDatabase):
 
     def rpc(self, function_name, params):
         if function_name == "create_library_resource_version":
-            if params["p_resource_id"] != str(RESOURCE_ID) or params[
-                "p_owner_organization_id"
-            ] != str(ORGANIZATION_ID):
+            if (
+                params["p_resource_id"] != str(RESOURCE_ID)
+                or params["p_owner_organization_id"] != str(ORGANIZATION_ID)
+            ):
                 raise APIError(
                     {"code": "P0002", "message": "Resource not found in organization"}
                 )
@@ -230,12 +221,6 @@ def valid_version_payload(version="1.1.0"):
     }
 
 
-def authorized_membership(user_id, role="author"):
-    return {
-        "user_id": str(user_id),
-        "organization_id": str(ORGANIZATION_ID),
-        "status": "active",
-        "role": role,
 def make_review_request(author_id):
     return {
         "id": str(uuid4()),
@@ -348,12 +333,21 @@ def test_duplicate_resource_title_returns_conflict(client, monkeypatch):
     assert "Ya existe un recurso" in response.json()["message"]
 
 
-def test_new_resource_version_preserves_and_returns_each_version(monkeypatch):
+def test_new_resource_version_preserves_and_returns_each_version(
+    client, monkeypatch
+):
     user_id = uuid4()
-    database = FakeVersionDatabase([authorized_membership(user_id)])
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
+    database = FakeVersionDatabase(
+        [
+            {
+                "user_id": str(user_id),
+                "organization_id": str(ORGANIZATION_ID),
+                "status": "active",
+                "role": "author",
+            }
+        ]
     )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -387,12 +381,19 @@ def test_new_resource_version_preserves_and_returns_each_version(monkeypatch):
     assert new_response.json()["version"] == "1.1.0"
 
 
-def test_duplicate_resource_version_returns_conflict(monkeypatch):
+def test_duplicate_resource_version_returns_conflict(client, monkeypatch):
     user_id = uuid4()
-    database = FakeVersionDatabase([authorized_membership(user_id)])
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
+    database = FakeVersionDatabase(
+        [
+            {
+                "user_id": str(user_id),
+                "organization_id": str(ORGANIZATION_ID),
+                "status": "active",
+                "role": "author",
+            }
+        ]
     )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -409,12 +410,19 @@ def test_duplicate_resource_version_returns_conflict(monkeypatch):
     assert "versión indicada ya existe" in response.json()["message"]
 
 
-def test_unknown_resource_version_returns_not_found(monkeypatch):
+def test_unknown_resource_version_returns_not_found(client, monkeypatch):
     user_id = uuid4()
-    database = FakeVersionDatabase([authorized_membership(user_id)])
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase", database
+    database = FakeVersionDatabase(
+        [
+            {
+                "user_id": str(user_id),
+                "organization_id": str(ORGANIZATION_ID),
+                "status": "active",
+                "role": "author",
+            }
+        ]
     )
+    monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
         verify_supabase_jwt,
@@ -427,6 +435,8 @@ def test_unknown_resource_version_returns_not_found(monkeypatch):
     )
 
     assert response.status_code == 404
+
+
 @pytest.mark.parametrize("role", ["org_admin", "reviewer"])
 def test_author_cannot_approve_own_version_with_review_role(client, monkeypatch, role):
     author_id = uuid4()
