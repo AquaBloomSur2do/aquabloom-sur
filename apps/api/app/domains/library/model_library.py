@@ -9,6 +9,7 @@ from apps.api.app.core.config import Settings, settings
 from apps.api.app.domains.library.domain_library import LIBRARY_STORAGE_BUCKET
 
 LIBRARY_RESOURCES_TABLE = "library_resources"
+LIBRARY_VERSION_FILES_TABLE = "version_files"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,10 +44,55 @@ def upload_library_file_to_storage(
         content,
         file_options={
             "content-type": content_type or "application/octet-stream",
-            "upsert": "true",
+            "upsert": "false",
         },
     )
     return storage_path
+
+
+def remove_library_file_from_storage(
+    client: Any,
+    storage_path: str,
+    bucket: str = LIBRARY_STORAGE_BUCKET,
+) -> None:
+    """Elimina el objeto de Storage cuando no se pudieron guardar sus metadatos."""
+    client.storage.from_(bucket).remove([storage_path])
+
+
+def insert_library_file_metadata(
+    client: Any,
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Persiste la referencia y el checksum del archivo en la biblioteca."""
+    response = (
+        client.schema("library")
+        .table(LIBRARY_VERSION_FILES_TABLE)
+        .insert(metadata)
+        .execute()
+    )
+    if not response.data or not isinstance(response.data[0], dict):
+        raise RuntimeError("La base de datos no devolvió los metadatos del archivo.")
+    return response.data[0]
+
+
+def get_library_file_metadata(
+    client: Any,
+    storage_path: str,
+    bucket: str = LIBRARY_STORAGE_BUCKET,
+) -> dict[str, Any]:
+    """Recupera los metadatos persistidos para un objeto de Storage."""
+    response = (
+        client.schema("library")
+        .table(LIBRARY_VERSION_FILES_TABLE)
+        .select("*")
+        .eq("bucket", bucket)
+        .eq("storage_path", storage_path)
+        .limit(1)
+        .execute()
+    )
+    if not response.data or not isinstance(response.data[0], dict):
+        raise LookupError("No existen metadatos para el archivo de biblioteca.")
+    return response.data[0]
 
 
 def download_library_file_from_storage(

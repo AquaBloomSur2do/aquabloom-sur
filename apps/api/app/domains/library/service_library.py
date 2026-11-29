@@ -29,6 +29,9 @@ from apps.api.app.domains.library.domain_library import (
 from apps.api.app.domains.library.model_library import (
     download_library_file_from_storage,
     get_library_environment_snapshot,
+    get_library_file_metadata,
+    insert_library_file_metadata,
+    remove_library_file_from_storage,
     upload_library_file_to_storage,
 )
 from apps.api.app.domains.library.schemas_library import (
@@ -519,25 +522,45 @@ def store_library_file_with_checksum(
         content_type=content_type,
         bucket=bucket,
     )
-    return {
+    metadata = {
         "bucket": bucket,
         "storage_path": storage_path,
         "filename": filename.strip(),
         "content_type": content_type,
         "size_bytes": len(content),
         "checksum": checksum,
+        "resource_version_id": str(version_id),
     }
+    try:
+        return insert_library_file_metadata(client, metadata)
+    except Exception:
+        try:
+            remove_library_file_from_storage(client, storage_path, bucket=bucket)
+        except Exception as cleanup_error:
+            raise RuntimeError(
+                "No se pudieron guardar los metadatos ni limpiar el archivo de Storage."
+            ) from cleanup_error
+        raise
 
 
 def retrieve_and_verify_library_file(
     client: Any,
     *,
     storage_path: str,
-    expected_checksum: str,
+    expected_checksum: str | None = None,
     bucket: str = LIBRARY_STORAGE_BUCKET,
 ) -> bytes:
     """Recupera los bytes desde Storage y verifica que coincidan con el checksum."""
-    normalized_expected = validate_library_checksum(expected_checksum)
+    metadata = get_library_file_metadata(client, storage_path, bucket=bucket)
+    stored_checksum = metadata.get("checksum")
+    if not isinstance(stored_checksum, str):
+        raise TypeError("El checksum persistido del archivo no es válido.")
+    normalized_expected = validate_library_checksum(stored_checksum)
+    if (
+        expected_checksum is not None
+        and validate_library_checksum(expected_checksum) != normalized_expected
+    ):
+        raise ValueError("El checksum esperado no coincide con los metadatos guardados.")
     recovered_bytes = download_library_file_from_storage(
         client,
         storage_path,

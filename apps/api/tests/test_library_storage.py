@@ -28,6 +28,8 @@ class FakeStorageBucket:
         content: bytes,
         file_options: dict[str, str] | None = None,
     ) -> dict[str, str]:
+        if path in self._store and file_options and file_options.get("upsert") != "true":
+            raise FileExistsError(f"El archivo ya existe en Storage: {path}")
         self._store[path] = bytes(content)
         self.last_file_options = file_options
         return {"path": path}
@@ -36,6 +38,14 @@ class FakeStorageBucket:
         if path not in self._store:
             raise FileNotFoundError(f"Archivo no encontrado en Storage: {path}")
         return self._store[path]
+
+    def remove(self, paths: list[str]) -> list[dict[str, str]]:
+        removed = []
+        for path in paths:
+            if path in self._store:
+                del self._store[path]
+                removed.append({"path": path})
+        return removed
 
 
 class FakeStorageClient:
@@ -51,9 +61,60 @@ class FakeStorageClient:
         return self.buckets[bucket_name]
 
 
+class FakeLibraryFilesTable:
+    def __init__(self, client):
+        self.client = client
+        self.filters: dict[str, str] = {}
+        self.inserted: dict[str, str | int] | None = None
+
+    def insert(self, metadata: dict[str, str | int]):
+        self.inserted = metadata
+        return self
+
+    def select(self, *_args, **_kwargs):
+        return self
+
+    def eq(self, field: str, value: str):
+        self.filters[field] = value
+        return self
+
+    def limit(self, _limit: int):
+        return self
+
+    def execute(self):
+        if self.inserted is not None:
+            if self.client.database_error is not None:
+                raise self.client.database_error
+            row = {**self.inserted, "id": "test-file-id"}
+            self.client.file_metadata.append(row)
+            data = [row]
+        else:
+            data = [
+                row
+                for row in self.client.file_metadata
+                if all(row.get(field) == value for field, value in self.filters.items())
+            ][:1]
+        return type("Response", (), {"data": data})()
+
+
+class FakeLibrarySchema:
+    def __init__(self, client):
+        self.client = client
+
+    def table(self, table_name: str):
+        assert table_name == "version_files"
+        return FakeLibraryFilesTable(self.client)
+
+
 class FakeSupabaseClient:
     def __init__(self):
         self.storage = FakeStorageClient()
+        self.file_metadata: list[dict[str, str | int]] = []
+        self.database_error: Exception | None = None
+
+    def schema(self, schema_name: str):
+        assert schema_name == "library"
+        return FakeLibrarySchema(self)
 
 
 def test_stores_sample_library_fixture_with_checksum_and_recovers_identical_bytes():
@@ -76,16 +137,65 @@ def test_stores_sample_library_fixture_with_checksum_and_recovers_identical_byte
     assert reference["storage_path"] == (
         f"{RESOURCE_ID}/{VERSION_ID}/sample_library.csv"
     )
+    assert reference["resource_version_id"] == VERSION_ID
+    assert (
+        client.storage.buckets[reference["bucket"]].last_file_options["upsert"]
+        == "false"
+    )
+    assert client.file_metadata[0]["checksum"] == manifest["sha256"]
+    assert client.file_metadata[0]["size_bytes"] == len(original_bytes)
 
     recovered_bytes = retrieve_and_verify_library_file(
         client,
         storage_path=reference["storage_path"],
-        expected_checksum=reference["checksum"],
         bucket=reference["bucket"],
     )
 
     assert recovered_bytes == original_bytes
     assert hashlib.sha256(recovered_bytes).hexdigest() == reference["checksum"]
+
+
+def test_removes_uploaded_object_when_database_metadata_persistence_fails():
+    original_bytes = CSV_PATH.read_bytes().replace(b"\r\n", b"\n")
+    client = FakeSupabaseClient()
+    client.database_error = RuntimeError("database unavailable")
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        store_library_file_with_checksum(
+            client,
+            resource_id=RESOURCE_ID,
+            version_id=VERSION_ID,
+            filename="sample_library.csv",
+            content=original_bytes,
+        )
+
+    assert client.storage.raw_objects == {"library_files": {}}
+
+
+def test_does_not_overwrite_existing_library_file():
+    original_bytes = CSV_PATH.read_bytes().replace(b"\r\n", b"\n")
+    client = FakeSupabaseClient()
+    reference = store_library_file_with_checksum(
+        client,
+        resource_id=RESOURCE_ID,
+        version_id=VERSION_ID,
+        filename="sample_library.csv",
+        content=original_bytes,
+    )
+
+    with pytest.raises(FileExistsError, match="ya existe"):
+        store_library_file_with_checksum(
+            client,
+            resource_id=RESOURCE_ID,
+            version_id=VERSION_ID,
+            filename="sample_library.csv",
+            content=b"different,bytes\n",
+        )
+
+    assert (
+        client.storage.raw_objects[reference["bucket"]][reference["storage_path"]]
+        == original_bytes
+    )
 
 
 def test_rejects_storage_when_expected_checksum_does_not_match():

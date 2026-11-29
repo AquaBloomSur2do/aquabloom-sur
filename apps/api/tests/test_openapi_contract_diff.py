@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from scripts.compare_openapi_contracts import (
     compare_openapi_contracts,
 )
