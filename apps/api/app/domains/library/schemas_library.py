@@ -4,6 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
+
+class ReviewDecisionInput(BaseModel):
+    decision: Literal["approved", "changes_requested"]
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
+    ]
+
+
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SemVer = Annotated[
     str,
@@ -60,13 +69,6 @@ class LibraryResourceCreate(BaseModel):
     source: ResourceSource
 
 
-class LibraryResourceVersionCreate(BaseModel):
-    version: SemVer
-    author: ResourceAuthor
-    license: ResourceLicense | None
-    source: ResourceSource
-
-
 class LibraryResourceVersionCreated(BaseModel):
     id: UUID
     version: str
@@ -74,6 +76,13 @@ class LibraryResourceVersionCreated(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class LibraryResourceVersionCreate(BaseModel):
+    version: SemVer
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
 
 
 class LibraryResourceVersionDetails(BaseModel):
