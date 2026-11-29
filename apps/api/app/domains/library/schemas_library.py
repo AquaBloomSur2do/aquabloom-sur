@@ -89,6 +89,12 @@ class LibraryResourceVersionDetails(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class LibraryResourceVersionPublished(LibraryResourceVersionDetails):
+    status: Literal["published"]
+    published_by: UUID
+    published_at: datetime
+
+
 class LibraryResourceListItem(BaseModel):
     id: UUID
     owner_organization_id: UUID

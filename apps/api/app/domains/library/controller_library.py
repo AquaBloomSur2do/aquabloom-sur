@@ -11,12 +11,14 @@ from apps.api.app.domains.library.schemas_library import (
     LibraryResourceListItem,
     LibraryResourceVersionCreate,
     LibraryResourceVersionDetails,
+    LibraryResourceVersionPublished,
 )
 from apps.api.app.domains.library.service_library import (
     create_library_resource_service,
     create_library_resource_version_service,
     get_library_resource_version_service,
     list_library_resources_service,
+    publish_library_resource_version_service,
 )
 
 router = APIRouter(prefix="/api/v1/library", tags=["Library"])
@@ -132,5 +134,35 @@ def get_library_resource_version(
         str(user_id),
         organization_id,
         resource_id,
+        version_id,
+    )
+
+
+@router.post(
+    "/versions/{version_id}/publish",
+    response_model=LibraryResourceVersionPublished,
+)
+def publish_library_resource_version(
+    version_id: UUID,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    if supabase is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio de base de datos no disponible.",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario.",
+        )
+
+    return publish_library_resource_version_service(
+        supabase,
+        str(user_id),
+        organization_id,
         version_id,
     )

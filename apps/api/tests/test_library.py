@@ -173,6 +173,49 @@ class FakeLibraryListDatabase(FakeDatabase):
         return FakeDataRpc(self.resources)
 
 
+class FakePublicationDatabase(FakeDatabase):
+    def __init__(self, memberships, current_status="approved"):
+        super().__init__(memberships)
+        self.version = {
+            "id": str(VERSION_ID),
+            "resource_id": str(RESOURCE_ID),
+            "version": "1.0.0",
+            "status": current_status,
+            "author": {"status": "known", "name": "Equipo científico"},
+            "license": {"spdx_id": "CC-BY-4.0", "url": None},
+            "source": {"name": "Repositorio científico", "url": None},
+            "created_at": datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
+            "published_by": None,
+            "published_at": None,
+        }
+        self.rpc_called = False
+
+    def rpc(self, function_name, params):
+        assert function_name == "publish_library_version"
+        self.rpc_called = True
+        if params["p_version_id"] != str(VERSION_ID) or params[
+            "p_owner_organization_id"
+        ] != str(ORGANIZATION_ID):
+            raise APIError(
+                {"code": "P0002", "message": "Version not found in organization"}
+            )
+        if self.version["status"] != "approved":
+            raise APIError(
+                {
+                    "code": "P0001",
+                    "message": "Only approved versions can be published",
+                    "details": self.version["status"],
+                }
+            )
+
+        self.version.update(
+            status="published",
+            published_by=params["p_published_by"],
+            published_at=datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
+        )
+        return FakeDataRpc(self.version)
+
+
 def valid_resource_payload():
     return {
         "title": "Guía del Lago Azul",
@@ -475,3 +518,79 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
     assert set(resources) == {"Borrador propio", "Recurso público publicado"}
     assert resources["Borrador propio"]["version"]["status"] == "draft"
     assert resources["Recurso público publicado"]["version"]["status"] == "published"
+
+
+def test_org_admin_publishes_approved_version_and_records_actor_and_date(monkeypatch):
+    user_id = uuid4()
+    database = FakePublicationDatabase([authorized_membership(user_id, "org_admin")])
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/versions/{VERSION_ID}/publish",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(VERSION_ID)
+    assert response.json()["version"] == "1.0.0"
+    assert response.json()["status"] == "published"
+    assert response.json()["published_by"] == str(user_id)
+    assert response.json()["published_at"] is not None
+    assert database.version["published_by"] == str(user_id)
+    assert database.version["published_at"] is not None
+
+
+@pytest.mark.parametrize("role", ["author", "reviewer"])
+def test_non_admin_cannot_publish_library_version(monkeypatch, role):
+    user_id = uuid4()
+    database = FakePublicationDatabase([authorized_membership(user_id, role)])
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/versions/{VERSION_ID}/publish",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 403
+    assert not database.rpc_called
+
+
+@pytest.mark.parametrize(
+    "current_status", ["draft", "submitted", "withdrawn", "published"]
+)
+def test_only_approved_library_versions_can_be_published(monkeypatch, current_status):
+    user_id = uuid4()
+    database = FakePublicationDatabase(
+        [authorized_membership(user_id, "org_admin")],
+        current_status=current_status,
+    )
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/versions/{VERSION_ID}/publish",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 409
+    assert database.version["status"] == current_status

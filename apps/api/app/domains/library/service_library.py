@@ -10,6 +10,7 @@ from apps.api.app.domains.library.schemas_library import (
     LibraryResourceListItem,
     LibraryResourceVersionCreate,
     LibraryResourceVersionDetails,
+    LibraryResourceVersionPublished,
 )
 
 
@@ -40,7 +41,8 @@ def _validate_membership(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                "Se requiere una membresía activa con rol author u org_admin."
+                f"Se requiere una membresía activa con rol "
+                f"{' u '.join(sorted(allowed_roles))}."
                 if allowed_roles is not None
                 else "Se requiere una membresía activa en la organización."
             ),
@@ -250,3 +252,50 @@ def list_library_resources_service(
         ) from exc
 
     return resources
+
+
+def publish_library_resource_version_service(
+    client,
+    user_id: str,
+    organization_id: UUID,
+    version_id: UUID,
+) -> LibraryResourceVersionPublished:
+    publisher_id = _parse_user_id(user_id)
+    _validate_membership(client, publisher_id, organization_id, {"org_admin"})
+
+    try:
+        response = client.rpc(
+            "publish_library_version",
+            {
+                "p_version_id": str(version_id),
+                "p_owner_organization_id": str(organization_id),
+                "p_published_by": str(publisher_id),
+            },
+        ).execute()
+    except APIError as exc:
+        code = str(getattr(exc, "code", ""))
+        if code == "P0002":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No se encontró la versión en la organización.",
+            ) from exc
+        if code == "P0001":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Solo se pueden publicar versiones en estado approved.",
+            ) from exc
+        raise
+
+    if not isinstance(response.data, dict):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se devolvieron los datos de la versión publicada.",
+        )
+
+    try:
+        return LibraryResourceVersionPublished.model_validate(response.data)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La base de datos devolvió una publicación con formato inválido.",
+        ) from exc
