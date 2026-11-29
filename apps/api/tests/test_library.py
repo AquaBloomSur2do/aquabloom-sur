@@ -275,10 +275,6 @@ def valid_version_payload(version="1.1.0"):
     }
 
 
-def authorized_membership(user_id, role="author", organization_id=ORGANIZATION_ID):
-    return {
-        "user_id": str(user_id),
-        "organization_id": str(organization_id),
 def authorized_membership(user_id, role="author"):
     return {
         "user_id": str(user_id),
@@ -332,39 +328,6 @@ def make_review_request(author_id):
         "reason": None,
         "decided_by": None,
         "decided_at": None,
-    }
-
-
-def resource_list_item(
-    *,
-    resource_id,
-    owner_organization_id,
-    title,
-    visibility,
-    version,
-):
-    created_at = datetime(2026, 11, 28, tzinfo=UTC).isoformat()
-    version_row = None
-    if version is not None:
-        version_row = {
-            "id": str(uuid4()),
-            "resource_id": str(resource_id),
-            "version": version["number"],
-            "status": version["status"],
-            "author": {"status": "known", "name": "Equipo científico"},
-            "license": {"spdx_id": "CC-BY-4.0", "url": None},
-            "source": {"name": "Repositorio científico", "url": None},
-            "created_at": created_at,
-        }
-    return {
-        "id": str(resource_id),
-        "owner_organization_id": str(owner_organization_id),
-        "title": title,
-        "resource_type": "document",
-        "lake_id": None,
-        "visibility": visibility,
-        "created_at": created_at,
-        "version": version_row,
     }
 
 
