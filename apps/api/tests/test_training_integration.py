@@ -348,6 +348,130 @@ def test_web_training_bridge_dispatches_worker_and_persists_result(
     )
 
 
+@pytest.mark.parametrize(
+    "incoming_correlation_id",
+    ["trace-recoverable-failure-90", None],
+)
+def test_web_execution_failure_is_safe_correlated_and_recoverable(
+    fake_staging_db,
+    monkeypatch,
+    caplog,
+    incoming_correlation_id,
+):
+    from apps.scientific.app.domains.execution import service_execution
+
+    caplog.set_level(logging.INFO)
+    csv_data = b"clorofila_a\n10.0\n20.0\n30.0\n"
+    checksum = hashlib.sha256(csv_data).hexdigest()
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_training_file",
+        MagicMock(return_value=(csv_data, checksum)),
+    )
+    run_algorithm = service_execution.run_scientific_algorithm
+    failing_exception = (
+        "Traceback: RuntimeError at C:\\private\\worker.py; "
+        "connection=postgresql://synthetic-user:synthetic-password@db.invalid/test"
+    )
+    call_count = 0
+
+    async def fail_once_then_run(*args, **kwargs):
+        nonlocal call_count
+        if call_count == 0:
+            call_count += 1
+            raise RuntimeError(failing_exception)
+        return await run_algorithm(*args, **kwargs)
+
+    monkeypatch.setattr(
+        service_execution,
+        "run_scientific_algorithm",
+        fail_once_then_run,
+    )
+
+    failed_request_headers = dict(AUTH_HEADERS)
+    if incoming_correlation_id:
+        failed_request_headers["X-Correlation-ID"] = incoming_correlation_id
+
+    failed_submit = client.post(
+        "/api/v1/executions/jobs",
+        json={
+            "job_type": "TRAINING",
+            "dataset_version_id": VERSION_ID,
+            "config": {},
+        },
+        headers=failed_request_headers,
+    )
+
+    assert failed_submit.status_code == 202
+    failed_correlation_id = failed_submit.headers["x-correlation-id"]
+    if incoming_correlation_id:
+        assert failed_correlation_id == incoming_correlation_id
+    else:
+        uuid.UUID(failed_correlation_id)
+
+    failed_job_id = failed_submit.json()["job_id"]
+    failed_status_response = client.get(
+        f"/api/v1/executions/{failed_job_id}",
+        headers=AUTH_HEADERS,
+    )
+    assert failed_status_response.status_code == 200
+    failed_status = failed_status_response.json()
+    assert failed_status["status"] == "failed"
+    assert failed_status["result"] is None
+    assert failed_status["started_at"] is not None
+    assert failed_status["completed_at"] is not None
+    started_at = datetime.fromisoformat(failed_status["started_at"])
+    completed_at = datetime.fromisoformat(failed_status["completed_at"])
+    assert started_at <= completed_at
+
+    safe_error = failed_status["error_message"]
+    assert safe_error == ("Error interno durante la ejecución del trabajo científico.")
+    for sensitive_detail in (
+        "Traceback",
+        "RuntimeError",
+        "C:\\private\\worker.py",
+        "postgresql://",
+        "synthetic-password",
+    ):
+        assert sensitive_detail not in safe_error
+
+    failure_logs = [
+        record
+        for record in caplog.records
+        if record.name == "apps.scientific.app.domains.execution.service_execution"
+        and getattr(record, "correlation_id", None) == failed_correlation_id
+        and getattr(record, "job_id", None) == failed_job_id
+    ]
+    assert any(
+        "Fallo interno procesando" in record.getMessage() for record in failure_logs
+    )
+
+    successful_request_headers = dict(AUTH_HEADERS)
+    successful_request_headers["X-Correlation-ID"] = "trace-recovery-90"
+    successful_submit = client.post(
+        "/api/v1/executions/jobs",
+        json={
+            "job_type": "TRAINING",
+            "dataset_version_id": VERSION_ID,
+            "config": {},
+        },
+        headers=successful_request_headers,
+    )
+    assert successful_submit.status_code == 202
+    successful_job_id = successful_submit.json()["job_id"]
+    successful_status_response = client.get(
+        f"/api/v1/executions/{successful_job_id}",
+        headers=AUTH_HEADERS,
+    )
+    assert successful_status_response.status_code == 200
+    successful_status = successful_status_response.json()
+    assert successful_status["status"] == "completed"
+    assert successful_status["result"] is not None
+    assert successful_status["started_at"] is not None
+    assert successful_status["completed_at"] is not None
+    assert call_count == 1
+
+
 def test_web_estimation_result_includes_its_training_and_dataset_origin(
     fake_staging_db,
 ):
