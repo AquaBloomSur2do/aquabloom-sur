@@ -4,6 +4,7 @@ import { apiClient } from './apiClient';
 export interface LibraryLakeOption {
   id: string;
   name: string;
+}
 
 export interface LibraryAuthor {
   status: 'known' | 'unknown';
