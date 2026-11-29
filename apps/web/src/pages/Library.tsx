@@ -1,12 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../services/apiClient';
 import {
+  decideLibraryReviewRequest,
   getLibraryResource,
   listLibraryResources,
+  submitLibraryVersionForReview,
   type LibraryResource,
+  type LibraryReviewDecision,
+  type LibraryVersion,
 } from '../services/library';
 import { PageState } from '../components/PageState';
+
+const VERSION_STATUS_LABELS: Record<LibraryVersion['status'], string> = {
+  draft: 'Borrador',
+  submitted: 'En revisión',
+  approved: 'Aprobada',
+  changes_requested: 'Cambios solicitados',
+  published: 'Publicada',
+  withdrawn: 'Retirada',
+};
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error
@@ -49,6 +62,8 @@ function ResourceAttribution({ resource }: { resource: LibraryResource }) {
 }
 
 function ResourceFacts({ resource }: { resource: LibraryResource }) {
+  const versionStatus = resource.version?.status;
+
   return (
     <dl className="traceability-list">
       <div>
@@ -57,7 +72,9 @@ function ResourceFacts({ resource }: { resource: LibraryResource }) {
       </div>
       <div>
         <dt>Estado</dt>
-        <dd>{resource.version?.status ?? 'Sin versión'}</dd>
+        <dd>
+          {versionStatus ? VERSION_STATUS_LABELS[versionStatus] : 'Sin versión'}
+        </dd>
       </div>
       <div>
         <dt>Lago</dt>
@@ -68,6 +85,130 @@ function ResourceFacts({ resource }: { resource: LibraryResource }) {
         <dd>{resource.visibility === 'public' ? 'Público' : 'Privado'}</dd>
       </div>
     </dl>
+  );
+}
+
+function ReviewWorkflowSection({
+  version,
+  onUpdated,
+}: {
+  version: LibraryVersion;
+  onUpdated: () => Promise<void>;
+}) {
+  const [decision, setDecision] = useState<LibraryReviewDecision>('approved');
+  const [reason, setReason] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const reviewRequest = version.review_request ?? null;
+  const canSubmitForReview =
+    version.status === 'draft' &&
+    (!reviewRequest ||
+      reviewRequest.status === 'changes_requested');
+  const canDecideReview =
+    reviewRequest?.status === 'submitted' && Boolean(reviewRequest.id);
+  const currentStatus = reviewRequest?.status ?? version.status;
+
+  async function handleSubmitForReview() {
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await submitLibraryVersionForReview(version.id);
+      await onUpdated();
+    } catch (submitError) {
+      setActionError(getErrorMessage(submitError));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleDecisionSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reviewRequest?.id) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await decideLibraryReviewRequest(reviewRequest.id, { decision, reason });
+      setReason('');
+      await onUpdated();
+    } catch (decisionError) {
+      setActionError(getErrorMessage(decisionError));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  function handleDecisionChange(value: string) {
+    if (value === 'approved' || value === 'changes_requested') {
+      setDecision(value);
+    }
+  }
+
+  return (
+    <section className="library-review" aria-label="Revisión de versión">
+      <h2>Revisión</h2>
+      <p>
+        Estado actual:{' '}
+        <strong>{VERSION_STATUS_LABELS[currentStatus]}</strong>
+      </p>
+
+      {reviewRequest?.reason ? (
+        <p>
+          Motivo de la decisión: <span>{reviewRequest.reason}</span>
+        </p>
+      ) : null}
+
+      {actionError ? <p role="alert">{actionError}</p> : null}
+
+      {canSubmitForReview ? (
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={isSubmitting}
+          onClick={() => void handleSubmitForReview()}
+        >
+          {isSubmitting ? 'Enviando...' : 'Enviar versión a revisión'}
+        </button>
+      ) : null}
+
+      {canDecideReview ? (
+        <form onSubmit={(event) => void handleDecisionSubmit(event)}>
+          <div>
+            <label htmlFor="review-decision">Decisión de revisión</label>
+            <select
+              id="review-decision"
+              value={decision}
+              disabled={isSubmitting}
+              onChange={(event) => handleDecisionChange(event.target.value)}
+            >
+              <option value="approved">Aprobar versión</option>
+              <option value="changes_requested">Solicitar cambios</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="review-reason">Motivo de la decisión</label>
+            <textarea
+              id="review-reason"
+              value={reason}
+              disabled={isSubmitting}
+              onChange={(event) => setReason(event.target.value)}
+              rows={3}
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? 'Registrando...' : 'Registrar decisión'}
+          </button>
+        </form>
+      ) : null}
+    </section>
   );
 }
 
@@ -220,6 +361,12 @@ export function LibraryResourceDetail() {
           </header>
           <ResourceAttribution resource={resource} />
           <ResourceFacts resource={resource} />
+          {resource.version ? (
+            <ReviewWorkflowSection
+              version={resource.version}
+              onUpdated={loadResource}
+            />
+          ) : null}
         </article>
       )}
     </main>

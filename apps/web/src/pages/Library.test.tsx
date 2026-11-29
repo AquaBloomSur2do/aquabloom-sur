@@ -1,19 +1,28 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { LibraryResource } from '../services/library';
 import { LibraryPage, LibraryResourceDetail } from './Library';
 
-const { mockGetLibraryResource, mockListLibraryResources } = vi.hoisted(() => ({
+const {
+  mockDecideLibraryReviewRequest,
+  mockGetLibraryResource,
+  mockListLibraryResources,
+  mockSubmitLibraryVersionForReview,
+} = vi.hoisted(() => ({
+  mockDecideLibraryReviewRequest: vi.fn(),
   mockGetLibraryResource: vi.fn(),
   mockListLibraryResources: vi.fn(),
+  mockSubmitLibraryVersionForReview: vi.fn(),
 }));
 
 vi.mock('../services/library', () => ({
+  decideLibraryReviewRequest: mockDecideLibraryReviewRequest,
   getLibraryResource: mockGetLibraryResource,
   listLibraryResources: mockListLibraryResources,
+  submitLibraryVersionForReview: mockSubmitLibraryVersionForReview,
 }));
 
 const resource: LibraryResource = {
@@ -102,5 +111,121 @@ describe('Library pages', () => {
     expect(
       screen.getByRole('link', { name: 'Volver a la biblioteca' })
     ).toHaveAttribute('href', '/library');
+  });
+
+  it('envía un borrador a revisión y muestra el estado recargado desde la API', async () => {
+    const submittedResource: LibraryResource = {
+      ...resource,
+      version: {
+        ...resource.version!,
+        status: 'submitted',
+        review_request: {
+          id: 'review-1',
+          resource_version_id: 'version-1',
+          organization_id: 'org-1',
+          author_id: 'author-1',
+          status: 'submitted',
+          decision: null,
+          reason: null,
+          submitted_at: '2026-11-29T00:00:00Z',
+          decided_by: null,
+          decided_at: null,
+        },
+      },
+    };
+    mockGetLibraryResource
+      .mockResolvedValueOnce({
+        ...resource,
+        version: { ...resource.version!, status: 'draft' },
+      })
+      .mockResolvedValueOnce(submittedResource);
+    mockSubmitLibraryVersionForReview.mockResolvedValue(
+      submittedResource.version?.review_request
+    );
+
+    renderAt('/library/resource-1', <LibraryResourceDetail />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Enviar versión a revisión' })
+    );
+
+    await waitFor(() => {
+      expect(mockSubmitLibraryVersionForReview).toHaveBeenCalledWith(
+        'version-1'
+      );
+      expect(mockGetLibraryResource).toHaveBeenCalledTimes(2);
+      expect(screen.getAllByText('En revisión').length).toBeGreaterThan(0);
+    });
+    expect(
+      screen.getByRole('button', { name: 'Registrar decisión' })
+    ).toBeInTheDocument();
+  });
+
+  it('registra una decisión y muestra el motivo tras recargar desde la API', async () => {
+    const submittedResource: LibraryResource = {
+      ...resource,
+      version: {
+        ...resource.version!,
+        status: 'submitted',
+        review_request: {
+          id: 'review-1',
+          resource_version_id: 'version-1',
+          organization_id: 'org-1',
+          author_id: 'author-1',
+          status: 'submitted',
+          decision: null,
+          reason: null,
+          submitted_at: '2026-11-29T00:00:00Z',
+          decided_by: null,
+          decided_at: null,
+        },
+      },
+    };
+    const decidedResource: LibraryResource = {
+      ...submittedResource,
+      version: {
+        ...submittedResource.version!,
+        status: 'changes_requested',
+        review_request: {
+          ...submittedResource.version!.review_request!,
+          status: 'changes_requested',
+          decision: 'changes_requested',
+          reason: 'Incluir metodología.',
+          decided_by: 'reviewer-1',
+          decided_at: '2026-11-29T01:00:00Z',
+        },
+      },
+    };
+    mockGetLibraryResource
+      .mockResolvedValueOnce(submittedResource)
+      .mockResolvedValueOnce(decidedResource);
+    mockDecideLibraryReviewRequest.mockResolvedValue(
+      decidedResource.version?.review_request
+    );
+
+    renderAt('/library/resource-1', <LibraryResourceDetail />);
+
+    fireEvent.change(
+      await screen.findByLabelText('Decisión de revisión'),
+      { target: { value: 'changes_requested' } }
+    );
+    fireEvent.change(screen.getByLabelText('Motivo de la decisión'), {
+      target: { value: 'Incluir metodología.' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Registrar decisión' })
+    );
+
+    await waitFor(() => {
+      expect(mockDecideLibraryReviewRequest).toHaveBeenCalledWith('review-1', {
+        decision: 'changes_requested',
+        reason: 'Incluir metodología.',
+      });
+      expect(mockGetLibraryResource).toHaveBeenCalledTimes(2);
+      expect(screen.getAllByText('Cambios solicitados').length).toBeGreaterThan(
+        0
+      );
+      expect(screen.getByText('Incluir metodología.')).toBeInTheDocument();
+    });
   });
 });
