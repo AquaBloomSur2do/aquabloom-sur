@@ -1,17 +1,16 @@
 import logging
-import os
+from typing import Annotated
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.auth import router as auth_router
-from apps.api.app.core.config import settings
+from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import check_supabase_connection
 from apps.api.app.core.dependencies import require_permission
@@ -19,6 +18,12 @@ from apps.api.app.core.handlers import (
     auth_exception_handler,
     global_exception_handler,
 )
+from apps.api.app.core.system import (
+    API_VERSION,
+    SERVICE_NAME,
+    get_system_settings,
+)
+from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_catalog import (
     router as catalog_router,
 )
@@ -110,21 +115,6 @@ COMMON_RESPONSES = {
 }
 
 
-class VersionResponse(BaseModel):
-    service: str
-    version: str
-    commit: str
-
-
-def resolve_deployed_commit() -> str:
-    """Resuelve el identificador de commit/versión desde variables de entorno."""
-    for env_var in ("GIT_SHA", "APP_VERSION"):
-        value = os.getenv(env_var, "").strip()
-        if value:
-            return value
-    return "unknown"
-
-
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
     return JSONResponse(
@@ -152,6 +142,7 @@ app.add_exception_handler(AuthException, auth_exception_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 
 app.include_router(auth_router)
+app.include_router(system_router)
 app.include_router(gateway_router)
 app.include_router(executions_bridge_router)
 app.include_router(identity_router)
@@ -208,22 +199,15 @@ def read_root():
     return {"message": f"API inicializada en ambiente: {settings.environment}"}
 
 
-@app.get("/api/v1/version", response_model=VersionResponse, tags=["System"])
-def get_version() -> VersionResponse:
-    return VersionResponse(
-        service="AquaBloom Sur",
-        version="v1",
-        commit=resolve_deployed_commit(),
-    )
-
-
 @app.get("/api/v1/health", tags=["System"])
-def health_check():
+def health_check(
+    config: Annotated[Settings, Depends(get_system_settings)],
+):
     db_status = check_supabase_connection()
     return {
-        "service": "AquaBloom Sur",
-        "version": "v1",
-        "commit": resolve_deployed_commit(),
+        "service": SERVICE_NAME,
+        "version": API_VERSION,
+        "commit": config.deployed_commit,
         "status": "ok" if db_status["status"] == "ok" else "degraded",
         "database": db_status,
     }
@@ -236,5 +220,3 @@ def health_check():
 )
 def test_permission_route() -> dict:
     return {"message": "Acceso permitido. Tienes el rol correcto."}
-
-
