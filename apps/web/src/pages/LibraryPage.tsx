@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   fetchActiveLibraryLakes,
   fetchLibraryResources,
@@ -8,7 +9,9 @@ import {
 
 export function LibraryPage() {
   const [lakes, setLakes] = useState<LibraryLakeOption[]>([]);
-  const [selectedLakeId, setSelectedLakeId] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const selectedLakeId = searchParams.get('lake_id') ?? '';
   const [loadingLakes, setLoadingLakes] = useState(true);
   const [lakesError, setLakesError] = useState<string | null>(null);
   const [lakesRetry, setLakesRetry] = useState(0);
@@ -80,6 +83,16 @@ export function LibraryPage() {
 
   const selectedLake = lakes.find((lake) => lake.id === selectedLakeId);
 
+  const updateLakeFilter = (lakeId: string) => {
+    const nextSearchParams = new URLSearchParams(searchParams);
+    if (lakeId) {
+      nextSearchParams.set('lake_id', lakeId);
+    } else {
+      nextSearchParams.delete('lake_id');
+    }
+    setSearchParams(nextSearchParams);
+  };
+
   return (
     <section className="library-page">
       <header className="lakes-header">
@@ -98,7 +111,7 @@ export function LibraryPage() {
           className="control"
           aria-label="Filtrar recursos por lago"
           value={selectedLakeId}
-          onChange={(event) => setSelectedLakeId(event.target.value)}
+          onChange={(event) => updateLakeFilter(event.target.value)}
           disabled={loadingLakes || lakesError !== null || lakes.length === 0}
         >
           <option value="">Todos los lagos</option>
@@ -108,6 +121,15 @@ export function LibraryPage() {
             </option>
           ))}
         </select>
+        {selectedLakeId && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => updateLakeFilter('')}
+          >
+            Limpiar filtro
+          </button>
+        )}
 
         {loadingLakes && (
           <p role="status" aria-live="polite">
@@ -156,8 +178,14 @@ export function LibraryPage() {
           <ul className="library-resource-list">
             {resources.map((resource) => (
               <li className="card" key={resource.id}>
-                <h3>{resource.title}</h3>
-                <p>{resource.resource_type}</p>
+                <Link
+                  to={`/library/${encodeURIComponent(resource.id)}${location.search}`}
+                  state={{ resource }}
+                >
+                  <h3>{resource.title}</h3>
+                  <p>{resource.resource_type}</p>
+                  <span>Ver ficha</span>
+                </Link>
               </li>
             ))}
           </ul>
