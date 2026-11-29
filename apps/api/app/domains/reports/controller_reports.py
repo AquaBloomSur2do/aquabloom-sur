@@ -46,7 +46,8 @@ def create_report(
     report: ResourceReportCreate,
     payload: dict = Depends(verify_supabase_jwt),  # noqa: B008
 ):
-    return create_resource_report(_require_database(), report, _get_user_id(payload))
+    user_id = _get_user_id(payload)
+    return create_resource_report(_require_database(), report, user_id)
 
 
 @router.get("/{report_id}", response_model=ResourceReportResponse)
@@ -54,7 +55,8 @@ def read_report(
     report_id: UUID,
     payload: dict = Depends(verify_supabase_jwt),  # noqa: B008
 ):
-    return get_resource_report(_require_database(), report_id, payload)
+    user_id = _get_user_id(payload)
+    return get_resource_report(_require_database(), report_id, user_id)
 
 
 @router.patch("/{report_id}/resolve", response_model=ResourceReportResponse)
@@ -63,6 +65,5 @@ def resolve_report(
     resolution: ResourceReportResolution,
     payload: dict = Depends(verify_supabase_jwt),  # noqa: B008
 ):
-    return resolve_resource_report(
-        _require_database(), report_id, resolution, payload
-    )
+    user_id = _get_user_id(payload)
+    return resolve_resource_report(_require_database(), report_id, resolution, user_id)
