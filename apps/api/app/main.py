@@ -1,4 +1,5 @@
 import logging
+from typing import Annotated
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -9,7 +10,7 @@ from starlette.requests import Request
 
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.auth import router as auth_router
-from apps.api.app.core.config import settings
+from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import check_supabase_connection
 from apps.api.app.core.dependencies import require_permission
@@ -17,6 +18,12 @@ from apps.api.app.core.handlers import (
     auth_exception_handler,
     global_exception_handler,
 )
+from apps.api.app.core.system import (
+    API_VERSION,
+    SERVICE_NAME,
+    get_system_settings,
+)
+from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_catalog import (
     router as catalog_router,
 )
@@ -135,6 +142,7 @@ app.add_exception_handler(AuthException, auth_exception_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 
 app.include_router(auth_router)
+app.include_router(system_router)
 app.include_router(gateway_router)
 app.include_router(executions_bridge_router)
 app.include_router(identity_router)
@@ -192,11 +200,14 @@ def read_root():
 
 
 @app.get("/api/v1/health", tags=["System"])
-def health_check():
+def health_check(
+    config: Annotated[Settings, Depends(get_system_settings)],
+):
     db_status = check_supabase_connection()
     return {
-        "service": "AquaBloom Sur",
-        "version": "v1",
+        "service": SERVICE_NAME,
+        "version": API_VERSION,
+        "commit": config.deployed_commit,
         "status": "ok" if db_status["status"] == "ok" else "degraded",
         "database": db_status,
     }
