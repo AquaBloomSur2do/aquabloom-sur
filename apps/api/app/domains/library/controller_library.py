@@ -15,10 +15,12 @@ from apps.api.app.domains.library.schemas_library import (
     LibraryResourceCreate,
     LibraryResourceCreated,
     LibraryStartupStatus,
+    ReviewDecisionInput,
 )
 from apps.api.app.domains.library.service_library import (
     collect_application_route_paths,
     create_library_resource_service,
+    decide_review_request_service,
     ensure_library_module_enabled,
     get_library_startup_status,
 )
@@ -57,6 +59,30 @@ def library_module_status(
         user,
         registered_paths=route_paths,
         config=config,
+    )
+
+
+@router.post("/review-requests/{review_request_id}/decision")
+def decide_review_request(
+    review_request_id: UUID,
+    decision_input: ReviewDecisionInput,
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    if supabase is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio de base de datos no disponible.",
+        )
+
+    reviewer_id = payload.get("sub")
+    if not reviewer_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario.",
+        )
+
+    return decide_review_request_service(
+        supabase, review_request_id, str(reviewer_id), decision_input
     )
 
 

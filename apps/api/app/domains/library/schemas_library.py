@@ -4,16 +4,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
-NonEmptyText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1)
-]
-SemVer = Annotated[
-    str,
-    StringConstraints(
-        pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
-    ),
-]
-
 
 class LibraryAuthorizationInfo(BaseModel):
     provider: Literal["core_supabase_jwt_rbac"] = "core_supabase_jwt_rbac"
@@ -32,6 +22,25 @@ class LibraryStartupStatus(BaseModel):
     routes: list[str]
 
     model_config = ConfigDict(extra="forbid")
+
+
+class ReviewDecisionInput(BaseModel):
+    decision: Literal["approved", "changes_requested"]
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
+    ]
+
+
+NonEmptyText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1)
+]
+SemVer = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
+    ),
+]
 
 
 class ResourceAuthor(BaseModel):

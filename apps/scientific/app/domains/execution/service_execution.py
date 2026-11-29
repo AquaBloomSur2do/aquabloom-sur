@@ -14,6 +14,7 @@ from apps.scientific.app.core.config import settings
 from apps.scientific.app.core.correlation import resolve_correlation_id
 from apps.scientific.app.core.database import supabase
 from apps.scientific.app.domains.execution.domain_execution import (
+    PROCESSING_REVISION_MISSING_LIMITATION,
     JobLimitExceededError,
     build_completed_update_payload,
     build_failure_update_payload,
@@ -58,6 +59,7 @@ from apps.scientific.app.domains.execution.schemas_execution import (
     ReproducibilityMetadata,
     TrainingConfig,
     TrainingPartitionMetadata,
+    normalize_processing_revision,
 )
 
 logger = logging.getLogger(__name__)
@@ -350,6 +352,7 @@ async def run_scientific_algorithm(
         dataset_version_id=str(version_id),
         model_version_id=str(model_version_id) if model_version_id else None,
     )
+    processing_revision = normalize_processing_revision(os.getenv("APP_VERSION"))
     result["reproducibility"] = ReproducibilityMetadata(
         dataset_version_id=str(version_id),
         partition=TrainingPartitionMetadata(
@@ -366,15 +369,22 @@ async def run_scientific_algorithm(
             "split_strategy": "sequential",
             "split_ratio": TRAINING_SPLIT_RATIO,
         },
-        code_version=os.getenv("APP_VERSION") or "dev",
+        code_version=processing_revision or "dev",
+        processing_revision=processing_revision,
         environment=settings.environment,
     ).model_dump(mode="json")
     result["provenance"] = provenance
-    result["limitations"] = build_training_limitations(
+    limitations = build_training_limitations(
         provenance,
         train_sample_count=result["baseline"]["train_sample_count"],
         validation_sample_count=result["baseline"]["validation_sample_count"],
     )
+    if (
+        processing_revision is None
+        and PROCESSING_REVISION_MISSING_LIMITATION not in limitations
+    ):
+        limitations.append(PROCESSING_REVISION_MISSING_LIMITATION)
+    result["limitations"] = limitations
     dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
     raw_unit = config.get("unit") or result.get("unit") or "ug/L"
     report_unit = (
@@ -409,6 +419,7 @@ async def run_scientific_algorithm(
         dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,
         dataset_version_id=str(version_id),
         model_version_id=str(model_version_id) if model_version_id else None,
+        processing_revision=processing_revision,
         manifest_checksum=str(provenance["manifest_checksum"]),
         sources=sources_list,
     )
