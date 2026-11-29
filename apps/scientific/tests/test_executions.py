@@ -14,7 +14,7 @@ import pytest
 from fastapi import Header, HTTPException, status
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
@@ -28,10 +28,15 @@ from apps.scientific.app.domains.execution import (
 )
 from apps.scientific.app.domains.execution.domain_execution import (
     MAX_ERROR_MESSAGE_LENGTH,
+    InvalidFixtureVersionError,
     JobLimitExceededError,
+    build_pilot_report,
+    build_pilot_report_method,
+    build_pilot_report_results,
     calculate_baseline,
     parse_training_csv,
     resolve_job_timeout,
+    validate_fixture_version_reference,
 )
 from apps.scientific.app.domains.execution.model_artifacts import (
     save_model_artifact,
@@ -1904,3 +1909,163 @@ def test_training_execution_fails_on_invalid_provenance_contract(
         body["error_message"]
         == "La procedencia recibida desde Core no cumple el contrato esperado."
     )
+
+
+def _s3_41_pilot_fixture():
+    return {
+        "dataset_version": "piloto-v1",
+        "dataset_is_synthetic": True,
+        "scene_identifier": "escena-piloto-01",
+        "scene_is_synthetic": True,
+        "random_seed": 42,
+        "inputs": [
+            {"name": "clorofila_a", "is_synthetic": True},
+        ],
+    }
+
+
+def _s3_41_pilot_report_components():
+    method = build_pilot_report_method(
+        model="baseline",
+        strategy="mean_clorofila_a",
+        target_variable="clorofila_a",
+    )
+    results = build_pilot_report_results(
+        prediction_value=15.0,
+        predictions=[15.0],
+        mae=1.0,
+        rmse=1.5,
+        train_sample_count=2,
+        validation_sample_count=1,
+    )
+    return method, results
+
+
+def test_s3_41_real_api_payload_passes_validation_and_builds_report(monkeypatch):
+    fixture = _s3_41_pilot_fixture()
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "a" * 64,
+            "origin": "synthetic",
+            "sources": [],
+            "pilot_fixture": fixture,
+        },
+    )
+
+    provenance = asyncio.run(
+        service_execution._resolve_and_validate_training_provenance(
+            VERSION_ID,
+            ORGANIZATION_ID,
+            DATASET_ID,
+        )
+    )
+    method, results = _s3_41_pilot_report_components()
+    report = build_pilot_report(
+        method=method,
+        results=results,
+        limitations=["Evaluación piloto."],
+        dataset_version_id=provenance["version_id"],
+        manifest_checksum=provenance["manifest_checksum"],
+        pilot_fixture=provenance["pilot_fixture"],
+    )
+
+    assert provenance["version_number"] == "1"
+    assert provenance["pilot_fixture"]["dataset_version"] == "piloto-v1"
+    assert report["provenance"]["dataset_version_id"] == VERSION_ID
+
+
+def test_s3_41_service_rejects_discordant_fixture_before_report(monkeypatch):
+    fixture = _s3_41_pilot_fixture()
+    fixture["dataset_version_id"] = "22222222-2222-4222-8222-222222222222"
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "a" * 64,
+            "origin": "synthetic",
+            "sources": [],
+            "pilot_fixture": fixture,
+        },
+    )
+
+    with pytest.raises(InvalidFixtureVersionError):
+        asyncio.run(
+            service_execution._resolve_and_validate_training_provenance(
+                VERSION_ID,
+                ORGANIZATION_ID,
+                DATASET_ID,
+            )
+        )
+
+
+def test_s3_41_discordant_dataset_version_id_is_rejected():
+    fixture = _s3_41_pilot_fixture()
+    fixture["dataset_version_id"] = "22222222-2222-4222-8222-222222222222"
+
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, fixture)
+
+
+def test_s3_41_discordant_uuid_label_is_rejected():
+    fixture = {
+        "dataset_version": "22222222-2222-4222-8222-222222222222",
+    }
+
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, fixture)
+
+
+def test_s3_41_discordant_requested_label_is_rejected():
+    fixture = {"dataset_version": "piloto-v1"}
+
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(
+            VERSION_ID,
+            fixture,
+            requested_version_name="piloto-v2",
+        )
+
+
+def test_s3_41_model_version_may_differ_from_concordant_dataset_version():
+    fixture = {
+        "dataset_version_id": f"  {VERSION_ID.upper()}  ",
+        "model_version_id": OTHER_MODEL_VERSION_ID,
+    }
+
+    assert validate_fixture_version_reference(VERSION_ID, fixture) is None
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        None,
+        {},
+        {"dataset_version": "   "},
+        {"dataset_version_id": ""},
+        {"dataset_version_id": "   "},
+    ],
+)
+def test_s3_41_missing_or_empty_fixture_version_is_rejected(fixture):
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, fixture)
+
+
+def test_s3_41_pydantic_fixture_mapping_is_supported():
+    class PilotFixtureModel(BaseModel):
+        dataset_version_id: str
+        model_version_id: str
+
+    fixture = PilotFixtureModel(
+        dataset_version_id=f" {VERSION_ID.upper()} ",
+        model_version_id=OTHER_MODEL_VERSION_ID,
+    )
+
+    assert validate_fixture_version_reference(VERSION_ID, fixture) is None

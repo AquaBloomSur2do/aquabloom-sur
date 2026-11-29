@@ -4,8 +4,9 @@ import io
 import json
 import math
 import secrets
-from collections.abc import Hashable, Iterable
+from collections.abc import Hashable, Iterable, Mapping
 from typing import Any
+from uuid import UUID
 
 from apps.scientific.app.domains.execution.schemas_execution import (
     BaselineInfo,
@@ -31,6 +32,135 @@ DEFAULT_JOB_ERROR_MESSAGE = "Error interno durante la ejecución del trabajo cie
 
 class JobLimitExceededError(RuntimeError):
     """Error determinista cuando un trabajo excede un límite operativo permitido."""
+
+
+class InvalidFixtureVersionError(ValueError):
+    """Error determinista cuando la referencia de versión de un fixture es inválida o discordante."""
+
+
+def _normalize_version_reference(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (str, UUID)):
+        raise InvalidFixtureVersionError(
+            "La referencia de versión del fixture está ausente o no es válida."
+        )
+    normalized = str(value).strip()
+    if not normalized:
+        raise InvalidFixtureVersionError(
+            "La referencia de versión del fixture está ausente o vacía."
+        )
+    try:
+        return str(UUID(normalized))
+    except (TypeError, ValueError):
+        return normalized
+
+
+def _is_uuid_reference(value: str) -> bool:
+    try:
+        UUID(value)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def validate_fixture_version_reference(
+    requested_version: str | UUID,
+    fixture: Any,
+    *,
+    requested_version_name: str | None = None,
+) -> None:
+    """Valida IDs y etiquetas de versión antes de incorporar un fixture al informe."""
+    if requested_version is None:
+        raise InvalidFixtureVersionError(
+            "La referencia de versión solicitada está ausente."
+        )
+    requested_id = _normalize_version_reference(requested_version)
+    requested_is_uuid = _is_uuid_reference(requested_id)
+
+    requested_name: str | None = None
+    if requested_version_name is not None:
+        if isinstance(requested_version_name, str):
+            normalized_name = requested_version_name.strip()
+            requested_name = (
+                _normalize_version_reference(normalized_name)
+                if normalized_name
+                else None
+            )
+        else:
+            requested_name = _normalize_version_reference(requested_version_name)
+
+    if fixture is None:
+        raise InvalidFixtureVersionError(
+            "El fixture no contiene una referencia de versión válida."
+        )
+    fixture_data = (
+        fixture.model_dump(mode="json")
+        if hasattr(fixture, "model_dump")
+        else fixture
+    )
+    if not isinstance(fixture_data, Mapping):
+        raise InvalidFixtureVersionError(
+            "El fixture no contiene una referencia de versión válida."
+        )
+
+    primary_reference_keys = (
+        "dataset_version_id",
+        "requested_version",
+        "requested_version_id",
+        "version_id",
+        "version",
+    )
+    id_references_found = False
+    for key in primary_reference_keys:
+        if key not in fixture_data:
+            continue
+        try:
+            normalized = _normalize_version_reference(fixture_data[key])
+        except InvalidFixtureVersionError as exc:
+            raise InvalidFixtureVersionError(
+                f"El fixture contiene una referencia de versión inválida en '{key}'."
+            ) from exc
+        id_references_found = True
+        if normalized != requested_id:
+            raise InvalidFixtureVersionError(
+                f"El fixture referencia la versión '{normalized}' "
+                f"pero se solicitó '{requested_id}' (campo '{key}')."
+            )
+
+    if "dataset_version" in fixture_data:
+        try:
+            fixture_name = _normalize_version_reference(
+                fixture_data["dataset_version"]
+            )
+        except InvalidFixtureVersionError as exc:
+            raise InvalidFixtureVersionError(
+                "El fixture contiene una referencia de versión inválida "
+                "en 'dataset_version'."
+            ) from exc
+        if requested_name is not None:
+            if fixture_name not in (requested_name, requested_id):
+                raise InvalidFixtureVersionError(
+                    f"El fixture referencia la versión '{fixture_name}' "
+                    f"pero se solicitó '{requested_name}' "
+                    "(campo 'dataset_version')."
+                )
+        elif not requested_is_uuid:
+            if fixture_name != requested_id:
+                raise InvalidFixtureVersionError(
+                    f"El fixture referencia la versión '{fixture_name}' "
+                    f"pero se solicitó '{requested_id}' "
+                    "(campo 'dataset_version')."
+                )
+        elif _is_uuid_reference(fixture_name) and fixture_name != requested_id:
+            raise InvalidFixtureVersionError(
+                f"El fixture referencia la versión '{fixture_name}' "
+                f"pero se solicitó '{requested_id}' "
+                "(campo 'dataset_version')."
+            )
+
+    if not id_references_found and "dataset_version" not in fixture_data:
+        raise InvalidFixtureVersionError(
+            "El fixture no contiene una referencia de versión válida."
+        )
 
 
 def verify_and_deserialize_model_artifact(
@@ -526,8 +656,11 @@ def build_pilot_report(
     model_version_id: str | None = None,
     storage_path: str | None = None,
     sources: list[str] | None = None,
+    pilot_fixture: Any = None,
 ) -> dict[str, Any]:
     """Valida y serializa el informe piloto con método, resultados, limitaciones y procedencia."""
+    if pilot_fixture is not None:
+        validate_fixture_version_reference(dataset_version_id, pilot_fixture)
     report = PilotReport(
         method=method,
         results=results,
