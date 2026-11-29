@@ -1,4 +1,7 @@
-from typing import NoReturn
+import json
+import logging
+from pathlib import Path
+from typing import Any, NoReturn
 
 from fastapi import HTTPException, status
 
@@ -16,6 +19,9 @@ except (ImportError, ModuleNotFoundError):
                 super().__init__(error)
                 if isinstance(error, dict):
                     self.code = str(error.get("code", self.code))
+
+
+logger = logging.getLogger(__name__)
 
 
 def raise_database_error(exc: Exception) -> NoReturn:
@@ -78,6 +84,10 @@ def fetch_rows(query) -> list[dict]:
     return response.data or []
 
 
+def insert_review_audit_event(client, event: dict) -> None:
+    client.table("audit_events").insert(event).execute()
+
+
 def fetch_page_rows(query, page_size: int) -> tuple[list[dict], bool]:
     rows = fetch_rows(query)
     return rows[:page_size], len(rows) > page_size
@@ -93,7 +103,14 @@ def fetch_manifest_sources_with_fallback(client) -> list[dict]:
         )
         return scenes_res.data if scenes_res.data else []
     except Exception:  # noqa: BLE001
-        return [{"id": "src-fallback", "provider": "Sentinel-2", "status": "mock"}]
+        return [
+            {
+                "id": "src-fallback",
+                "provider": "Sentinel-2",
+                "status": "mock",
+                "is_synthetic": True,
+            }
+        ]
 
 
 def fetch_manifest_observations_with_fallback(client) -> list[dict]:
@@ -118,3 +135,18 @@ def fetch_manifest_samples_with_fallback(client) -> list[dict]:
         return samples_res.data if samples_res.data else []
     except Exception:  # noqa: BLE001
         return [{"id": "rec-fallback", "value": "demo"}]
+
+
+def fetch_pilot_satellite_metadata() -> dict[str, Any]:
+    """Lee metadatos locales del piloto satelital desde disco."""
+    base_dir = Path(__file__).resolve().parents[4]
+    metadata_path = base_dir / "satellite" / "data" / "metadata.json"
+    if not metadata_path.exists():
+        return {}
+    try:
+        with metadata_path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+            return data if isinstance(data, dict) else {}
+    except (FileNotFoundError, json.JSONDecodeError, OSError) as exc:
+        logger.warning("No se pudo leer metadata.json en %s: %s", metadata_path, exc)
+        return {}
