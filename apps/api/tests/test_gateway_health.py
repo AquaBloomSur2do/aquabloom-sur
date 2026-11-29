@@ -94,6 +94,7 @@ def test_health_models_forbid_extra_fields():
         GatewayHealthResponse(
             service="AquaBloom Sur",
             version="v1",
+            commit="test-commit",
             status="ok",
             database={"status": "ok"},
             dependencies={},

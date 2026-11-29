@@ -17,6 +17,7 @@ from apps.api.app.core.handlers import (
     auth_exception_handler,
     global_exception_handler,
 )
+from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_catalog import (
     router as catalog_router,
 )
@@ -31,6 +32,9 @@ from apps.api.app.domains.ingestion.controller_ingestion import (
 )
 from apps.api.app.domains.internal.controller_internal import (
     router as internal_router,
+)
+from apps.api.app.domains.library.controller_library import (
+    router as library_router,
 )
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
@@ -144,11 +148,13 @@ app.add_exception_handler(AuthException, auth_exception_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 
 app.include_router(auth_router)
+app.include_router(system_router)
 app.include_router(gateway_router)
 app.include_router(executions_bridge_router)
 app.include_router(identity_router)
 app.include_router(catalog_router)
 app.include_router(ingestion_router)
+app.include_router(library_router)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(scenes_router)
 app.include_router(observations_router, responses=COMMON_RESPONSES)
@@ -220,6 +226,7 @@ async def health_check(
     return GatewayHealthResponse(
         service="AquaBloom Sur",
         version="v1",
+        commit=config.deployed_commit,
         status="ok" if not unhealthy else "degraded",
         database=db_status,
         dependencies=dependencies,

@@ -36,6 +36,7 @@ class GatewayHealthResponse(BaseModel):
 
     service: str
     version: str
+    commit: str
     status: Literal["ok", "degraded"]
     database: dict[str, Any]
     dependencies: dict[str, DependencyHealth]
