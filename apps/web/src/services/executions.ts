@@ -119,8 +119,8 @@ export function setActiveOrganizationId(organizationId: string): void {
   }
 }
 
-async function resolveOrganizationId(
-  signal?: AbortSignal,
+export async function getActiveOrganizationId(
+  signal?: AbortSignal
 ): Promise<string | null> {
   try {
     const cached = window.sessionStorage.getItem(ACTIVE_ORG_STORAGE_KEY);
@@ -132,7 +132,7 @@ async function resolveOrganizationId(
   try {
     const organizations = await apiClient.get<Array<{ id: string }>>(
       'organizations/',
-      { signal },
+      { signal }
     );
     const firstId = Array.isArray(organizations)
       ? (organizations[0]?.id ?? null)
@@ -151,7 +151,7 @@ export const executionsService = {
    * Envía la solicitud para iniciar un trabajo asíncrono científico (S2-163 / S2-168 / S2-175).
    */
   async createJob(payload: JobCreatePayload): Promise<JobResponse> {
-    const organizationId = await resolveOrganizationId();
+    const organizationId = await getActiveOrganizationId();
     const headers = organizationId
       ? { 'X-Organization-ID': organizationId }
       : undefined;
@@ -163,9 +163,9 @@ export const executionsService = {
    */
   async getJobStatus(
     jobId: string,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<JobStatusResponse> {
-    const organizationId = await resolveOrganizationId(signal);
+    const organizationId = await getActiveOrganizationId(signal);
     const headers = organizationId
       ? { 'X-Organization-ID': organizationId }
       : undefined;
