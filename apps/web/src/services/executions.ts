@@ -20,6 +20,10 @@ export interface TrainingMetrics {
   rmse: number;
 }
 
+export interface ReproducibilityMetadata {
+  processing_revision?: string | null;
+}
+
 export interface BaselineInfo {
   strategy: string;
   target_variable: string;
@@ -77,6 +81,7 @@ export interface TrainingJobResult {
   prediction_value?: number;
   predictions?: number[] | PointPredictionItem[];
   metrics?: TrainingMetrics;
+  reproducibility?: ReproducibilityMetadata | null;
   version?: string | null;
   dataset_version_id?: string | null;
   model_version_id?: string | null;

@@ -73,6 +73,12 @@ persistido. En desarrollo, `code_version` usa `dev` si `APP_VERSION` no está
 definida; en staging se recomienda configurar `APP_VERSION` con la versión o
 identificador de commit desplegado.
 
+El mismo valor normalizado de `APP_VERSION` queda registrado como
+`reproducibility.processing_revision` y como
+`pilot_report.provenance.processing_revision`. Si la variable está ausente o
+vacía, ambos campos quedan como `null` y el informe agrega una limitación
+explícita; `code_version` conserva su fallback histórico `dev`.
+
 ## Prueba de aislamiento
 
 Ejecuta `database/tests/014_dataset_rls_isolation.sql` en una base Supabase de
