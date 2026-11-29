@@ -50,6 +50,7 @@ describe('ScientificJobDetail', () => {
         version: 'version-2026-1',
         dataset_version_id: 'version-2026-1',
         model_version_id: null,
+        reproducibility: { processing_revision: 'test-build-158' },
         status: 'completed',
         provenance: {
           dataset_id: 'dataset-1',
@@ -113,6 +114,8 @@ describe('ScientificJobDetail', () => {
     );
     expect(screen.getAllByText('Completado').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Modelo evaluado')).toBeInTheDocument();
+    expect(screen.getByText('Revisión del procesamiento')).toBeInTheDocument();
+    expect(screen.getByText('test-build-158')).toBeInTheDocument();
     expect(screen.getByText('baseline')).toBeInTheDocument();
     expect(screen.getByText('Métricas frente al baseline')).toBeInTheDocument();
     expect(
@@ -165,6 +168,7 @@ describe('ScientificJobDetail', () => {
           mae: 1.25,
           rmse: 1.75,
         },
+        reproducibility: { processing_revision: null },
         warnings: [],
         status: 'completed',
       },
@@ -194,6 +198,10 @@ describe('ScientificJobDetail', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('1.2500')).toBeInTheDocument();
     expect(screen.getByText('1.7500')).toBeInTheDocument();
+    const processingRevisionDetail = screen
+      .getByText('Revisión del procesamiento')
+      .closest('.detail');
+    expect(processingRevisionDetail).toHaveTextContent('No informada');
     expect(screen.getByText('6')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
     expect(
@@ -880,5 +888,140 @@ describe('ScientificJobDetail', () => {
     expect(requestSignal).toBeInstanceOf(AbortSignal);
     unmount();
     expect(requestSignal?.aborted).toBe(true);
+  });
+
+  it('ofrece descarga Markdown cuando hay informe piloto y la omite si no existe', async () => {
+    const createObjectUrlSpy = vi.fn(() => 'blob:http://localhost/pilot-report');
+    const revokeObjectUrlSpy = vi.fn();
+    const clickSpy = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectUrlSpy,
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revokeObjectUrlSpy,
+      configurable: true,
+    });
+    const originalCreateElement = document.createElement.bind(document);
+    const createElementSpy = vi
+      .spyOn(document, 'createElement')
+      .mockImplementation(((tagName: string) => {
+        const el = originalCreateElement(tagName);
+        if (tagName.toLowerCase() === 'a') {
+          el.click = clickSpy;
+        }
+        return el;
+      }) as typeof document.createElement);
+
+    vi.mocked(executionsService.getJobStatus).mockResolvedValueOnce({
+      job_id: 'job-with-report',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        prediction_value: 11.5,
+        predictions: [11.5],
+        metrics: { mae: 1.0, rmse: 1.5 },
+        pilot_report: {
+          method: {
+            model: 'baseline',
+            strategy: 'mean_clorofila_a',
+            target_variable: 'clorofila_a',
+            split_strategy: 'sequential',
+            split_ratio: 0.8,
+            configuration: {},
+            code_version: 'v1',
+            environment: 'test',
+          },
+          results: {
+            prediction_value: 11.5,
+            predictions: [11.5],
+            unit: 'ug/L',
+            metrics: { mae: 1.0, rmse: 1.5 },
+            train_sample_count: 8,
+            validation_sample_count: 2,
+          },
+          limitations: ['Limitación de prueba.'],
+          provenance: {
+            dataset_id: 'ds-1',
+            dataset_version_id: 'ver-1',
+            model_version_id: null,
+            manifest: {
+              manifest_checksum: 'c'.repeat(64),
+              storage_path: null,
+              sources: ['fixture-1'],
+            },
+          },
+        },
+      },
+      dataset_version_id: 'ver-1',
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-29T00:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-with-report']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const downloadBtn = await screen.findByRole('button', {
+      name: 'Descargar informe (.md)',
+    });
+    fireEvent.click(downloadBtn);
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1);
+
+    createElementSpy.mockRestore();
+    unmount();
+
+    vi.mocked(executionsService.getJobStatus).mockResolvedValueOnce({
+      job_id: 'job-without-report',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        prediction_value: 9,
+        predictions: [9],
+        metrics: { mae: 0.5, rmse: 0.5 },
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-29T00:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-without-report']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Métricas frente al baseline')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Descargar informe (.md)' })
+    ).not.toBeInTheDocument();
   });
 });
