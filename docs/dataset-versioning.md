@@ -1,5 +1,9 @@
 # Persistencia mínima de versiones de datasets
 
+Para enlazar un dataset y su versión con una escena, un modelo y un trabajo de
+ejecución mediante identificadores sintéticos, consulta el
+[manifiesto de evidencia del piloto](./manifiesto-evidencia-piloto.md).
+
 Las migraciones `013_create_dataset_versioning_schema.sql` y
 `014_enforce_dataset_organization_isolation.sql` definen el versionado dentro
 del esquema PostgreSQL `dataset`, separado de `public`, y su aislamiento por
@@ -69,6 +73,12 @@ persistido. En desarrollo, `code_version` usa `dev` si `APP_VERSION` no está
 definida; en staging se recomienda configurar `APP_VERSION` con la versión o
 identificador de commit desplegado.
 
+El mismo valor normalizado de `APP_VERSION` queda registrado como
+`reproducibility.processing_revision` y como
+`pilot_report.provenance.processing_revision`. Si la variable está ausente o
+vacía, ambos campos quedan como `null` y el informe agrega una limitación
+explícita; `code_version` conserva su fallback histórico `dev`.
+
 ## Prueba de aislamiento
 
 Ejecuta `database/tests/014_dataset_rls_isolation.sql` en una base Supabase de
@@ -86,6 +96,29 @@ la membership activa del usuario y su rol antes de listar datos o registrar una
 decisión. Para que el cliente Supabase del backend consulte `dataset`, ese
 esquema debe estar habilitado en la configuración **Exposed schemas** de la API
 de Supabase, además de tener aplicadas las migraciones 013 y 014.
+
+### Auditoría y correlación de decisiones
+
+Al registrar una decisión, la API inserta un evento en `public.audit_events`
+después de persistir `dataset.decisions`. El evento identifica el dataset padre
+con `resource_type: dataset` y `resource_id`; su metadata permitida incluye
+`decision_id`, `membership_id`, `version_id`, `version_number`, la decisión y
+`correlation_id`. El actor viene del `sub` autenticado y `event_date` usa el
+valor predeterminado de la tabla. No se copian `reason`, identificadores de
+escena ni contenido del recurso al evento.
+
+El middleware conserva un `X-Correlation-ID` válido o acepta `X-Request-ID`;
+si no recibe ninguno genera un UUID. La ruta usa el valor de `request.state` y
+resuelve uno como respaldo cuando se ejecuta sin el middleware. El esquema no
+tiene columna `correlation_id`, por lo que se guarda en `metadata`.
+
+La decisión y el evento son dos escrituras PostgREST, no una transacción. Si
+falla la segunda, la API devuelve `500` explícitamente, pero la decisión ya
+queda persistida. La migración 008 no declara `GRANT` explícito para
+`service_role`; debe verificarse su permiso efectivo de inserción. El contrato
+de revisión de biblioteca describe otro flujo, pero no existe endpoint runtime
+de esas decisiones en `apps/api`; esta auditoría cubre el flujo de Dataset que
+sí está implementado.
 
 La publicación consume `POST /api/v1/datasets/versions/{version_id}/publish`,
 sin payload. Requiere una membership activa con rol `admin`, `administrador` o
