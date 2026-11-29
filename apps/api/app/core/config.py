@@ -327,6 +327,7 @@ class Settings(BaseSettings):
     internal_service_token: SecretStr | None = None
     git_sha: str | None = None
     app_version: str | None = None
+    library_module_enabled: bool = False
 
     # Variables obligatorias (sin valor por defecto)
     supabase_url: str
