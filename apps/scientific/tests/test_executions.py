@@ -1866,6 +1866,7 @@ def test_training_execution_persists_validated_pilot_report(fake_database, monke
 
     assert validated.method.strategy == "mean_clorofila_a"
     assert validated.results.prediction_value == 15.0
+    assert validated.results.unit == "ug/L"
     assert len(validated.limitations) >= 1
     assert validated.provenance.dataset_version_id == VERSION_ID
     assert validated.provenance.manifest.manifest_checksum == "a" * 64
