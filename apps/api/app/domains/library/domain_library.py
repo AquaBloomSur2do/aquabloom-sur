@@ -1,14 +1,22 @@
 from typing import Any
 from uuid import UUID
 
+from apps.api.app.core.permissions import CATALOG_ACTIONS
 from apps.api.app.domains.library.schemas_library import (
     LibraryAttribution,
     LibraryVersionCreate,
 )
 
 ALLOWED_VERSION_CREATOR_ROLES = frozenset({"author", "org_admin"})
+
 RESOURCE_CREATE_ROLES = {"author", "org_admin"}
 REVIEW_ROLES = {"reviewer", "org_admin"}
+
+LIBRARY_MODULE_NAME = "library"
+LIBRARY_ROUTE_PREFIX = "/api/v1/library"
+LIBRARY_STATUS_ROUTE = f"{LIBRARY_ROUTE_PREFIX}/status"
+LIBRARY_READ_PERMISSION = CATALOG_ACTIONS["READ"]
+LIBRARY_AUTH_PROVIDER = "core_supabase_jwt_rbac"
 
 
 class LibraryDomainError(Exception):
@@ -113,4 +121,19 @@ def reconstruct_library_version_response(row: dict[str, Any]) -> dict[str, Any]:
         "created_by": row.get("created_by"),
         "created_at": row["created_at"],
     }
-  
+
+
+def extract_authenticated_subject(user_payload: dict | None) -> str | None:
+    """Extrae el identificador del sujeto autenticado desde el JWT de Core."""
+    if not isinstance(user_payload, dict):
+        return None
+    for key in ("sub", "id"):
+        value = user_payload.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return None
+
+
+def is_library_route_registered(route_paths: list[str]) -> bool:
+    """Comprueba que la ruta verificable del módulo de biblioteca esté montada."""
+    return LIBRARY_STATUS_ROUTE in route_paths

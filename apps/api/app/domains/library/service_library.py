@@ -1,3 +1,5 @@
+import logging
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -5,7 +7,13 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from postgrest.exceptions import APIError
 
+from apps.api.app.core.config import Settings
 from apps.api.app.domains.library.domain_library import (
+    LIBRARY_AUTH_PROVIDER,
+    LIBRARY_MODULE_NAME,
+    LIBRARY_READ_PERMISSION,
+    LIBRARY_ROUTE_PREFIX,
+    LIBRARY_STATUS_ROUTE,
     RESOURCE_CREATE_ROLES,
     REVIEW_ROLES,
     LibraryAccessDeniedError,
@@ -16,22 +24,139 @@ from apps.api.app.domains.library.domain_library import (
     can_create_library_version,
     can_read_library_version,
     ensure_not_self_review,
+    extract_authenticated_subject,
+    is_library_route_registered,
     reconstruct_library_version_response,
 )
 from apps.api.app.domains.library.model_library import (
     fetch_active_organization_membership,
     fetch_library_resource_by_id,
     fetch_library_resource_version_by_id,
+    get_library_environment_snapshot,
     insert_library_resource_version,
 )
 from apps.api.app.domains.library.schemas_library import (
+    LibraryAuthorizationInfo,
     LibraryResourceCreate,
     LibraryResourceCreated,
+    LibraryResourceListItem,
     LibraryResourceVersionCreate,
     LibraryResourceVersionDetails,
+    LibraryStartupStatus,
     LibraryVersionCreate,
     ReviewDecisionInput,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def collect_application_route_paths(
+    container: Any,
+    *,
+    prefix: str = "",
+) -> list[str]:
+    """Recopila rutas registradas en apps, routers incluidos y montajes."""
+    collected: list[str] = []
+    for route in getattr(container, "routes", ()):
+        original_router = getattr(route, "original_router", None)
+        if original_router is not None:
+            include_context = getattr(route, "include_context", None)
+            nested_prefix = getattr(include_context, "prefix", "") or ""
+            collected.extend(
+                collect_application_route_paths(
+                    original_router,
+                    prefix=f"{prefix}{nested_prefix}",
+                )
+            )
+            continue
+
+        route_path = getattr(route, "path", None)
+        nested_routes = getattr(route, "routes", None)
+        if nested_routes is not None:
+            nested_prefix = (
+                f"{prefix}{route_path}"
+                if isinstance(route_path, str)
+                else prefix
+            )
+            collected.extend(
+                collect_application_route_paths(route, prefix=nested_prefix)
+            )
+            continue
+
+        if isinstance(route_path, str):
+            collected.append(f"{prefix}{route_path}")
+    return collected
+
+
+def ensure_library_module_enabled(config: Settings | None = None) -> None:
+    """Rechaza el acceso cuando el módulo de biblioteca está deshabilitado."""
+    snapshot = get_library_environment_snapshot(config)
+    if not snapshot.enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="El módulo de biblioteca no está habilitado.",
+        )
+
+
+def get_library_startup_status(
+    user_payload: dict[str, Any] | None = None,
+    *,
+    registered_paths: Iterable[str] | None = None,
+    config: Settings | None = None,
+) -> LibraryStartupStatus:
+    """Construye el reporte de estado y autorización del módulo de biblioteca."""
+    snapshot = get_library_environment_snapshot(config)
+    routes = (
+        sorted(
+            {
+                path
+                for path in registered_paths
+                if isinstance(path, str)
+                and path.startswith(LIBRARY_ROUTE_PREFIX)
+            }
+        )
+        if registered_paths is not None
+        else [LIBRARY_STATUS_ROUTE]
+    )
+    return LibraryStartupStatus(
+        module=LIBRARY_MODULE_NAME,
+        status="ready" if snapshot.enabled else "disabled",
+        enabled=snapshot.enabled,
+        environment=snapshot.environment,
+        authorization=LibraryAuthorizationInfo(
+            provider=LIBRARY_AUTH_PROVIDER,
+            required_permission=LIBRARY_READ_PERMISSION,
+            authenticated_subject=extract_authenticated_subject(user_payload),
+        ),
+        routes=routes,
+    )
+
+
+def verify_library_module_startup(
+    application: Any,
+    *,
+    config: Settings | None = None,
+) -> LibraryStartupStatus:
+    """Verifica que el módulo de biblioteca quedó registrado en Core."""
+    route_paths = collect_application_route_paths(application)
+    if not is_library_route_registered(route_paths):
+        raise RuntimeError(
+            f"El módulo '{LIBRARY_MODULE_NAME}' no registró la ruta "
+            f"'{LIBRARY_STATUS_ROUTE}'."
+        )
+
+    startup_status = get_library_startup_status(
+        registered_paths=route_paths,
+        config=config,
+    )
+    logger.info(
+        "Arranque del módulo de biblioteca verificado | "
+        "enabled=%s | status=%s | env=%s",
+        startup_status.enabled,
+        startup_status.status,
+        startup_status.environment,
+    )
+    return startup_status
 
 
 def create_library_version_service(
@@ -150,13 +275,7 @@ def decide_review_request_service(
     reviewer_id: str,
     decision_input: ReviewDecisionInput,
 ) -> dict:
-    try:
-        reviewer_id = str(UUID(reviewer_id))
-    except (ValueError, TypeError, AttributeError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token sin un identificador de usuario válido.",
-        ) from exc
+    reviewer_id = str(_parse_user_id(reviewer_id))
 
     library_client = client.schema("library")
     requests = _fetch_rows(
@@ -252,7 +371,9 @@ def create_library_resource_service(
         "p_owner_organization_id": str(organization_id),
         "p_title": resource_input.title,
         "p_resource_type": resource_input.resource_type,
-        "p_lake_id": str(resource_input.lake_id) if resource_input.lake_id else None,
+        "p_lake_id": (
+            str(resource_input.lake_id) if resource_input.lake_id else None
+        ),
         "p_visibility": resource_input.visibility,
         "p_version": resource_input.version,
         "p_author": resource_input.author.model_dump(mode="json"),
@@ -388,4 +509,47 @@ def get_library_resource_version_service(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La base de datos devolvió una versión con formato inválido.",
         ) from exc
-        
+def list_library_resources_service(
+    client,
+    user_id: str,
+    organization_id: UUID,
+) -> list[LibraryResourceListItem]:
+    reader_id = _parse_user_id(user_id)
+    _validate_membership(client, reader_id, organization_id)
+
+    response = client.rpc(
+        "list_authorized_library_resources",
+        {"p_owner_organization_id": str(organization_id)},
+    ).execute()
+    if not isinstance(response.data, list):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se devolvió un listado válido de recursos.",
+        )
+
+    resources = []
+    try:
+        for resource in response.data:
+            if not isinstance(resource, dict):
+                raise TypeError("El recurso no es un objeto.")
+
+            is_owned_by_organization = str(
+                resource.get("owner_organization_id")
+            ) == str(organization_id)
+            version = resource.get("version")
+            has_published_public_version = (
+                resource.get("visibility") == "public"
+                and isinstance(version, dict)
+                and version.get("status") == "published"
+            )
+            if not is_owned_by_organization and not has_published_public_version:
+                continue
+
+            resources.append(LibraryResourceListItem.model_validate(resource))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La base de datos devolvió un recurso con formato inválido.",
+        ) from exc
+
+    return resources
