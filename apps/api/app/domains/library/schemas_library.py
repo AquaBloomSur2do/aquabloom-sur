@@ -1,10 +1,17 @@
 import re
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 SEMVER_PATTERN = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -14,6 +21,14 @@ ORCID_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$")
 
 LibraryVersionStatus = Literal[
     "draft", "submitted", "approved", "published", "withdrawn"
+]
+
+NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+SemVer = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
+    ),
 ]
 
 
@@ -117,7 +132,7 @@ class LibraryAttribution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     author: LibraryAuthor
-    license: LibraryLicense | None
+    license: LibraryLicense | None = None
     version: str = Field(..., max_length=64)
     source: LibrarySource
 
@@ -146,3 +161,78 @@ class LibraryVersionResponse(BaseModel):
     attribution: LibraryAttribution
     created_by: str | None = None
     created_at: datetime
+
+
+class ReviewDecisionInput(BaseModel):
+    decision: Literal["approved", "changes_requested"]
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
+    ]
+
+
+class ResourceAuthor(BaseModel):
+    status: Literal["known", "unknown"]
+    name: str | None = None
+    orcid: NonEmptyText | None = None
+
+    @model_validator(mode="after")
+    def validate_author(self) -> "ResourceAuthor":
+        if self.status == "known" and (self.name is None or not self.name.strip()):
+            raise ValueError("Un autor conocido requiere un nombre no vacío.")
+        if self.status == "unknown" and (
+            self.name is not None or self.orcid is not None
+        ):
+            raise ValueError("Un autor desconocido debe tener nombre y ORCID nulos.")
+        return self
+
+
+class ResourceLicense(BaseModel):
+    spdx_id: NonEmptyText
+    url: NonEmptyText | None = None
+
+
+class ResourceSource(BaseModel):
+    name: NonEmptyText
+    url: NonEmptyText | None = None
+
+
+class LibraryResourceCreate(BaseModel):
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ]
+    resource_type: Annotated[
+        str,
+        StringConstraints(
+            pattern=r"^[a-z][a-z0-9_-]{0,63}$", min_length=1, max_length=64
+        ),
+    ]
+    lake_id: UUID | None = None
+    visibility: Literal["private", "public"] = "private"
+    version: SemVer = "1.0.0"
+    author: ResourceAuthor
+    license: ResourceLicense | None = None
+    source: ResourceSource
+
+
+class LibraryResourceVersionCreated(BaseModel):
+    id: UUID
+    version: str
+    status: Literal["draft"]
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LibraryResourceCreated(BaseModel):
+    id: UUID
+    owner_organization_id: UUID
+    title: str
+    resource_type: str
+    lake_id: UUID | None
+    visibility: Literal["private", "public"]
+    created_at: datetime
+    initial_version: LibraryResourceVersionCreated
+
+    model_config = ConfigDict(from_attributes=True)
+    

@@ -1,7 +1,7 @@
 from typing import Annotated, NoReturn
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from apps.api.app.core.auth import verify_supabase_jwt
 from apps.api.app.core.database import supabase
@@ -14,11 +14,16 @@ from apps.api.app.domains.library.domain_library import (
     LibraryVersionNotFoundError,
 )
 from apps.api.app.domains.library.schemas_library import (
+    LibraryResourceCreate,
+    LibraryResourceCreated,
     LibraryVersionCreate,
     LibraryVersionResponse,
+    ReviewDecisionInput,
 )
 from apps.api.app.domains.library.service_library import (
+    create_library_resource_service,
     create_library_version_service,
+    decide_review_request_service,
     get_library_version_service,
 )
 
@@ -111,3 +116,34 @@ def get_library_version(
         return get_library_version_service(client, version_id, user_id)
     except LibraryDomainError as exc:
         _raise_http_from_domain_error(exc)
+
+
+@router.post("/review-requests/{review_request_id}/decision")
+def decide_review_request(
+    review_request_id: UUID,
+    decision_input: ReviewDecisionInput,
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    client = _require_database()
+    reviewer_id = _extract_user_id(payload)
+    return decide_review_request_service(
+        client, review_request_id, str(reviewer_id), decision_input
+    )
+
+
+@router.post(
+    "/resources",
+    response_model=LibraryResourceCreated,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_library_resource(
+    resource_input: LibraryResourceCreate,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    client = _require_database()
+    user_id = _extract_user_id(payload)
+    return create_library_resource_service(
+        client, str(user_id), organization_id, resource_input
+    )
+  

@@ -7,6 +7,8 @@ from apps.api.app.domains.library.schemas_library import (
 )
 
 ALLOWED_VERSION_CREATOR_ROLES = frozenset({"author", "org_admin"})
+RESOURCE_CREATE_ROLES = {"author", "org_admin"}
+REVIEW_ROLES = {"reviewer", "org_admin"}
 
 
 class LibraryDomainError(Exception):
@@ -35,6 +37,17 @@ class LibraryIntegrityError(LibraryDomainError):
 
 class LibraryPersistenceError(LibraryDomainError):
     """Error inesperado al persistir o recuperar datos de biblioteca."""
+
+
+class SelfReviewForbiddenError(ValueError):
+    """Raised when a version author attempts to review their own request."""
+
+
+def ensure_not_self_review(reviewer_id: str, author_id: str) -> None:
+    if reviewer_id == author_id:
+        raise SelfReviewForbiddenError(
+            "No puedes revisar ni aprobar tu propia versión."
+        )
 
 
 def can_create_library_version(role: str | None) -> bool:
@@ -100,3 +113,4 @@ def reconstruct_library_version_response(row: dict[str, Any]) -> dict[str, Any]:
         "created_by": row.get("created_by"),
         "created_at": row["created_at"],
     }
+  

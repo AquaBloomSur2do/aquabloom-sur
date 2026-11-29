@@ -1,4 +1,5 @@
 import logging
+from typing import Annotated
 
 from fastapi import Depends, FastAPI
 from fastapi.encoders import jsonable_encoder
@@ -10,7 +11,7 @@ from starlette.requests import Request
 
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.auth import router as auth_router
-from apps.api.app.core.config import settings
+from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import check_supabase_connection
 from apps.api.app.core.dependencies import require_permission
@@ -18,6 +19,12 @@ from apps.api.app.core.handlers import (
     auth_exception_handler,
     global_exception_handler,
 )
+from apps.api.app.core.system import (
+    API_VERSION,
+    SERVICE_NAME,
+    get_system_settings,
+)
+from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_catalog import (
     router as catalog_router,
 )
@@ -39,12 +46,6 @@ from apps.api.app.domains.library.controller_library import (
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
-)
-from apps.satellite.app.domains.observations.controller_observations import (
-    router as observations_router,
-)
-from apps.satellite.app.domains.scenes.controller_scenes import (
-    router as scenes_router,
 )
 from apps.scientific.app.domains.execution.controller_execution import (
     router as execution_router,
@@ -115,12 +116,17 @@ COMMON_RESPONSES = {
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
+    content = {
+        "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
+        "message": str(exc.detail),
+    }
+    error_code = (exc.headers or {}).get("X-Error-Code")
+    if error_code:
+        content["code"] = error_code
     return JSONResponse(
         status_code=exc.status_code,
-        content={
-            "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
-            "message": str(exc.detail),
-        },
+        content=content,
+        headers=exc.headers,
     )
 
 
@@ -140,6 +146,7 @@ app.add_exception_handler(AuthException, auth_exception_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 
 app.include_router(auth_router)
+app.include_router(system_router)
 app.include_router(gateway_router)
 app.include_router(executions_bridge_router)
 app.include_router(identity_router)
@@ -147,8 +154,6 @@ app.include_router(catalog_router)
 app.include_router(ingestion_router)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(library_router, responses=COMMON_RESPONSES)
-app.include_router(scenes_router)
-app.include_router(observations_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
 app.include_router(internal_router)
 
@@ -198,11 +203,14 @@ def read_root():
 
 
 @app.get("/api/v1/health", tags=["System"])
-def health_check():
+def health_check(
+    config: Annotated[Settings, Depends(get_system_settings)],
+):
     db_status = check_supabase_connection()
     return {
-        "service": "AquaBloom Sur",
-        "version": "v1",
+        "service": SERVICE_NAME,
+        "version": API_VERSION,
+        "commit": config.deployed_commit,
         "status": "ok" if db_status["status"] == "ok" else "degraded",
         "database": db_status,
     }
