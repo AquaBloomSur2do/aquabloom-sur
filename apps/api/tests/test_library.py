@@ -142,14 +142,6 @@ class FakeDatabase:
         return FakeRpc(params, self.rpc_error)
 
 
-class FakeDataRpc:
-    def __init__(self, data):
-        self.data = data
-
-    def execute(self):
-        return SimpleNamespace(data=self.data)
-
-
 class FakeVersionDatabase(FakeDatabase):
     def __init__(self, memberships):
         super().__init__(memberships)
@@ -399,16 +391,6 @@ def test_new_resource_version_preserves_and_returns_each_version(
 ):
     user_id = uuid4()
     database = FakeVersionDatabase([authorized_membership(user_id)])
-    database = FakeVersionDatabase(
-        [
-            {
-                "user_id": str(user_id),
-                "organization_id": str(ORGANIZATION_ID),
-                "status": "active",
-                "role": "author",
-            }
-        ]
-    )
     monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
@@ -446,16 +428,6 @@ def test_new_resource_version_preserves_and_returns_each_version(
 def test_duplicate_resource_version_returns_conflict(client, monkeypatch):
     user_id = uuid4()
     database = FakeVersionDatabase([authorized_membership(user_id)])
-    database = FakeVersionDatabase(
-        [
-            {
-                "user_id": str(user_id),
-                "organization_id": str(ORGANIZATION_ID),
-                "status": "active",
-                "role": "author",
-            }
-        ]
-    )
     monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
         app.dependency_overrides,
@@ -528,15 +500,6 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
                 version={"number": "1.0.0", "status": "published"},
             ),
         ],
-    database = FakeVersionDatabase(
-        [
-            {
-                "user_id": str(user_id),
-                "organization_id": str(ORGANIZATION_ID),
-                "status": "active",
-                "role": "author",
-            }
-        ]
     )
     monkeypatch.setattr(controller_library, "supabase", database)
     monkeypatch.setitem(
@@ -555,11 +518,6 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
     assert set(resources) == {"Borrador propio", "Recurso público publicado"}
     assert resources["Borrador propio"]["version"]["status"] == "draft"
     assert resources["Recurso público publicado"]["version"]["status"] == "published"
-        f"/api/v1/library/resources/{RESOURCE_ID}/versions/{NEXT_VERSION_ID}",
-        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
-    )
-
-    assert response.status_code == 404
 
 
 @pytest.mark.parametrize("role", ["org_admin", "reviewer"])
