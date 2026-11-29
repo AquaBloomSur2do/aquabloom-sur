@@ -17,9 +17,11 @@ from apps.api.app.domains.dataset.schemas_dataset import (
     VersionState,
 )
 from apps.api.app.domains.dataset.service_dataset import validate_state_transition
+from apps.api.app.domains.library.controller_library import router as library_router
 
 app = FastAPI()
 app.include_router(datasets_router)
+app.include_router(library_router)
 client = TestClient(app)
 
 
@@ -126,6 +128,17 @@ class FakeQuery:
             raise self.database.database_error
 
         if self.schema_name != "dataset":
+            external_rows = self.database.external_rows.get(
+                (self.schema_name, self.table_name)
+            )
+            if external_rows is not None:
+                rows = external_rows
+                for field, value in self.filters.items():
+                    rows = [row for row in rows if str(row.get(field)) == value]
+                if self._limit is not None:
+                    rows = rows[: self._limit]
+                return SimpleNamespace(data=rows)
+
             if self.table_name == "audit_events" and self.inserted is not None:
                 if self.database.audit_error is not None:
                     raise self.database.audit_error
@@ -206,6 +219,8 @@ class FakeSchema:
         self.schema_name = schema_name
 
     def table(self, table_name):
+        if self.schema_name == "dataset" and self.database.track_dataset_accesses:
+            self.database.dataset_table_accesses.append(table_name)
         return FakeQuery(self.database, self.schema_name, table_name)
 
 
@@ -220,6 +235,26 @@ class FakeSupabase:
         self.database_error = None
         self.audit_error = None
         self.audit_events = []
+        self.dataset_table_accesses = []
+        self.track_dataset_accesses = False
+        self.external_rows = {}
+        self.library_version_id = str(uuid4())
+        self.library_rows = {
+            "resource_versions": [
+                {
+                    "id": self.library_version_id,
+                    "resource_id": str(uuid4()),
+                    "version": "1.0.0",
+                    "status": "approved",
+                    "author": {"status": "known", "name": "Equipo científico"},
+                    "license": {"spdx_id": "CC-BY-4.0", "url": None},
+                    "source": {"name": "Repositorio científico", "url": None},
+                    "created_at": "2026-10-28T00:00:00+00:00",
+                    "published_by": None,
+                    "published_at": None,
+                }
+            ]
+        }
         self.organization_memberships = [
             {
                 "user_id": self.user_id,
@@ -274,11 +309,27 @@ class FakeSupabase:
     def schema(self, name):
         return FakeSchema(self, name)
 
+    def rpc(self, function_name, params):
+        assert function_name == "publish_library_version"
+        version = next(
+            row
+            for row in self.library_rows["resource_versions"]
+            if row["id"] == params["p_version_id"]
+        )
+        assert version["status"] == "approved"
+        version.update(
+            status="published",
+            published_by=params["p_published_by"],
+            published_at="2026-10-29T00:00:00+00:00",
+        )
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=version))
+
 
 def setup_request(monkeypatch, role):
     user_id = uuid4()
     database = FakeSupabase(user_id, role)
     monkeypatch.setattr("apps.api.app.domains.dataset.controller_dataset.supabase", database)
+    monkeypatch.setattr("apps.api.app.domains.library.controller_library.supabase", database)
     app.dependency_overrides[verify_supabase_jwt] = lambda: {"sub": str(user_id)}
     return database
 
@@ -1014,102 +1065,136 @@ def test_publishing_test_resource_preserves_official_dataset_and_manifest(monkey
             "published_at": "2026-10-27T00:00:00+00:00",
         }
     )
-    official_memberships = deepcopy(database.dataset_rows["memberships"])
-
-    test_dataset_id = database.dataset_id_2
-    test_version_id = str(uuid4())
-    test_membership_id = str(uuid4())
-    database.dataset_rows["versions"].append(
+    official_decisions = [{"id": str(uuid4()), "version_id": database.version_id}]
+    database.dataset_rows["decisions"] = deepcopy(official_decisions)
+    training_file = b"temperatura,clorofila_a,turbidez,ph\r\n12,4,2,7\r\n"
+    database.dataset_rows["training_manifests"] = [
         {
-            "id": test_version_id,
-            "dataset_id": test_dataset_id,
-            "version_number": 1,
-            "state": "APPROVED",
-            "status": "APPROVED",
-            "created_at": "2026-10-28T00:00:00+00:00",
-            "published_at": None,
+            "id": str(uuid4()),
+            "version_id": database.version_id,
+            "storage_path": f"versions/{database.version_id}/training.csv",
+            "checksum": hashlib.sha256(training_file).hexdigest(),
+            "variables": ["temperatura", "clorofila_a", "turbidez", "ph"],
         }
-    )
-    database.dataset_rows["memberships"].append(
-        {
-            "id": test_membership_id,
-            "version_id": test_version_id,
-            "scene_provider": "landsat-experimental",
-            "scene_external_id": "test-experimental-resource",
-            "added_at": "2026-10-28T00:00:00+00:00",
-        }
-    )
+    ]
 
-    monkeypatch.setattr(
-        "apps.api.app.domains.dataset.service_dataset.fetch_manifest_sources_with_fallback",
-        lambda _client: [
+    class FakeBucket:
+        def download(self, path):
+            assert path == database.dataset_rows["training_manifests"][0]["storage_path"]
+            return training_file
+
+    class FakeStorage:
+        def from_(self, _bucket_name):
+            return FakeBucket()
+
+    database.storage = FakeStorage()
+    database.external_rows = {
+        ("public", "scenes"): [
             {
                 "id": "official-scene-1",
                 "scene_identifier": "Official Sentinel scene",
+                "acquisition_date": "2026-10-26",
                 "is_experimental": False,
             }
         ],
-    )
-    monkeypatch.setattr(
-        "apps.api.app.domains.dataset.service_dataset.fetch_manifest_observations_with_fallback",
-        lambda _client: [
+        ("satellite", "spectral_observations"): [
             {
                 "id": "official-observation-1",
+                "scene_id": "official-scene-1",
+                "sample_id": "official-record-1",
                 "spectral_index": "NDCI",
                 "index_value": 0.42,
             }
         ],
-    )
-    monkeypatch.setattr(
-        "apps.api.app.domains.dataset.service_dataset.fetch_manifest_samples_with_fallback",
-        lambda _client: [
+        ("public", "samples"): [
             {"id": "official-record-1", "station_id": "station-panguipulli"}
         ],
-    )
+    }
 
     official_manifest_path = (
         f"/api/v1/datasets/{database.dataset_id}/versions/"
         f"{database.version_id}/manifest"
     )
-    manifest_before_response = client.get(official_manifest_path)
-    assert manifest_before_response.status_code == 200
-    manifest_before = manifest_before_response.json()
-    official_version_before = deepcopy(official_version)
-
+    review_path = "/api/v1/datasets/review"
+    training_file_path = (
+        f"/api/v1/datasets/versions/{database.version_id}/training-file"
+    )
+    dataset_tables = (
+        "datasets",
+        "versions",
+        "memberships",
+        "decisions",
+        "training_manifests",
+    )
+    dataset_tables_before = {
+        table: deepcopy(database.dataset_rows.get(table, []))
+        for table in dataset_tables
+    }
+    library_version_before = deepcopy(database.library_rows["resource_versions"][0])
     try:
-        publish_test_resource_response = client.post(
-            f"/api/v1/datasets/versions/{test_version_id}/publish"
+        review_before_response = client.get(review_path)
+        manifest_before_response = client.get(official_manifest_path)
+        training_before_response = client.get(training_file_path)
+        training_download_before_response = client.get(
+            f"{training_file_path}/download"
         )
+        database.track_dataset_accesses = True
+        database.organization_memberships[0]["role"] = "org_admin"
+        publish_library_response = client.post(
+            f"/api/v1/library/versions/{database.library_version_id}/publish",
+            headers={"X-Organization-ID": database.organization_id},
+        )
+        database.organization_memberships[0]["role"] = "supervisor"
+        database.track_dataset_accesses = False
+        review_after_response = client.get(review_path)
         manifest_after_response = client.get(official_manifest_path)
+        training_after_response = client.get(training_file_path)
+        training_download_after_response = client.get(
+            f"{training_file_path}/download"
+        )
     finally:
         app.dependency_overrides.clear()
 
-    assert publish_test_resource_response.status_code == 200
-    assert publish_test_resource_response.json()["status"] == "published"
+    assert review_before_response.status_code == 200
+    assert manifest_before_response.status_code == 200
+    assert training_before_response.status_code == 200
+    assert training_download_before_response.status_code == 200
+    assert publish_library_response.status_code == 200
+    assert publish_library_response.json()["status"] == "published"
+    assert review_after_response.status_code == 200
     assert manifest_after_response.status_code == 200
+    assert training_after_response.status_code == 200
+    assert training_download_after_response.status_code == 200
+    assert database.dataset_table_accesses == []
 
-    published_test_version = next(
-        version
-        for version in database.dataset_rows["versions"]
-        if version["id"] == test_version_id
-    )
-    official_version_after = next(
-        version
-        for version in database.dataset_rows["versions"]
-        if version["id"] == database.version_id
-    )
-    official_memberships_after = [
-        membership
-        for membership in database.dataset_rows["memberships"]
-        if membership["version_id"] == database.version_id
-    ]
+    review_before = review_before_response.json()
+    manifest_before = manifest_before_response.json()
+    training_before = training_before_response.json()
+    review_after = review_after_response.json()
     manifest_after = manifest_after_response.json()
-
-    assert published_test_version["status"] == "published"
-    assert official_version_after == official_version_before
-    assert official_memberships_after == official_memberships
+    training_after = training_after_response.json()
+    assert database.library_rows["resource_versions"][0]["status"] == "published"
+    assert library_version_before["status"] == "approved"
+    assert review_before["items"]
+    assert manifest_before["sources"]
+    assert manifest_before["observations"]
+    assert manifest_before["records"]
+    assert manifest_before["rules"]
+    assert manifest_before["manifest_checksum"]
+    assert training_before["checksum"] == dataset_tables_before[
+        "training_manifests"
+    ][0]["checksum"]
+    assert hashlib.sha256(training_download_before_response.content).hexdigest() == (
+        training_before["checksum"]
+    )
+    assert training_download_before_response.content == training_file
+    assert review_after == review_before
     assert manifest_after == manifest_before
-    assert manifest_after["manifest_checksum"] == manifest_before["manifest_checksum"]
-    assert manifest_after["sources"] == manifest_before["sources"]
-    assert manifest_after["records"] == manifest_before["records"]
-    assert manifest_after["rules"] == manifest_before["rules"]
+    assert training_after == training_before
+    assert (
+        training_download_after_response.content
+        == training_download_before_response.content
+    )
+    assert {
+        table: database.dataset_rows.get(table, []) for table in dataset_tables
+    } == dataset_tables_before
