@@ -2,7 +2,7 @@ from apps.api.app.core.permissions import CATALOG_ACTIONS
 
 LIBRARY_MODULE_NAME = "library"
 LIBRARY_ROUTE_PREFIX = "/api/v1/library"
-LIBRARY_HEALTH_ROUTE = f"{LIBRARY_ROUTE_PREFIX}/health"
+LIBRARY_STATUS_ROUTE = f"{LIBRARY_ROUTE_PREFIX}/status"
 LIBRARY_READ_PERMISSION = CATALOG_ACTIONS["READ"]
 LIBRARY_AUTH_PROVIDER = "core_supabase_jwt_rbac"
 
@@ -20,6 +20,4 @@ def extract_authenticated_subject(user_payload: dict | None) -> str | None:
 
 def is_library_route_registered(route_paths: list[str]) -> bool:
     """Comprueba que la ruta verificable del módulo de biblioteca esté montada."""
-    return LIBRARY_HEALTH_ROUTE in route_paths
-
-
+    return LIBRARY_STATUS_ROUTE in route_paths

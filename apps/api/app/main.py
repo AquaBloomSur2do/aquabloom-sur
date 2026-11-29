@@ -33,10 +33,7 @@ from apps.api.app.domains.internal.controller_internal import (
     router as internal_router,
 )
 from apps.api.app.domains.library.controller_library import (
-    router as library_router,
-)
-from apps.api.app.domains.library.service_library import (
-    verify_library_module_startup,
+    register_library_module,
 )
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
@@ -152,8 +149,7 @@ app.include_router(scenes_router)
 app.include_router(observations_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
 app.include_router(internal_router)
-app.include_router(library_router, responses=COMMON_RESPONSES)
-verify_library_module_startup(app)
+register_library_module(app, responses=COMMON_RESPONSES)
 
 app.add_middleware(
     CORSMiddleware,
@@ -218,6 +214,3 @@ def health_check():
 )
 def test_permission_route() -> dict:
     return {"message": "Acceso permitido. Tienes el rol correcto."}
-
-
-

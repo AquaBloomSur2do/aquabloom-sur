@@ -20,5 +20,3 @@ class LibraryStartupStatus(BaseModel):
     routes: list[str]
 
     model_config = ConfigDict(extra="forbid")
-
-
