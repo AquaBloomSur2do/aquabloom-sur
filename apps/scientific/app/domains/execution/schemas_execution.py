@@ -7,6 +7,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+def normalize_processing_revision(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
 class TrainingConfig(BaseModel):
     dataset_id: UUID
     version_id: UUID
@@ -104,7 +110,13 @@ class ReproducibilityMetadata(BaseModel):
     seed: int | None
     configuration: dict[str, Any]
     code_version: str = Field(min_length=1)
+    processing_revision: str | None = None
     environment: str = Field(min_length=1)
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class ProvenanceSource(BaseModel):
@@ -175,7 +187,13 @@ class PilotReportProvenance(BaseModel):
     dataset_id: str | None = None
     dataset_version_id: str = Field(min_length=1)
     model_version_id: str | None = None
+    processing_revision: str | None = None
     manifest: PilotManifestLink
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class PilotReport(BaseModel):
