@@ -1,18 +1,24 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import type { LibraryResource } from '../services/library';
+import type { LibraryResource, LibraryVersion } from '../services/library';
 import { LibraryPage, LibraryResourceDetail } from './Library';
 
-const { mockGetLibraryResource, mockListLibraryResources } = vi.hoisted(() => ({
+const {
+  mockGetLibraryResource,
+  mockListLibraryResourceVersions,
+  mockListLibraryResources,
+} = vi.hoisted(() => ({
   mockGetLibraryResource: vi.fn(),
+  mockListLibraryResourceVersions: vi.fn(),
   mockListLibraryResources: vi.fn(),
 }));
 
 vi.mock('../services/library', () => ({
   getLibraryResource: mockGetLibraryResource,
+  listLibraryResourceVersions: mockListLibraryResourceVersions,
   listLibraryResources: mockListLibraryResources,
 }));
 
@@ -31,9 +37,22 @@ const resource: LibraryResource = {
     status: 'published',
     author: { status: 'known', name: 'Equipo científico' },
     license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
+    source: { name: 'Repositorio científico', url: 'https://example.org/source' },
     created_at: '2026-11-29T00:00:00Z',
   },
 };
+
+const versionHistory: LibraryVersion[] = [
+  resource.version!,
+  {
+    ...resource.version!,
+    id: 'version-0',
+    version: '0.9.0',
+    status: 'approved',
+    author: { status: 'known', name: 'Equipo anterior' },
+    source: { name: 'Fuente anterior', url: null },
+  },
+];
 
 function renderAt(path: string, page: ReactNode) {
   return render(
@@ -49,6 +68,7 @@ function renderAt(path: string, page: ReactNode) {
 describe('Library pages', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockListLibraryResourceVersions.mockResolvedValue(versionHistory);
   });
 
   afterEach(cleanup);
@@ -102,5 +122,33 @@ describe('Library pages', () => {
     expect(
       screen.getByRole('link', { name: 'Volver a la biblioteca' })
     ).toHaveAttribute('href', '/library');
+  });
+
+  it('muestra los datos de la versión y permite seleccionar otra', async () => {
+    mockGetLibraryResource.mockResolvedValue(resource);
+
+    renderAt('/library/resource-1', <LibraryResourceDetail />);
+
+    expect(await screen.findByText('1.0.0')).toBeInTheDocument();
+    expect(screen.getByText('published')).toBeInTheDocument();
+    expect(screen.getByText('Público')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Recurso de biblioteca · No pertenece al dataset oficial'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText('Repositorio científico')).toHaveAttribute(
+      'href',
+      'https://example.org/source'
+    );
+
+    fireEvent.change(screen.getByLabelText('Seleccionar versión'), {
+      target: { value: 'version-0' },
+    });
+
+    expect(screen.getByText('0.9.0')).toBeInTheDocument();
+    expect(screen.getByText('approved')).toBeInTheDocument();
+    expect(screen.getByText('Equipo anterior')).toBeInTheDocument();
+    expect(screen.getByText('Fuente anterior')).toBeInTheDocument();
   });
 });

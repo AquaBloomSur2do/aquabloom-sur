@@ -319,6 +319,45 @@ def get_library_resource_version_service(
         ) from exc
 
 
+def list_library_resource_versions_service(
+    client,
+    user_id: str,
+    organization_id: UUID,
+    resource_id: UUID,
+) -> list[LibraryResourceVersionDetails]:
+    reader_id = _parse_user_id(user_id)
+    _validate_membership(client, reader_id, organization_id)
+
+    response = client.rpc(
+        "list_authorized_library_resource_versions",
+        {
+            "p_resource_id": str(resource_id),
+            "p_owner_organization_id": str(organization_id),
+        },
+    ).execute()
+    if response.data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró el recurso en la organización.",
+        )
+    if not isinstance(response.data, list):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se devolvió un listado válido de versiones.",
+        )
+
+    try:
+        return [
+            LibraryResourceVersionDetails.model_validate(version)
+            for version in response.data
+        ]
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La base de datos devolvió una versión con formato inválido.",
+        ) from exc
+
+
 def list_library_resources_service(
     client,
     user_id: str,

@@ -19,6 +19,7 @@ from apps.api.app.domains.library.service_library import (
     create_library_resource_version_service,
     decide_review_request_service,
     get_library_resource_version_service,
+    list_library_resource_versions_service,
     list_library_resources_service,
     publish_library_resource_version_service,
 )
@@ -129,6 +130,36 @@ def create_library_resource_version(
         organization_id,
         resource_id,
         version_input,
+    )
+
+
+@router.get(
+    "/resources/{resource_id}/versions",
+    response_model=list[LibraryResourceVersionDetails],
+)
+def list_library_resource_versions(
+    resource_id: UUID,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    if supabase is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio de base de datos no disponible.",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario.",
+        )
+
+    return list_library_resource_versions_service(
+        supabase,
+        str(user_id),
+        organization_id,
+        resource_id,
     )
 
 

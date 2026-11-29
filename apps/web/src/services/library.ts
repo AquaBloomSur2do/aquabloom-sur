@@ -12,6 +12,11 @@ export interface LibraryLicense {
   url: string | null;
 }
 
+export interface LibrarySource {
+  name: string;
+  url: string | null;
+}
+
 export interface LibraryVersion {
   id: string;
   resource_id: string;
@@ -19,6 +24,7 @@ export interface LibraryVersion {
   status: 'draft' | 'submitted' | 'approved' | 'published' | 'withdrawn';
   author: LibraryAuthor;
   license: LibraryLicense | null;
+  source: LibrarySource;
   created_at: string;
 }
 
@@ -33,18 +39,39 @@ export interface LibraryResource {
   version: LibraryVersion | null;
 }
 
-export async function listLibraryResources(
+async function requireActiveOrganizationId(
   signal?: AbortSignal
-): Promise<LibraryResource[]> {
+): Promise<string> {
   const organizationId = await getActiveOrganizationId(signal);
   if (!organizationId) {
     throw new Error('No se pudo determinar la organización activa.');
   }
+  return organizationId;
+}
+
+export async function listLibraryResources(
+  signal?: AbortSignal
+): Promise<LibraryResource[]> {
+  const organizationId = await requireActiveOrganizationId(signal);
 
   return apiClient.get<LibraryResource[]>('library/resources', {
     signal,
     headers: { 'X-Organization-ID': organizationId },
   });
+}
+
+export async function listLibraryResourceVersions(
+  resourceId: string,
+  signal?: AbortSignal
+): Promise<LibraryVersion[]> {
+  const organizationId = await requireActiveOrganizationId(signal);
+  return apiClient.get<LibraryVersion[]>(
+    `library/resources/${encodeURIComponent(resourceId)}/versions`,
+    {
+      signal,
+      headers: { 'X-Organization-ID': organizationId },
+    }
+  );
 }
 
 export async function getLibraryResource(

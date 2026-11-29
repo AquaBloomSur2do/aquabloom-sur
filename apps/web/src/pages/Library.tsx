@@ -3,8 +3,10 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../services/apiClient';
 import {
   getLibraryResource,
+  listLibraryResourceVersions,
   listLibraryResources,
   type LibraryResource,
+  type LibraryVersion,
 } from '../services/library';
 import { PageState } from '../components/PageState';
 
@@ -14,13 +16,18 @@ function getErrorMessage(error: unknown): string {
     : 'No se pudo cargar la biblioteca.';
 }
 
-function ResourceAttribution({ resource }: { resource: LibraryResource }) {
-  const author = resource.version?.author;
+function ResourceAttribution({
+  version,
+}: {
+  version: LibraryVersion | null | undefined;
+}) {
+  const author = version?.author;
   const authorName =
     author?.status === 'known' && author.name?.trim()
       ? author.name
       : 'Autor desconocido';
-  const license = resource.version?.license;
+  const license = version?.license;
+  const source = version?.source;
 
   return (
     <dl className="traceability-list">
@@ -44,20 +51,44 @@ function ResourceAttribution({ resource }: { resource: LibraryResource }) {
           )}
         </dd>
       </div>
+      {author?.orcid && (
+        <div>
+          <dt>ORCID</dt>
+          <dd>{author.orcid}</dd>
+        </div>
+      )}
+      <div>
+        <dt>Fuente</dt>
+        <dd>
+          {source?.url ? (
+            <a href={source.url} target="_blank" rel="noreferrer">
+              {source.name}
+            </a>
+          ) : (
+            source?.name ?? 'Sin fuente declarada'
+          )}
+        </dd>
+      </div>
     </dl>
   );
 }
 
-function ResourceFacts({ resource }: { resource: LibraryResource }) {
+function ResourceFacts({
+  resource,
+  version,
+}: {
+  resource: LibraryResource;
+  version: LibraryVersion | null;
+}) {
   return (
     <dl className="traceability-list">
       <div>
         <dt>Versión</dt>
-        <dd>{resource.version?.version ?? 'Sin versión disponible'}</dd>
+        <dd>{version?.version ?? 'Sin versión disponible'}</dd>
       </div>
       <div>
         <dt>Estado</dt>
-        <dd>{resource.version?.status ?? 'Sin versión'}</dd>
+        <dd>{version?.status ?? 'Sin versión'}</dd>
       </div>
       <div>
         <dt>Lago</dt>
@@ -142,7 +173,7 @@ export function LibraryPage() {
                   </Link>
                 </h2>
               </div>
-              <ResourceAttribution resource={resource} />
+              <ResourceAttribution version={resource.version} />
               <footer className="library-card__footer">
                 <span>
                   {resource.visibility === 'public' ? 'Público' : 'Privado'}
@@ -160,6 +191,8 @@ export function LibraryPage() {
 export function LibraryResourceDetail() {
   const { resourceId = '' } = useParams();
   const [resource, setResource] = useState<LibraryResource | null>(null);
+  const [versions, setVersions] = useState<LibraryVersion[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -167,8 +200,17 @@ export function LibraryResourceDetail() {
   const loadResource = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    setResource(null);
+    setVersions([]);
+    setSelectedVersionId('');
     try {
-      setResource(await getLibraryResource(resourceId));
+      const nextResource = await getLibraryResource(resourceId);
+      setResource(nextResource);
+      if (nextResource) {
+        const nextVersions = await listLibraryResourceVersions(resourceId);
+        setVersions(nextVersions);
+        setSelectedVersionId(nextVersions[0]?.id ?? '');
+      }
     } catch (loadError) {
       setError(loadError);
     } finally {
@@ -182,6 +224,8 @@ export function LibraryResourceDetail() {
   }, [loadResource, reloadKey]);
 
   const isForbidden = error instanceof ApiError && error.status === 403;
+  const selectedVersion =
+    versions.find((version) => version.id === selectedVersionId) ?? null;
 
   return (
     <main className="content-container library-page">
@@ -218,8 +262,31 @@ export function LibraryResourceDetail() {
               Volver a la biblioteca
             </Link>
           </header>
-          <ResourceAttribution resource={resource} />
-          <ResourceFacts resource={resource} />
+          {versions.length > 0 ? (
+            <div className="library-version-selector">
+              <label htmlFor="library-version-select">
+                Seleccionar versión
+              </label>
+              <select
+                id="library-version-select"
+                value={selectedVersionId}
+                onChange={(event) => setSelectedVersionId(event.target.value)}
+              >
+                {versions.map((version) => (
+                  <option key={version.id} value={version.id}>
+                    {version.version} · {version.status}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <p className="subtitle">Este recurso no tiene versiones.</p>
+          )}
+          <p className="library-dataset-note">
+            Recurso de biblioteca · No pertenece al dataset oficial
+          </p>
+          <ResourceAttribution version={selectedVersion} />
+          <ResourceFacts resource={resource} version={selectedVersion} />
         </article>
       )}
     </main>
