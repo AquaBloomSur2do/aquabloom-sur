@@ -275,6 +275,15 @@ def valid_version_payload(version="1.1.0"):
     }
 
 
+def authorized_membership(user_id, role="author", organization_id=ORGANIZATION_ID):
+    return {
+        "user_id": str(user_id),
+        "organization_id": str(organization_id),
+        "status": "active",
+        "role": role,
+    }
+
+
 def make_review_request(author_id):
     return {
         "id": str(uuid4()),
@@ -525,7 +534,7 @@ def test_unknown_resource_version_returns_not_found(client, monkeypatch):
 
 
 def test_resource_list_includes_owned_drafts_and_published_public_resources(
-    monkeypatch,
+    client, monkeypatch
 ):
     user_id = uuid4()
     another_organization_id = uuid4()
@@ -583,7 +592,9 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
     assert resources["Recurso público publicado"]["version"]["status"] == "published"
 
 
-def test_org_admin_publishes_approved_version_and_records_actor_and_date(monkeypatch):
+def test_org_admin_publishes_approved_version_and_records_actor_and_date(
+    client, monkeypatch
+):
     user_id = uuid4()
     database = FakePublicationDatabase([authorized_membership(user_id, "org_admin")])
     monkeypatch.setattr(
@@ -611,7 +622,7 @@ def test_org_admin_publishes_approved_version_and_records_actor_and_date(monkeyp
 
 
 @pytest.mark.parametrize("role", ["author", "reviewer"])
-def test_non_admin_cannot_publish_library_version(monkeypatch, role):
+def test_non_admin_cannot_publish_library_version(client, monkeypatch, role):
     user_id = uuid4()
     database = FakePublicationDatabase([authorized_membership(user_id, role)])
     monkeypatch.setattr(
@@ -635,7 +646,9 @@ def test_non_admin_cannot_publish_library_version(monkeypatch, role):
 @pytest.mark.parametrize(
     "current_status", ["draft", "submitted", "withdrawn", "published"]
 )
-def test_only_approved_library_versions_can_be_published(monkeypatch, current_status):
+def test_only_approved_library_versions_can_be_published(
+    client, monkeypatch, current_status
+):
     user_id = uuid4()
     database = FakePublicationDatabase(
         [authorized_membership(user_id, "org_admin")],

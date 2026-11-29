@@ -29,6 +29,24 @@ router = APIRouter(prefix="/api/v1/library", tags=["Library"])
 @router.get("/resources", response_model=list[LibraryResourceListItem])
 def list_library_resources(
     organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    if supabase is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio de base de datos no disponible.",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario.",
+        )
+
+    return list_library_resources_service(supabase, str(user_id), organization_id)
+
+
 @router.post("/review-requests/{review_request_id}/decision")
 def decide_review_request(
     review_request_id: UUID,
@@ -41,8 +59,6 @@ def decide_review_request(
             detail="Servicio de base de datos no disponible.",
         )
 
-    user_id = payload.get("sub")
-    if not user_id:
     reviewer_id = payload.get("sub")
     if not reviewer_id:
         raise HTTPException(
@@ -50,7 +66,6 @@ def decide_review_request(
             detail="Token sin identificador de usuario.",
         )
 
-    return list_library_resources_service(supabase, str(user_id), organization_id)
     return decide_review_request_service(
         supabase, review_request_id, str(reviewer_id), decision_input
     )
