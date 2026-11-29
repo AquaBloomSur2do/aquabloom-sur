@@ -35,10 +35,10 @@ from apps.api.app.domains.ingestion.controller_ingestion import (
 from apps.api.app.domains.internal.controller_internal import (
     router as internal_router,
 )
-from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.domains.library.controller_library import (
     router as library_router,
 )
+from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
