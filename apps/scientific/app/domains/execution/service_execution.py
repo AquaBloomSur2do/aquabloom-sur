@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -375,6 +376,10 @@ async def run_scientific_algorithm(
         validation_sample_count=result["baseline"]["validation_sample_count"],
     )
     dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
+    raw_unit = config.get("unit") or result.get("unit") or "ug/L"
+    report_unit = (
+        raw_unit.strip() if isinstance(raw_unit, str) and raw_unit.strip() else "ug/L"
+    )
     sources_list = [
         str(src.get("source_name") or src["id"])
         for src in provenance.get("sources") or []
@@ -398,6 +403,7 @@ async def run_scientific_algorithm(
             rmse=result["metrics"]["rmse"],
             train_sample_count=result["baseline"]["train_sample_count"],
             validation_sample_count=result["baseline"]["validation_sample_count"],
+            unit=report_unit,
         ),
         limitations=list(result["limitations"]),
         dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,
@@ -455,6 +461,8 @@ async def process_scientific_job(
 
     correlation_id = resolve_correlation_id(correlation_id)
     log_context = {"correlation_id": correlation_id, "job_id": job_id}
+    started_at = time.perf_counter()
+    final_status = "failed"
     logger.info(
         "Ejecución científica iniciada | correlation_id=%s",
         correlation_id,
@@ -511,11 +519,7 @@ async def process_scientific_job(
             job_id,
             completed_payload,
         )
-        logger.info(
-            "Ejecución científica completada | correlation_id=%s",
-            correlation_id,
-            extra=log_context,
-        )
+        final_status = "completed"
 
     except TimeoutError:
         logger.warning(
@@ -570,6 +574,25 @@ async def process_scientific_job(
             job_id,
             format_exception_error_message(exc),
             correlation_id,
+        )
+    finally:
+        duration_ms = max(
+            0.0,
+            round((time.perf_counter() - started_at) * 1000, 3),
+        )
+        execution_context = {
+            **log_context,
+            "status": final_status,
+            "duration_ms": duration_ms,
+        }
+        log_method = logger.info if final_status == "completed" else logger.warning
+        log_method(
+            "Ejecución científica finalizada | job_id=%s | status=%s | duration_ms=%.3f | correlation_id=%s",
+            job_id,
+            final_status,
+            duration_ms,
+            correlation_id,
+            extra=execution_context,
         )
 
 

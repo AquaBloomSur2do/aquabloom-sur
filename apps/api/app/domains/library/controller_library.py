@@ -1,20 +1,29 @@
 from typing import Annotated, Any
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
+from apps.api.app.core.auth import verify_supabase_jwt
 from apps.api.app.core.config import Settings, settings
+from apps.api.app.core.database import supabase
 from apps.api.app.core.dependencies import require_permission
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_READ_PERMISSION,
     LIBRARY_ROUTE_PREFIX,
 )
-from apps.api.app.domains.library.schemas_library import LibraryStartupStatus
+from apps.api.app.domains.library.schemas_library import (
+    LibraryResourceCreate,
+    LibraryResourceCreated,
+    LibraryStartupStatus,
+)
 from apps.api.app.domains.library.service_library import (
     collect_application_route_paths,
+    create_library_resource_service,
     ensure_library_module_enabled,
     get_library_startup_status,
-    verify_library_module_startup,
 )
+
+router = APIRouter(prefix=LIBRARY_ROUTE_PREFIX, tags=["Library"])
 
 
 def get_library_settings() -> Settings:
@@ -29,17 +38,11 @@ def require_library_module_enabled(
     ensure_library_module_enabled(config)
 
 
-router = APIRouter(
-    prefix=LIBRARY_ROUTE_PREFIX,
-    tags=["Library"],
-    dependencies=[Depends(require_library_module_enabled)],
-)
-
-
 @router.get(
     "/status",
     response_model=LibraryStartupStatus,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_library_module_enabled)],
     summary="Verificar estado de arranque y autorización del módulo de biblioteca",
 )
 def library_module_status(
@@ -57,12 +60,29 @@ def library_module_status(
     )
 
 
-def register_library_module(
-    application: FastAPI,
-    *,
-    responses: dict[int | str, dict[str, Any]] | None = None,
-    config: Settings | None = None,
-) -> LibraryStartupStatus:
-    """Monta el router del módulo en Core y verifica su registro de arranque."""
-    application.include_router(router, responses=responses)
-    return verify_library_module_startup(application, config=config)
+@router.post(
+    "/resources",
+    response_model=LibraryResourceCreated,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_library_resource(
+    resource_input: LibraryResourceCreate,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    if supabase is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio de base de datos no disponible.",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario.",
+        )
+
+    return create_library_resource_service(
+        supabase, str(user_id), organization_id, resource_input
+    )

@@ -572,9 +572,8 @@ def test_execution_job_handles_internal_exception(monkeypatch, fake_database):
     assert data["status"] == "failed"
     assert data["result"] is None
     assert data["completed_at"] is not None
-    assert (
-        data["error_message"]
-        == "Excepción interna: Fallo al procesar los tensores de la escena."
+    assert data["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
     )
 
 
@@ -647,11 +646,15 @@ def test_execution_job_handles_empty_exception_with_fallback_message(
     assert status_response.status_code == 200
     data = status_response.json()
     assert data["status"] == "failed"
-    assert "RuntimeError" in data["error_message"]
+    assert data["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
 
 
-def test_execution_job_truncates_oversized_error_message(monkeypatch, fake_database):
-    """Mensajes de error extensos se acotan sin romper la persistencia ni la consulta."""
+def test_execution_job_sanitizes_oversized_exception_message(
+    monkeypatch, fake_database
+):
+    """Una excepción extensa no se expone al consultar el trabajo fallido."""
 
     async def fail_with_huge_message(*_args, **_kwargs):
         raise RuntimeError("fallo " * 400)
@@ -670,11 +673,13 @@ def test_execution_job_truncates_oversized_error_message(monkeypatch, fake_datab
     assert status_response.status_code == 200
     error_message = status_response.json()["error_message"]
     assert len(error_message) <= MAX_ERROR_MESSAGE_LENGTH
-    assert error_message.endswith("...")
+    assert error_message == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
 
 
 def test_execution_job_persists_failed_state_on_cancellation(
-    monkeypatch, fake_database
+    monkeypatch, fake_database, caplog
 ):
     """Una cancelación del worker deja el trabajo en failed y relanza CancelledError."""
     job_id = str(uuid.uuid4())
@@ -699,9 +704,21 @@ def test_execution_job_persists_failed_state_on_cancellation(
         "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
         cancel_algorithm,
     )
+    caplog.set_level(
+        "WARNING", logger="apps.scientific.app.domains.execution.service_execution"
+    )
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(process_scientific_job(job_id, "estimation", config))
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "failed"
+    )
+    assert execution_record.job_id == job_id
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
 
     status_response = client.get(f"/api/v1/executions/{job_id}", headers=AUTH_HEADERS)
     assert status_response.status_code == 200
@@ -709,6 +726,147 @@ def test_execution_job_persists_failed_state_on_cancellation(
     assert data["status"] == "failed"
     assert data["completed_at"] is not None
     assert "cancelada" in data["error_message"].lower()
+
+
+def test_execution_completion_log_includes_duration_and_status(
+    monkeypatch, fake_database, caplog
+):
+    job_id = str(uuid.uuid4())
+    sentinels = (
+        "S3-42-CSV-SENTINEL",
+        "S3-42-INPUT-PAYLOAD-SENTINEL",
+        "S3-42-SECRET-SENTINEL",
+    )
+    config = {
+        "model_id": MODEL_VERSION_ID,
+        "scene_id": SCENE_ID,
+        "csv_row": sentinels[0],
+        "input_payload": sentinels[1],
+        "secret": sentinels[2],
+    }
+    fake_database.rows.append(
+        {
+            "id": job_id,
+            "job_type": "estimation",
+            "config": config,
+            "status": "queued",
+            "organization_id": ORGANIZATION_ID,
+            "requested_by": USER_ID,
+            "result": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    async def succeed(*_args, **_kwargs):
+        return {"status": "completed", "predictions": [1.0]}
+
+    monkeypatch.setattr(
+        "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
+        succeed,
+    )
+    caplog.set_level(
+        "INFO", logger="apps.scientific.app.domains.execution.service_execution"
+    )
+
+    asyncio.run(
+        process_scientific_job(
+            job_id,
+            "estimation",
+            config,
+            correlation_id="corr-execution-success",
+        )
+    )
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "completed"
+    )
+    assert execution_record.job_id == job_id
+    assert execution_record.status == "completed"
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
+    assert execution_record.correlation_id == "corr-execution-success"
+    assert job_id in execution_record.getMessage()
+    assert "status=completed" in execution_record.getMessage()
+
+    for record in caplog.records:
+        assert sentinels[0] not in record.getMessage()
+        assert sentinels[1] not in record.getMessage()
+        assert sentinels[2] not in record.getMessage()
+        for value in record.__dict__.values():
+            assert sentinels[0] not in str(value)
+            assert sentinels[1] not in str(value)
+            assert sentinels[2] not in str(value)
+
+
+def test_execution_failed_log_includes_safe_duration_and_no_input_data(
+    monkeypatch, fake_database, caplog
+):
+    job_id = str(uuid.uuid4())
+    sentinels = (
+        "S3-42-CSV-SENTINEL",
+        "S3-42-INPUT-PAYLOAD-SENTINEL",
+        "S3-42-SECRET-SENTINEL",
+    )
+    config = {
+        "model_id": MODEL_VERSION_ID,
+        "scene_id": SCENE_ID,
+        "csv_row": sentinels[0],
+        "input_payload": sentinels[1],
+        "secret": sentinels[2],
+    }
+    fake_database.rows.append(
+        {
+            "id": job_id,
+            "job_type": "estimation",
+            "config": config,
+            "status": "queued",
+            "organization_id": ORGANIZATION_ID,
+            "requested_by": USER_ID,
+            "result": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError("Fallo controlado sin datos de entrada")
+
+    monkeypatch.setattr(
+        "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
+        fail,
+    )
+    caplog.set_level(
+        "INFO", logger="apps.scientific.app.domains.execution.service_execution"
+    )
+
+    asyncio.run(
+        process_scientific_job(
+            job_id,
+            "estimation",
+            config,
+            correlation_id="corr-execution-failed",
+        )
+    )
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "failed"
+    )
+    assert execution_record.job_id == job_id
+    assert execution_record.status == "failed"
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
+    assert execution_record.correlation_id == "corr-execution-failed"
+
+    for record in caplog.records:
+        record_text = " ".join(
+            [record.getMessage(), *(str(value) for value in record.__dict__.values())]
+        )
+        assert sentinels[0] not in record_text
+        assert sentinels[1] not in record_text
+        assert sentinels[2] not in record_text
 
 
 def test_failed_job_error_is_isolated_by_organization(monkeypatch, fake_database):
@@ -839,7 +997,9 @@ def test_training_fails_when_dataset_provenance_is_unavailable(
     assert response.status_code == 202
     row = fake_database.rows[0]
     assert row["status"] == "failed"
-    assert "procedencia" in row["error_message"].lower()
+    assert row["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
 
 
 def test_training_fails_when_dataset_provenance_version_does_not_match(
@@ -868,7 +1028,9 @@ def test_training_fails_when_dataset_provenance_version_does_not_match(
     assert response.status_code == 202
     row = fake_database.rows[0]
     assert row["status"] == "failed"
-    assert "no corresponde" in row["error_message"].lower()
+    assert row["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
 
 
 def test_training_fails_when_provenance_dataset_id_mismatches_config(
@@ -893,7 +1055,9 @@ def test_training_fails_when_provenance_dataset_id_mismatches_config(
     assert response.status_code == 202
     row = fake_database.rows[0]
     assert row["status"] == "failed"
-    assert "no corresponde" in row["error_message"].lower()
+    assert row["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
 
 
 def test_model_fetches_training_file_for_version(monkeypatch):
@@ -1504,7 +1668,8 @@ def test_model_artifact_file_and_access_persist_across_api_restart(
     finally:
         first_app.dependency_overrides.clear()
         restarted_app.dependency_overrides.clear()
-             
+
+
 def test_estimation_job_resolves_training_and_dataset_origin(fake_database):
     training_job_id = "aaaaaaaa-1111-4111-8111-111111111111"
     fake_database.rows.append(
@@ -1574,7 +1739,7 @@ def test_estimation_job_fails_when_training_origin_is_missing(fake_database):
     body = status_response.json()
     assert body["status"] == "failed"
     assert body["error_message"] == (
-        "No se encontró el trabajo de entrenamiento de origen del modelo."
+        "Error interno durante la ejecución del trabajo científico."
     )
 
 
@@ -1628,12 +1793,9 @@ def test_estimation_rejects_unverified_training_origins(
     assert status_response.status_code == 200
     body = status_response.json()
     assert body["status"] == "failed"
-    if origin_status != "completed":
-        assert "aún no está completado" in body["error_message"]
-    elif origin_organization_id != ORGANIZATION_ID:
-        assert "No se encontró el trabajo" in body["error_message"]
-    else:
-        assert "dataset y su versión" in body["error_message"]
+    assert body["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
 
 
 def test_estimation_finds_training_by_id_when_model_version_id_is_null(
@@ -1721,7 +1883,7 @@ def test_estimation_rejects_mismatched_training_and_model_versions(fake_database
     assert status_response.json()["status"] == "failed"
     assert (
         status_response.json()["error_message"]
-        == "El entrenamiento de origen no corresponde al modelo indicado."
+        == "Error interno durante la ejecución del trabajo científico."
     )
 
 
@@ -1857,6 +2019,7 @@ def test_training_execution_persists_validated_pilot_report(fake_database, monke
 
     assert validated.method.strategy == "mean_clorofila_a"
     assert validated.results.prediction_value == 15.0
+    assert validated.results.unit == "ug/L"
     assert len(validated.limitations) >= 1
     assert validated.provenance.dataset_version_id == VERSION_ID
     assert validated.provenance.manifest.manifest_checksum == "a" * 64
@@ -1902,5 +2065,5 @@ def test_training_execution_fails_on_invalid_provenance_contract(
     assert body["status"] == "failed"
     assert (
         body["error_message"]
-        == "La procedencia recibida desde Core no cumple el contrato esperado."
+        == "Error interno durante la ejecución del trabajo científico."
     )

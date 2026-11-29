@@ -255,13 +255,8 @@ def format_limit_exceeded_error_message(exc: JobLimitExceededError) -> str:
     return sanitize_error_message(f"Límite de ejecución excedido: {detail}")
 
 
-def format_exception_error_message(exc: Exception) -> str:
-    detail = str(exc).strip()
-    if not detail:
-        return sanitize_error_message(
-            f"Error inesperado ({type(exc).__name__}) durante la ejecución del trabajo científico."
-        )
-    return sanitize_error_message(detail)
+def format_exception_error_message(_exc: Exception) -> str:
+    return sanitize_error_message(DEFAULT_JOB_ERROR_MESSAGE)
 
 
 def build_running_update_payload(started_at: str) -> dict[str, Any]:
@@ -504,11 +499,14 @@ def build_pilot_report_results(
     rmse: float,
     train_sample_count: int,
     validation_sample_count: int,
+    unit: str = "ug/L",
 ) -> PilotReportResults:
-    """Construye la sección results del informe piloto (S3-09)."""
+    """Construye la sección results del informe piloto (S3-09 / S3-57)."""
+    normalized_unit = unit.strip() if isinstance(unit, str) and unit.strip() else "ug/L"
     return PilotReportResults(
         prediction_value=prediction_value,
         predictions=predictions,
+        unit=normalized_unit,
         metrics=TrainingMetrics(mae=mae, rmse=rmse),
         train_sample_count=train_sample_count,
         validation_sample_count=validation_sample_count,

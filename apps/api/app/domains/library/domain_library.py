@@ -1,5 +1,7 @@
 from apps.api.app.core.permissions import CATALOG_ACTIONS
 
+RESOURCE_CREATE_ROLES = {"author", "org_admin"}
+
 LIBRARY_MODULE_NAME = "library"
 LIBRARY_ROUTE_PREFIX = "/api/v1/library"
 LIBRARY_STATUS_ROUTE = f"{LIBRARY_ROUTE_PREFIX}/status"

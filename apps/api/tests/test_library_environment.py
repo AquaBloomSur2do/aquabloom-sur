@@ -12,13 +12,17 @@ from fastapi import APIRouter, FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import Request
 
 from apps.api.app.core.auth import AuthException, verify_supabase_jwt
 from apps.api.app.core.config import Settings
+from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.handlers import auth_exception_handler
 from apps.api.app.domains.library.controller_library import (
     get_library_settings,
-    register_library_module,
+)
+from apps.api.app.domains.library.controller_library import (
+    router as library_router,
 )
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_READ_PERMISSION,
@@ -32,7 +36,6 @@ from apps.api.app.domains.library.service_library import (
     collect_application_route_paths,
     verify_library_module_startup,
 )
-from apps.api.app.main import app as core_app
 
 
 def _build_settings(
@@ -71,8 +74,18 @@ def _create_isolated_library_app(
             },
         )
 
+    @isolated_app.middleware("http")
+    async def _correlation_middleware(request: Request, call_next):
+        correlation_id = resolve_correlation_id(
+            request.headers.get("X-Correlation-ID")
+        )
+        request.state.correlation_id = correlation_id
+        response = await call_next(request)
+        response.headers["X-Correlation-ID"] = correlation_id
+        return response
+
     isolated_app.add_exception_handler(AuthException, auth_exception_handler)
-    register_library_module(isolated_app, config=isolated_settings)
+    isolated_app.include_router(library_router)
     isolated_app.dependency_overrides[get_library_settings] = (
         lambda: isolated_settings
     )
@@ -84,8 +97,10 @@ def _create_isolated_library_app(
 
 
 @pytest.fixture
-def isolated_client_factory() -> Generator[Callable[..., TestClient], None, None]:
-    """Crea TestClients sobre apps FastAPI independientes y los cierra al final."""
+def isolated_client_factory() -> Generator[
+    Callable[..., TestClient], None, None
+]:
+    """Crea TestClients sobre apps FastAPI aisladas sin mutar estado global."""
     with ExitStack() as stack:
 
         def _make_client(
@@ -102,38 +117,6 @@ def isolated_client_factory() -> Generator[Callable[..., TestClient], None, None
             return stack.enter_context(TestClient(test_app))
 
         yield _make_client
-
-
-@pytest.fixture
-def core_app_client() -> Generator[Callable[..., TestClient], None, None]:
-    """Fixture con limpieza garantizada de dependency_overrides sobre Core."""
-    previous_overrides = dict(core_app.dependency_overrides)
-    with ExitStack() as stack:
-
-        def _make_core_client(
-            *,
-            enabled: bool,
-            environment: str = "test",
-            user_payload: dict[str, Any] | None = None,
-        ) -> TestClient:
-            test_settings = _build_settings(
-                enabled=enabled,
-                environment=environment,
-            )
-            core_app.dependency_overrides[get_library_settings] = (
-                lambda: test_settings
-            )
-            if user_payload is not None:
-                core_app.dependency_overrides[verify_supabase_jwt] = (
-                    lambda: user_payload
-                )
-            return stack.enter_context(TestClient(core_app))
-
-        try:
-            yield _make_core_client
-        finally:
-            core_app.dependency_overrides.clear()
-            core_app.dependency_overrides.update(previous_overrides)
 
 
 def test_library_module_is_disabled_by_default(isolated_client_factory):
@@ -184,10 +167,10 @@ def test_library_module_rejects_unauthorized_core_role(
     ],
 )
 def test_library_module_accepts_core_authorized_users_and_reports_startup(
-    core_app_client,
+    isolated_client_factory,
     user_payload,
 ):
-    client = core_app_client(
+    client = isolated_client_factory(
         enabled=True,
         environment="test",
         user_payload=user_payload,
@@ -200,18 +183,17 @@ def test_library_module_accepts_core_authorized_users_and_reports_startup(
 
     assert response.status_code == 200
     assert response.headers["x-correlation-id"] == "trace-library-s304"
-    assert response.json() == {
-        "module": "library",
-        "status": "ready",
-        "enabled": True,
-        "environment": "test",
-        "authorization": {
-            "provider": "core_supabase_jwt_rbac",
-            "required_permission": LIBRARY_READ_PERMISSION,
-            "authenticated_subject": user_payload["sub"],
-        },
-        "routes": [LIBRARY_STATUS_ROUTE],
+    data = response.json()
+    assert data["module"] == "library"
+    assert data["status"] == "ready"
+    assert data["enabled"] is True
+    assert data["environment"] == "test"
+    assert data["authorization"] == {
+        "provider": "core_supabase_jwt_rbac",
+        "required_permission": LIBRARY_READ_PERMISSION,
+        "authenticated_subject": user_payload["sub"],
     }
+    assert LIBRARY_STATUS_ROUTE in data["routes"]
 
 
 def test_library_model_snapshot_reads_configuration_without_mutating_globals():
@@ -231,11 +213,12 @@ def test_library_model_snapshot_reads_configuration_without_mutating_globals():
 
 def test_verify_library_module_startup_logs_enabled_and_disabled_states(caplog):
     caplog.set_level(logging.INFO)
+    isolated_app = _create_isolated_library_app(enabled=True)
     enabled_settings = _build_settings(enabled=True, environment="test")
     disabled_settings = _build_settings(enabled=False, environment="test")
 
     startup_status = verify_library_module_startup(
-        core_app,
+        isolated_app,
         config=enabled_settings,
     )
 
@@ -250,11 +233,22 @@ def test_verify_library_module_startup_logs_enabled_and_disabled_states(caplog):
     )
 
     disabled_status = verify_library_module_startup(
-        core_app,
+        isolated_app,
         config=disabled_settings,
     )
     assert disabled_status.status == "disabled"
     assert disabled_status.enabled is False
+
+
+def test_core_app_mounts_library_status_route_read_only():
+    from apps.api.app.main import app as main_app
+
+    startup_status = verify_library_module_startup(
+        main_app,
+        config=_build_settings(enabled=True, environment="test"),
+    )
+
+    assert LIBRARY_STATUS_ROUTE in startup_status.routes
 
 
 def test_verify_library_module_startup_fails_if_router_not_mounted():
