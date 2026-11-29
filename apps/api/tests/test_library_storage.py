@@ -9,13 +9,7 @@ from apps.api.app.domains.library.service_library import (
     store_library_file_with_checksum,
 )
 
-FIXTURE_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "scientific"
-    / "tests"
-    / "fixtures"
-    / "library"
-)
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "library"
 CSV_PATH = FIXTURE_DIR / "sample_library.csv"
 MANIFEST_PATH = FIXTURE_DIR / "sample_library.manifest.json"
 

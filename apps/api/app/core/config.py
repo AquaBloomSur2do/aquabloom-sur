@@ -325,6 +325,9 @@ class Settings(BaseSettings):
     satellite_service_url: str = "http://satellite:8000"
     scientific_service_url: str = "http://scientific:8000"
     internal_service_token: SecretStr | None = None
+    git_sha: str | None = None
+    app_version: str | None = None
+    library_module_enabled: bool = False
 
     # Variables obligatorias (sin valor por defecto)
     supabase_url: str
@@ -344,8 +347,13 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",")]
 
+    @property
+    def deployed_commit(self) -> str:
+        """Resuelve el commit o versión desplegada desde Settings."""
+        for candidate in (self.git_sha, self.app_version):
+            if candidate is not None and candidate.strip():
+                return candidate.strip()
+        return "unknown"
+
 
 settings = Settings()
-
-
-

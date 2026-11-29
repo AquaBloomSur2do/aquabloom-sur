@@ -1,6 +1,33 @@
+"""Capa de modelo/entorno y Storage del subdominio de biblioteca en Core."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
 from typing import Any
 
+from apps.api.app.core.config import Settings, settings
 from apps.api.app.domains.library.domain_library import LIBRARY_STORAGE_BUCKET
+
+LIBRARY_RESOURCES_TABLE = "library_resources"
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryEnvironmentSnapshot:
+    """Instantánea inmutable de la configuración de entorno del módulo."""
+
+    enabled: bool
+    environment: str
+
+
+def get_library_environment_snapshot(
+    config: Settings | None = None,
+) -> LibraryEnvironmentSnapshot:
+    """Lee el estado de habilitación y ambiente sin exponer credenciales."""
+    active_config = settings if config is None else config
+    return LibraryEnvironmentSnapshot(
+        enabled=bool(active_config.library_module_enabled),
+        environment=active_config.environment,
+    )
 
 
 def upload_library_file_to_storage(
