@@ -288,6 +288,8 @@ export function ScientificJobDetail({
   }, [jobId, pollIntervalMs]);
 
   const resolvedDatasetVersionId = job ? resolveDatasetVersionId(job) : null;
+  const processingRevision =
+    job?.result?.reproducibility?.processing_revision?.trim() || null;
 
   const extraResultEntries = job?.result
     ? Object.entries(job.result).filter(
@@ -651,6 +653,15 @@ export function ScientificJobDetail({
                         <span>Versión</span>
                         {resolvedVersion ? (
                           <span className="code-pill">{resolvedVersion}</span>
+                        ) : (
+                          <b>No informada</b>
+                        )}
+                      </div>
+
+                      <div className="detail">
+                        <span>Revisión del procesamiento</span>
+                        {processingRevision ? (
+                          <span className="code-pill">{processingRevision}</span>
                         ) : (
                           <b>No informada</b>
                         )}

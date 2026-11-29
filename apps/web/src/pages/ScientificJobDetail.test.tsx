@@ -50,6 +50,7 @@ describe('ScientificJobDetail', () => {
         version: 'version-2026-1',
         dataset_version_id: 'version-2026-1',
         model_version_id: null,
+        reproducibility: { processing_revision: 'test-build-158' },
         status: 'completed',
         provenance: {
           dataset_id: 'dataset-1',
@@ -113,6 +114,8 @@ describe('ScientificJobDetail', () => {
     );
     expect(screen.getAllByText('Completado').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Modelo evaluado')).toBeInTheDocument();
+    expect(screen.getByText('Revisión del procesamiento')).toBeInTheDocument();
+    expect(screen.getByText('test-build-158')).toBeInTheDocument();
     expect(screen.getByText('baseline')).toBeInTheDocument();
     expect(screen.getByText('Métricas frente al baseline')).toBeInTheDocument();
     expect(
@@ -165,6 +168,7 @@ describe('ScientificJobDetail', () => {
           mae: 1.25,
           rmse: 1.75,
         },
+        reproducibility: { processing_revision: null },
         warnings: [],
         status: 'completed',
       },
@@ -194,6 +198,10 @@ describe('ScientificJobDetail', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('1.2500')).toBeInTheDocument();
     expect(screen.getByText('1.7500')).toBeInTheDocument();
+    const processingRevisionDetail = screen
+      .getByText('Revisión del procesamiento')
+      .closest('.detail');
+    expect(processingRevisionDetail).toHaveTextContent('No informada');
     expect(screen.getByText('6')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
     expect(
