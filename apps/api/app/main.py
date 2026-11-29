@@ -14,8 +14,10 @@ from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import check_supabase_connection
 from apps.api.app.core.dependencies import require_permission
 from apps.api.app.core.handlers import (
+    INTERNAL_ERROR_MESSAGE,
     auth_exception_handler,
     global_exception_handler,
+    resolve_request_correlation_id,
 )
 from apps.api.app.domains.catalog.controller_catalog import (
     router as catalog_router,
@@ -110,6 +112,27 @@ COMMON_RESPONSES = {
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
+    if exc.status_code >= 500:
+        correlation_id = resolve_request_correlation_id(request)
+        logger.error(
+            "Error HTTP interno | correlation_id=%s | status_code=%s | method=%s | path=%s",
+            correlation_id,
+            exc.status_code,
+            request.method,
+            request.url.path,
+            extra={
+                "correlation_id": correlation_id,
+                "status_code": exc.status_code,
+            },
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": "InternalServerError",
+                "message": INTERNAL_ERROR_MESSAGE,
+            },
+            headers={"X-Correlation-ID": correlation_id},
+        )
     return JSONResponse(
         status_code=exc.status_code,
         content={
