@@ -2,10 +2,12 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ResourceReportCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     resource_type: Literal["lake", "station"]
     resource_id: UUID
     reason: str = Field(..., min_length=1, max_length=2000)
@@ -29,6 +31,8 @@ class ResourceReportCreate(BaseModel):
 
 
 class ResourceReportResolution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     resolution_reason: str = Field(..., min_length=1, max_length=2000)
 
     @field_validator("resolution_reason")

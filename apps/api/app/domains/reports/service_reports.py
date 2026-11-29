@@ -3,149 +3,146 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from apps.api.app.domains.reports import model_reports
+from apps.api.app.domains.reports.model_reports import ReportsDataAccessError
 from apps.api.app.domains.reports.schemas_reports import (
     ResourceReportCreate,
     ResourceReportResolution,
 )
 
-MODERATOR_ROLES = {"admin", "administrador", "supervisor"}
+# Roles con capacidad de moderación. Se validan contra `memberships` en BD
+# (activa + organización activa); los claims del JWT no otorgan moderación.
+MODERATOR_ROLES = frozenset({"admin", "administrador", "supervisor"})
+
+# Política anti-enumeración: un reporte ajeno no autorizado responde igual que
+# uno inexistente.
+REPORT_NOT_FOUND_DETAIL = "El reporte no existe."
 
 
-def _is_moderator(client, user_id: UUID) -> bool:
-    response = (
-        client.table("memberships")
-        .select("role")
-        .eq("user_id", str(user_id))
-        .eq("status", "active")
-        .in_("role", list(MODERATOR_ROLES))
-        .execute()
+def _database_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Servicio de base de datos no disponible.",
     )
-    return bool(response.data)
 
 
-def _requester_id(requester: dict) -> UUID:
-    try:
-        return UUID(str(requester["sub"]))
-    except (KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token sin un identificador de usuario válido.",
-        ) from exc
-
-
-def _get_report(client, report_id: UUID) -> dict:
-    response = (
-        client.table("resource_reports")
-        .select("*")
-        .eq("id", str(report_id))
-        .limit(1)
-        .execute()
+def _report_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=REPORT_NOT_FOUND_DETAIL,
     )
-    if not response.data:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="El reporte no existe.",
-        )
-    return response.data[0]
+
+
+def _moderated_reporter_ids(client, moderator_id: UUID) -> set[str]:
+    """Autores visibles por moderación: miembros activos de sus organizaciones moderadas."""
+    organization_ids = model_reports.get_moderated_organization_ids(
+        client, moderator_id, MODERATOR_ROLES
+    )
+    return model_reports.get_active_member_ids(client, organization_ids)
 
 
 def create_resource_report(
     client, payload: ResourceReportCreate, reporter_id: UUID
 ) -> dict:
-    resource_table = {"lake": "lakes", "station": "stations"}[payload.resource_type]
-    resource_response = (
-        client.table(resource_table)
-        .select("id")
-        .eq("id", str(payload.resource_id))
-        .limit(1)
-        .execute()
-    )
-    if not resource_response.data:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="El recurso reportado no existe.",
+    try:
+        if not model_reports.resource_exists(
+            client, payload.resource_type, payload.resource_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="El recurso reportado no existe.",
+            )
+        created = model_reports.insert_report(
+            client,
+            {
+                "resource_type": payload.resource_type,
+                "resource_id": str(payload.resource_id),
+                "reported_by": str(reporter_id),
+                "reason": payload.reason,
+                "details": payload.details,
+                "status": "open",
+            },
         )
+    except ReportsDataAccessError as exc:
+        raise _database_unavailable() from exc
 
-    report_data = {
-        "resource_type": payload.resource_type,
-        "resource_id": str(payload.resource_id),
-        "reported_by": str(reporter_id),
-        "reason": payload.reason,
-        "details": payload.details,
-        "status": "open",
-    }
-    response = client.table("resource_reports").insert(report_data).execute()
-    if not response.data:
+    if created is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se devolvieron datos al guardar el reporte.",
         )
-    return response.data[0]
+    return created
 
 
-def list_resource_reports(client, requester: dict) -> list[dict]:
-    requester_id = _requester_id(requester)
-    query = client.table("resource_reports").select("*")
-    if not _is_moderator(client, requester_id):
-        query = query.eq("reported_by", str(requester_id))
-    response = query.execute()
-    return response.data or []
-
-
-def get_resource_report(client, report_id: UUID, requester: dict) -> dict:
-    report = _get_report(client, report_id)
-    requester_id = _requester_id(requester)
-
-    if str(requester_id) != str(report["reported_by"]) and not _is_moderator(
-        client, requester_id
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permisos para consultar este reporte.",
+def list_resource_reports(
+    client, requester_id: UUID, *, limit: int, offset: int
+) -> list[dict]:
+    try:
+        visible_reporters = {str(requester_id)}
+        visible_reporters |= _moderated_reporter_ids(client, requester_id)
+        return model_reports.list_reports_by_reporters(
+            client, visible_reporters, limit=limit, offset=offset
         )
-    return report
+    except ReportsDataAccessError as exc:
+        raise _database_unavailable() from exc
+
+
+def get_resource_report(client, report_id: UUID, requester_id: UUID) -> dict:
+    try:
+        report = model_reports.get_report_by_id(client, report_id)
+        if report is None:
+            raise _report_not_found()
+        reporter = str(report["reported_by"])
+        if reporter == str(requester_id):
+            return report
+        if reporter not in _moderated_reporter_ids(client, requester_id):
+            raise _report_not_found()
+        return report
+    except ReportsDataAccessError as exc:
+        raise _database_unavailable() from exc
 
 
 def resolve_resource_report(
     client,
     report_id: UUID,
     resolution: ResourceReportResolution,
-    moderator: dict,
+    moderator_id: UUID,
 ) -> dict:
-    moderator_id = _requester_id(moderator)
+    try:
+        moderated_reporters = _moderated_reporter_ids(client, moderator_id)
+        if not moderated_reporters:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Solo un moderador puede resolver reportes.",
+            )
 
-    if not _is_moderator(client, moderator_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo un moderador puede resolver reportes.",
-        )
+        report = model_reports.get_report_by_id(client, report_id)
+        if report is None or str(report["reported_by"]) not in moderated_reporters:
+            raise _report_not_found()
+        if report["status"] != "open":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="El reporte ya fue resuelto.",
+            )
 
-    report = _get_report(client, report_id)
-    if report["status"] != "open":
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="El reporte ya fue resuelto.",
-        )
-
-    resolved_at = datetime.now(UTC).isoformat()
-    response = (
-        client.table("resource_reports")
-        .update(
+        resolved_at = datetime.now(UTC).isoformat()
+        resolved = model_reports.mark_report_resolved(
+            client,
+            report_id,
             {
                 "status": "resolved",
                 "resolution_reason": resolution.resolution_reason,
                 "resolved_by": str(moderator_id),
                 "resolved_at": resolved_at,
                 "updated_at": resolved_at,
-            }
+            },
         )
-        .eq("id", str(report_id))
-        .eq("status", "open")
-        .execute()
-    )
-    if not response.data:
+    except ReportsDataAccessError as exc:
+        raise _database_unavailable() from exc
+
+    if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="El reporte ya no está abierto.",
         )
-    return response.data[0]
+    return resolved

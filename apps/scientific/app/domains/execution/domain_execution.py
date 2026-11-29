@@ -22,11 +22,16 @@ from apps.scientific.app.domains.execution.schemas_execution import (
     TrainingMetrics,
     TrainingResult,
     ValidatedEstimationInput,
+    normalize_processing_revision,
 )
 
 JOB_TIMEOUT_SECONDS = 10.0
 MAX_ERROR_MESSAGE_LENGTH = 1000
 DEFAULT_JOB_ERROR_MESSAGE = "Error interno durante la ejecución del trabajo científico."
+PROCESSING_REVISION_MISSING_LIMITATION = (
+    "No se informó la revisión del procesamiento (APP_VERSION); "
+    "la evidencia no identifica la revisión del pipeline."
+)
 
 
 class JobLimitExceededError(RuntimeError):
@@ -255,13 +260,8 @@ def format_limit_exceeded_error_message(exc: JobLimitExceededError) -> str:
     return sanitize_error_message(f"Límite de ejecución excedido: {detail}")
 
 
-def format_exception_error_message(exc: Exception) -> str:
-    detail = str(exc).strip()
-    if not detail:
-        return sanitize_error_message(
-            f"Error inesperado ({type(exc).__name__}) durante la ejecución del trabajo científico."
-        )
-    return sanitize_error_message(detail)
+def format_exception_error_message(_exc: Exception) -> str:
+    return sanitize_error_message(DEFAULT_JOB_ERROR_MESSAGE)
 
 
 def build_running_update_payload(started_at: str) -> dict[str, Any]:
@@ -269,6 +269,57 @@ def build_running_update_payload(started_at: str) -> dict[str, Any]:
         "status": "running",
         "started_at": started_at,
     }
+
+
+def build_training_limitations(
+    provenance: dict[str, Any] | None,
+    *,
+    train_sample_count: int,
+    validation_sample_count: int,
+) -> list[str]:
+    """Limitaciones científicas de un entrenamiento, sin atribuir precisión no medida."""
+    origin = provenance.get("origin") if provenance else None
+    limitations: list[str] = []
+    if origin == "synthetic":
+        limitations.append(
+            "Los datos de entrenamiento son sintéticos (piloto): el resultado "
+            "demuestra el flujo técnico y no describe el estado real del lago."
+        )
+    elif origin == "mixed":
+        limitations.append(
+            "El dataset combina fuentes sintéticas y no sintéticas: el resultado "
+            "no puede atribuirse solo a mediciones reales."
+        )
+    elif origin == "real":
+        limitations.append(
+            "El manifiesto no marca fuentes sintéticas, pero este proceso no "
+            "verificó de forma independiente la autenticidad de los datos."
+        )
+    else:
+        limitations.append(
+            "El origen del dataset no está disponible: no se puede afirmar si "
+            "es real o sintético."
+        )
+    limitations.extend(
+        [
+            (
+                "El modelo es una línea base (promedio de clorofila_a) que no usa "
+                "variables explicativas ni imágenes satelitales."
+            ),
+            (
+                "MAE y RMSE se calculan sobre una partición de validación "
+                "secuencial del mismo dataset "
+                f"({train_sample_count} muestras de entrenamiento y "
+                f"{validation_sample_count} de validación); no hay validación "
+                "independiente con mediciones de campo."
+            ),
+            (
+                "No se calculó exactitud (accuracy) contra valores de referencia "
+                "independientes: no debe atribuirse precisión al resultado."
+            ),
+        ]
+    )
+    return limitations
 
 
 def build_completed_update_payload(
@@ -453,11 +504,14 @@ def build_pilot_report_results(
     rmse: float,
     train_sample_count: int,
     validation_sample_count: int,
+    unit: str = "ug/L",
 ) -> PilotReportResults:
-    """Construye la sección results del informe piloto (S3-09)."""
+    """Construye la sección results del informe piloto (S3-09 / S3-57)."""
+    normalized_unit = unit.strip() if isinstance(unit, str) and unit.strip() else "ug/L"
     return PilotReportResults(
         prediction_value=prediction_value,
         predictions=predictions,
+        unit=normalized_unit,
         metrics=TrainingMetrics(mae=mae, rmse=rmse),
         train_sample_count=train_sample_count,
         validation_sample_count=validation_sample_count,
@@ -471,20 +525,35 @@ def build_pilot_report(
     limitations: list[str],
     dataset_version_id: str,
     manifest_checksum: str,
+    processing_revision: str | None = None,
     dataset_id: str | None = None,
     model_version_id: str | None = None,
     storage_path: str | None = None,
     sources: list[str] | None = None,
 ) -> dict[str, Any]:
     """Valida y serializa el informe piloto con método, resultados, limitaciones y procedencia."""
+    processing_revision = normalize_processing_revision(processing_revision)
+    report_limitations = list(limitations)
+    missing_revision_notice_present = any(
+        limitation.strip() == PROCESSING_REVISION_MISSING_LIMITATION
+        for limitation in report_limitations
+        if isinstance(limitation, str)
+    )
+    if (
+        processing_revision is None
+        and not missing_revision_notice_present
+    ):
+        report_limitations.append(PROCESSING_REVISION_MISSING_LIMITATION)
+
     report = PilotReport(
         method=method,
         results=results,
-        limitations=limitations,
+        limitations=report_limitations,
         provenance=PilotReportProvenance(
             dataset_id=dataset_id,
             dataset_version_id=dataset_version_id,
             model_version_id=model_version_id,
+            processing_revision=processing_revision,
             manifest=PilotManifestLink(
                 manifest_checksum=manifest_checksum,
                 storage_path=storage_path,

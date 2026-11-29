@@ -79,7 +79,7 @@ def test_split_rejects_invalid_evaluation_fraction(fraction):
         (" 2026-01-02T23:30:00Z ", date(2026, 1, 2)),
         ("2026-01-02T23:30:00-05:00", date(2026, 1, 3)),
         ("2026-01-02T23:30:00+14:00", date(2026, 1, 2)),
-        (datetime(2026, 1, 2, 18, 30), date(2026, 1, 2)), # noqa: DTZ001
+        (datetime(2026, 1, 2, 18, 30), date(2026, 1, 2)),
         (
             datetime(
                 2026,
