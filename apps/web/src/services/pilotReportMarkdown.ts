@@ -1,4 +1,9 @@
 import type { JobStatusResponse, PilotReport } from './executions';
+import {
+  formatScientificMeasurement,
+  MISSING_UNIT_LABEL,
+  resolveUnit,
+} from './scientificMeasurement';
 
 const MISSING_LINK_LABEL = 'Enlace no informado';
 
@@ -23,12 +28,8 @@ function formatReference(value: unknown): string {
   return formatLinkOrMissing(value);
 }
 
-function formatNumberWithUnit(value: unknown, unit: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return `No disponible (${unit})`;
-  }
-  const formatted = Number.isInteger(value) ? String(value) : value.toFixed(4);
-  return `${formatted} ${unit}`;
+function formatNumberWithUnit(value: unknown, unit: string | null): string {
+  return formatScientificMeasurement(value, { unit }).label;
 }
 
 export function buildPilotReportFilename(job: JobStatusResponse): string {
@@ -45,7 +46,7 @@ export function buildPilotReportMarkdown(
     return '';
   }
 
-  const unit = formatCleanText(report.results.unit, 'ug/L');
+  const unit = resolveUnit(report.results.unit, job.result?.unit);
   const predictions = Array.isArray(report.results.predictions)
     ? report.results.predictions
         .map((pred, idx) => `  - Muestra ${idx + 1}: ${formatNumberWithUnit(pred, unit)}`)
@@ -92,7 +93,7 @@ export function buildPilotReportMarkdown(
     '## Resultados',
     '',
     `- **Valor de predicción:** ${formatNumberWithUnit(report.results.prediction_value, unit)}`,
-    `- **Unidad:** ${unit}`,
+    `- **Unidad:** ${unit ?? MISSING_UNIT_LABEL}`,
     `- **MAE:** ${formatNumberWithUnit(report.results.metrics.mae, unit)}`,
     `- **RMSE:** ${formatNumberWithUnit(report.results.metrics.rmse, unit)}`,
     `- **Muestras de entrenamiento:** ${report.results.train_sample_count}`,

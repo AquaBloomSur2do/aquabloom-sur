@@ -150,4 +150,35 @@ describe('pilotReportMarkdown', () => {
     expect(md).toContain('5 ug/L');
     expect(md).toContain('**ID / referencia de escena:** No informada');
   });
+
+  it('no inventa unidad y distingue cero, ausente e inválido en el informe', () => {
+    const base = makeBaseJob();
+    const report = base.result!.pilot_report!;
+    const job = makeBaseJob({
+      result: {
+        ...base.result,
+        pilot_report: {
+          ...report,
+          results: {
+            ...report.results,
+            unit: '' as string,
+            prediction_value: 0,
+            predictions: [Number.NaN, null as unknown as number],
+            metrics: { mae: 0, rmse: Number.POSITIVE_INFINITY },
+          },
+        },
+      },
+    });
+
+    const md = buildPilotReportMarkdown(job);
+    expect(md).not.toContain('ug/L');
+    expect(md).toContain('**Unidad:** Unidad no informada por la API');
+    expect(md).toContain(
+      '**Valor de predicción:** 0 (Unidad no informada por la API)'
+    );
+    expect(md).toContain('**MAE:** 0 (Unidad no informada por la API)');
+    expect(md).toContain('**RMSE:** Valor inválido');
+    expect(md).toContain('Muestra 1: Valor inválido');
+    expect(md).toContain('Muestra 2: No informado por la API');
+  });
 });

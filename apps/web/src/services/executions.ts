@@ -63,6 +63,7 @@ export interface PointPredictionItem {
   predicted_value?: number | null;
   value?: number | null;
   unit?: string | null;
+  precision?: number | null;
   warning?: string | null;
   warnings?: string[];
 }
@@ -126,6 +127,7 @@ export interface TrainingJobResult {
   dataset_version_id?: string | null;
   model_version_id?: string | null;
   unit?: string | null;
+  precision?: number | null;
   point_count?: number;
   model_id?: string;
   artifact_checksum?: string;
