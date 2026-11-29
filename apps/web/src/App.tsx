@@ -14,6 +14,7 @@ import { LakeDetail } from './pages/LakeDetail';
 import { DatasetReview } from './pages/DatasetReview';
 import { NotFound } from './pages/NotFound';
 import { ScientificJobDetail } from './pages/ScientificJobDetail';
+import { LibraryPage, LibraryResourceDetail } from './pages/Library';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import LakeCreate from './pages/LakeCreate';
 import Profile from './pages/Profile';
@@ -42,6 +43,11 @@ function App() {
               <Route path="/stations" element={<StationsList />} />
               <Route path="/organizations" element={<OrganizationsList />} />
               <Route path="/datasets/review" element={<DatasetReview />} />
+              <Route path="/library" element={<LibraryPage />} />
+              <Route
+                path="/library/:resourceId"
+                element={<LibraryResourceDetail />}
+              />
               <Route
                 path="/scientific/jobs/:jobId"
                 element={<ScientificJobDetail />}
