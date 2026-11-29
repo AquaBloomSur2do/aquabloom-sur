@@ -1,7 +1,7 @@
 import hashlib
 from copy import deepcopy
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -126,6 +126,16 @@ class FakeQuery:
             raise self.database.database_error
 
         if self.schema_name != "dataset":
+            if self.table_name == "audit_events" and self.inserted is not None:
+                if self.database.audit_error is not None:
+                    raise self.database.audit_error
+                event = {
+                    **self.inserted,
+                    "event_date": "2026-10-27T00:00:00+00:00",
+                }
+                self.database.audit_events.append(event)
+                return SimpleNamespace(data=[event])
+
             rows = self.database.organization_memberships
             if self.filters.get("organization_id"):
                 rows = [
@@ -208,6 +218,8 @@ class FakeSupabase:
         self.membership_id = str(uuid4())
         self.user_id = str(user_id)
         self.database_error = None
+        self.audit_error = None
+        self.audit_events = []
         self.organization_memberships = [
             {
                 "user_id": self.user_id,
@@ -431,6 +443,7 @@ def test_investigator_cannot_register_a_decision(monkeypatch):
 
     assert response.status_code == 403
     assert database.dataset_rows["decisions"] == []
+    assert database.audit_events == []
 
 
 def test_admin_from_another_organization_cannot_register_a_decision(monkeypatch):
@@ -446,6 +459,7 @@ def test_admin_from_another_organization_cannot_register_a_decision(monkeypatch)
 
     assert response.status_code == 403
     assert database.dataset_rows["decisions"] == []
+    assert database.audit_events == []
 
 
 def test_decision_requires_a_non_blank_reason(monkeypatch):
@@ -463,15 +477,25 @@ def test_decision_requires_a_non_blank_reason(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("decision", "reason"),
-    [("rejected", "Nubes densas"), ("accepted", "Escena válida")],
+    ("decision", "reason", "correlation_header", "correlation_value"),
+    [
+        ("rejected", "SYNTHETIC_PRIVATE_REASON", "X-Correlation-ID", "review-123"),
+        ("accepted", "Escena sintética válida", None, None),
+        ("accepted", "Escena sintética válida", "X-Request-ID", "request-456"),
+    ],
 )
-def test_supervisor_registers_decision_and_reason(monkeypatch, decision, reason):
+def test_supervisor_registers_decision_and_audit_context(
+    monkeypatch, decision, reason, correlation_header, correlation_value
+):
     database = setup_request(monkeypatch, "supervisor")
+    headers = {}
+    if correlation_header:
+        headers[correlation_header] = correlation_value
     try:
         response = client.post(
             f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
             json={"decision": decision, "reason": f"  {reason}  "},
+            headers=headers,
         )
     finally:
         app.dependency_overrides.clear()
@@ -484,6 +508,81 @@ def test_supervisor_registers_decision_and_reason(monkeypatch, decision, reason)
     stored_decision = database.dataset_rows["decisions"][0]
     assert stored_decision["decision"] == decision
     assert stored_decision["reason"] == reason
+
+    assert len(database.audit_events) == 1
+    event = database.audit_events[0]
+    assert event["actor"] == database.user_id
+    assert event["action"] == "REVIEW_DECISION"
+    assert event["resource_type"] == "dataset"
+    assert event["resource_id"] == database.dataset_id
+    assert event["organization_id"] == database.organization_id
+    assert event["event_date"] == "2026-10-27T00:00:00+00:00"
+    metadata = event["metadata"]
+    assert {
+        key: value for key, value in metadata.items() if key != "correlation_id"
+    } == {
+        "decision_id": "decision-new",
+        "membership_id": database.membership_id,
+        "version_id": database.version_id,
+        "version_number": 1,
+        "decision": decision,
+    }
+    if correlation_value:
+        assert metadata["correlation_id"] == correlation_value
+    else:
+        UUID(metadata["correlation_id"])
+    assert reason not in repr(event)
+
+
+def test_decision_audit_failure_is_reported_after_decision_persistence(monkeypatch):
+    database = setup_request(monkeypatch, "supervisor")
+    database.audit_error = RuntimeError("synthetic audit failure")
+    try:
+        response = client.post(
+            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
+            json={"decision": "accepted", "reason": "Escena sintética válida"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 500
+    assert "no se pudo registrar su evento de auditoría" in response.json()["detail"]
+    assert len(database.dataset_rows["decisions"]) == 1
+    assert database.audit_events == []
+
+
+def test_missing_membership_does_not_create_decision_or_audit_event(monkeypatch):
+    database = setup_request(monkeypatch, "supervisor")
+    database.dataset_rows["memberships"] = []
+    try:
+        response = client.post(
+            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
+            json={"decision": "accepted", "reason": "Escena sintética válida"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 404
+    assert database.dataset_rows["decisions"] == []
+    assert database.audit_events == []
+    assert database.audit_events == []
+
+
+def test_immutable_version_does_not_create_decision_or_audit_event(monkeypatch):
+    database = setup_request(monkeypatch, "supervisor")
+    database.dataset_rows["versions"][0]["state"] = "PUBLISHED"
+    database.dataset_rows["versions"][0]["status"] = "PUBLISHED"
+    try:
+        response = client.post(
+            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
+            json={"decision": "accepted", "reason": "Escena sintética válida"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert database.dataset_rows["decisions"] == []
+    assert database.audit_events == []
 
 
 @pytest.mark.parametrize(
@@ -520,6 +619,7 @@ def test_database_errors_are_mapped_when_registering_decision(
 
     assert response.status_code == expected_status
     assert database.dataset_rows["decisions"] == []
+    assert database.audit_events == []
 
 
 # --- S2-134: Actualización de Estados ---
@@ -810,7 +910,7 @@ def test_training_file_download_rejects_checksum_mismatch(monkeypatch):
 
 def test_manifest_includes_version_sources_checksums_and_synthetic_flag(monkeypatch):
     database = setup_request(monkeypatch, "investigador")
-    
+
     database.dataset_rows["observations"] = []
     database.dataset_rows["records"] = []
 
@@ -825,17 +925,17 @@ def test_manifest_includes_version_sources_checksums_and_synthetic_flag(monkeypa
             {"id": "pilot_sentinel2_l2a", "provider": "Sentinel-2"},
         ],
     )
-    
+
     from pathlib import Path
-    
+
     original_open = Path.open
     original_exists = Path.exists
-    
+
     def fake_exists(self):
         if "metadata.json" in str(self):
             return True
         return original_exists(self)
-        
+
     def fake_open(self, *args, **kwargs):
         if "metadata.json" in str(self):
             import io

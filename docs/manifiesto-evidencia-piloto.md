@@ -123,3 +123,65 @@ identificadores de referencia, no sustituye esos contratos ni afirma que el
 worker ya emita evidencia completa. En particular, el contrato de
 `traceability_evidence` es opcional y el worker no genera hoy todos sus
 identificadores.
+
+## Paquete de evidencia del experimento de referencia (S3-91)
+
+El módulo
+[`apps.scientific.app.domains.execution.evidence_exporter`](../apps/scientific/app/domains/execution/evidence_exporter.py)
+exporta el resultado real de un trabajo de entrenamiento ya completado. Se
+basa únicamente en `result.metrics`, `result.warnings`, `result.limitations`,
+`result.provenance`, `result.pilot_report` y las referencias `model_artifact`
+que existan en el trabajo. No inventa métricas ni identificadores y rechaza
+trabajos incompletos, fallidos o distintos de `training`.
+
+Desde la raíz del repositorio, el formato disponible es:
+
+```powershell
+$PYTHONPATH = "."
+python -m apps.scientific.app.domains.execution.evidence_exporter `
+  .\estado-trabajo.json `
+  .\evidencia-referencia.zip `
+  --artifact model=C:\ruta\modelo-local.pkl
+```
+
+El primer argumento debe contener el estado completo del trabajo, con al menos
+`job_id`, `job_type: "training"`, `status: "completed"` y el objeto `result`.
+El destino puede ser un directorio o un archivo terminado en `.zip`. `--artifact`
+puede repetirse para copiar artefactos locales al paquete; las rutas privadas
+del host no se escriben en `evidence.json`.
+
+La salida contiene siempre cuatro secciones de nivel superior:
+
+- `manifest`: `experiment_id`, versión de esquema, fecha UTC de exportación,
+  tipo y estado del experimento, procedencia del dataset y configuración
+  reproducible. También incluye `correlation_id` si el trabajo lo informa.
+- `metrics`: `mae` y `rmse` provenientes del resultado real o de
+  `pilot_report.results.metrics`.
+- `warnings`: lista explícita de advertencias y limitaciones presentes en el
+  resultado. Puede ser `[]` y esa lista vacía permanece estructuralmente
+  obligatoria.
+- `artifacts`: referencias estructuradas con `name`, `role`, `type`,
+  `location`/`uri`, `checksum_sha256` y, cuando se conoce, `size_bytes`.
+  Los artefactos locales se copian dentro de `artifacts/` y se les calcula
+  SHA-256. Las referencias remotas conservan rutas relativas de Storage y
+  checksums registrados; no se incluyen URLs firmadas ni secretos.
+
+En formato directorio, el archivo principal es `evidence.json` y los artefactos
+copiados quedan bajo `artifacts/`. En formato ZIP, la estructura equivalente
+es `evidence.json` y `artifacts/<nombre>`.
+
+Limitaciones reales:
+
+- El flujo no consulta ni genera datos en un entorno activo: solo empaqueta
+  el estado suministrado por la ejecución.
+- Los artefactos remotos pueden quedar como referencias, no como bytes
+  descargados, si no se pasa `--artifact`.
+- No se debe presentar MAE/RMSE como precisión independiente: las
+  limitaciones existentes del piloto siguen siendo parte de `warnings`.
+- La exportación local elimina claves de configuración cuyo nombre contiene
+  secretos/tokens/credenciales y no copia rutas absolutas privadas al
+  manifiesto. Las exportaciones deben revisarse antes de distribuir datos
+  sensibles no detectados por este filtro nominal.
+- Este mecanismo se valida con fixtures locales `tmp_path`; no constituye una
+  corrida staging ni prueba datos reales hasta que se ejecute con un trabajo
+  activo y se auditen sus resultados.

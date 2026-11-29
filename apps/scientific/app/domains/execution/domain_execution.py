@@ -255,13 +255,8 @@ def format_limit_exceeded_error_message(exc: JobLimitExceededError) -> str:
     return sanitize_error_message(f"Límite de ejecución excedido: {detail}")
 
 
-def format_exception_error_message(exc: Exception) -> str:
-    detail = str(exc).strip()
-    if not detail:
-        return sanitize_error_message(
-            f"Error inesperado ({type(exc).__name__}) durante la ejecución del trabajo científico."
-        )
-    return sanitize_error_message(detail)
+def format_exception_error_message(_exc: Exception) -> str:
+    return sanitize_error_message(DEFAULT_JOB_ERROR_MESSAGE)
 
 
 def build_running_update_payload(started_at: str) -> dict[str, Any]:
