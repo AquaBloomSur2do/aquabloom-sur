@@ -32,8 +32,8 @@ from apps.api.app.domains.ingestion.controller_ingestion import (
 from apps.api.app.domains.internal.controller_internal import (
     router as internal_router,
 )
-from apps.api.app.domains.library.controller_library import (
-    router as library_router,
+from apps.api.app.domains.library.review_requests_controller_library import (
+    router as library_review_requests_router,
 )
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
@@ -61,6 +61,10 @@ tags_metadata = [
     {"name": "Observations", "description": "Observaciones espectrales."},
     {"name": "Datasets", "description": "Versionado y manifiestos de datasets."},
     {"name": "Manifests", "description": "Trazabilidad y validación criptográfica."},
+    {
+        "name": "Library",
+        "description": "Gestión, versionado y revisión de recursos de biblioteca.",
+    },
 ]
 
 logger = logging.getLogger(__name__)
@@ -148,7 +152,7 @@ app.include_router(scenes_router)
 app.include_router(observations_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
 app.include_router(internal_router)
-app.include_router(library_router)
+app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
 
 app.add_middleware(
     CORSMiddleware,
