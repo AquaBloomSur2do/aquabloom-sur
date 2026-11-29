@@ -4,6 +4,10 @@ import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
 import { ApiError } from '../services/apiClient';
 import { executionsService } from '../services/executions';
+import {
+  buildPilotReportFilename,
+  buildPilotReportMarkdown,
+} from '../services/pilotReportMarkdown';
 import type {
   JobStatusResponse,
   PointPredictionItem,
@@ -11,7 +15,6 @@ import type {
 } from '../services/executions';
 import {
   buildEstimationDetail,
-  DEFAULT_ESTIMATION_UNIT,
   RN10_WARNING,
   type EstimationDetail,
 } from '../services/estimations';
@@ -93,7 +96,18 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'clorofila_a',
   'acquisition_date',
   'scene_identifier',
+  'provenance',
+  'limitations',
+  'reproducibility',
+  'pilot_report',
 ]);
+
+const datasetOriginLabels = {
+  synthetic: 'Sintético',
+  real: 'No marcado como sintético por el manifiesto',
+  mixed: 'Mixto (sintético y no sintético)',
+  unknown: 'Desconocido',
+};
 
 function displayValue(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -125,6 +139,17 @@ function normalizeWarnings(warnings: string[] | undefined): string[] {
     .filter((warning) => warning.length > 0);
 }
 
+function normalizeLimitations(
+  limitations: string[] | undefined
+): string[] {
+  if (!Array.isArray(limitations)) {
+    return [];
+  }
+  return limitations
+    .map((limitation) => limitation.trim())
+    .filter((limitation) => limitation.length > 0);
+}
+
 function formatPointValue(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return 'No disponible';
@@ -149,7 +174,11 @@ function formatDateTimeValue(value: string | null | undefined): string {
 
 function estimationValueLabel(estimation: EstimationDetail): string {
   if (estimation.value !== null) {
-    return `${formatEstimationValue(estimation.value)} ${estimation.unit}`;
+    return estimation.unit
+      ? `${formatEstimationValue(estimation.value)} ${estimation.unit}`
+      : `${formatEstimationValue(
+          estimation.value
+        )} (unidad no informada por la API)`;
   }
   if (estimation.status === 'queued' || estimation.status === 'running') {
     return 'Pendiente de cálculo';
@@ -163,17 +192,20 @@ function estimationValueLabel(estimation: EstimationDetail): string {
 function formatUncertainty(estimation: EstimationDetail): string {
   const { uncertainty, unit } = estimation;
   const uncertaintyUnit = uncertainty.unit ?? unit;
+  const unitSuffix = uncertaintyUnit
+    ? ` ${uncertaintyUnit}`
+    : ' (unidad no informada por la API)';
 
   if (uncertainty.lower !== null && uncertainty.upper !== null) {
     return `Intervalo ${formatEstimationValue(
       uncertainty.lower
-    )} – ${formatEstimationValue(uncertainty.upper)} ${uncertaintyUnit}${
+    )} – ${formatEstimationValue(uncertainty.upper)}${unitSuffix}${
       uncertainty.calibrated ? ' (calibrada)' : ' (no calibrada)'
     }`;
   }
 
   if (uncertainty.value !== null) {
-    return `± ${formatEstimationValue(uncertainty.value)} ${uncertaintyUnit}${
+    return `± ${formatEstimationValue(uncertainty.value)}${unitSuffix}${
       uncertainty.calibrated ? ' (calibrada)' : ' (no calibrada)'
     }`;
   }
@@ -181,16 +213,28 @@ function formatUncertainty(estimation: EstimationDetail): string {
   if (uncertainty.mae !== null || uncertainty.rmse !== null) {
     const metricParts = [
       uncertainty.mae !== null
-        ? `MAE ${formatEstimationValue(uncertainty.mae)} ${uncertaintyUnit}`
+        ? `MAE ${formatEstimationValue(uncertainty.mae)}${unitSuffix}`
         : null,
       uncertainty.rmse !== null
-        ? `RMSE ${formatEstimationValue(uncertainty.rmse)} ${uncertaintyUnit}`
+        ? `RMSE ${formatEstimationValue(uncertainty.rmse)}${unitSuffix}`
         : null,
     ].filter((part): part is string => part !== null);
     return `Error del modelo: ${metricParts.join(', ')}. No es un intervalo de confianza calibrado.`;
   }
 
   return 'No informada por la API. El resultado no incluye un intervalo de confianza calibrado.';
+}
+
+function isMissingOrganizationHeaderError(error: ApiError): boolean {
+  const details =
+    typeof error.details === 'string'
+      ? error.details
+      : error.details
+        ? JSON.stringify(error.details)
+        : '';
+  return /x-organization-id|organization[_\s-]?id|identificador de organizaci[oó]n/i.test(
+    `${error.message} ${details}`
+  );
 }
 
 function resolveLoadErrorMessage(
@@ -212,6 +256,9 @@ function resolveLoadErrorMessage(
         : 'No se encontró el trabajo solicitado o no pertenece a tu organización.';
     }
     if (error.status === 422) {
+      if (isMissingOrganizationHeaderError(error)) {
+        return 'No se pudo identificar tu organización. Inicia sesión nuevamente o selecciona una organización activa.';
+      }
       return isEstimation
         ? 'El identificador de la estimación no es válido.'
         : 'El identificador del trabajo no es válido.';
@@ -263,6 +310,8 @@ function isStructuredTrainingResult(result: TrainingJobResult): boolean {
       result.version ||
       result.model_version_id ||
       result.dataset_version_id ||
+      result.provenance ||
+      result.limitations?.length ||
       normalizedWarnings.length > 0
   );
 }
@@ -380,6 +429,7 @@ export function ScientificJobDetail({
     };
 
     void loadJob(true);
+
     return () => {
       active = false;
       activeController.abort();
@@ -397,6 +447,8 @@ export function ScientificJobDetail({
     [job]
   );
   const resolvedDatasetVersionId = job ? resolveDatasetVersionId(job) : null;
+  const processingRevision =
+    job?.result?.reproducibility?.processing_revision?.trim() || null;
 
   const extraResultEntries = job?.result
     ? Object.entries(job.result).filter(
@@ -515,6 +567,37 @@ export function ScientificJobDetail({
       : (job?.result?.status ??
         statusPresentation[job?.status ?? 'queued'].label);
 
+  const handleDownloadPilotReport = () => {
+    if (!job?.result?.pilot_report) return;
+    const markdown = buildPilotReportMarkdown(job, job.result.pilot_report);
+    if (!markdown) return;
+    const filename = buildPilotReportFilename(job);
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const createObjectURL =
+      typeof URL.createObjectURL === 'function' ? URL.createObjectURL : null;
+    const revokeObjectURL =
+      typeof URL.revokeObjectURL === 'function' ? URL.revokeObjectURL : null;
+
+    const anchor = document.createElement('a');
+    if (createObjectURL) {
+      const objectUrl = createObjectURL(blob);
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      if (revokeObjectURL) {
+        revokeObjectURL(objectUrl);
+      }
+      return;
+    }
+    anchor.href = `data:text/markdown;charset=utf-8,${encodeURIComponent(markdown)}`;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
   return (
     <div className="content-container">
       <header className="page-head">
@@ -584,7 +667,7 @@ export function ScientificJobDetail({
                 </div>
                 <div className="detail">
                   <span>Unidad</span>
-                  <b>{estimation.unit}</b>
+                  <b>{estimation.unit ?? 'No informada por la API'}</b>
                 </div>
                 <div className="detail">
                   <span>Fecha de estimación</span>
@@ -614,6 +697,13 @@ export function ScientificJobDetail({
                     <b>No informada por la API</b>
                   )}
                 </div>
+                <div className="detail">
+                  <span>Identificador de escena</span>
+                  <b>
+                    {estimation.sceneIdentifier ??
+                      'No informado por la API'}
+                  </b>
+                </div>
                 {estimation.acquisitionDate && (
                   <div className="detail">
                     <span>Fecha de adquisición de la escena</span>
@@ -624,16 +714,18 @@ export function ScientificJobDetail({
                   <span>Incertidumbre</span>
                   <b>{formatUncertainty(estimation)}</b>
                 </div>
-                {estimation.usageLimits.length > 0 && (
-                  <div className="detail detail-full">
-                    <span>Límites de uso</span>
+                <div className="detail detail-full">
+                  <span>Límites de uso</span>
+                  {estimation.usageLimits.length > 0 ? (
                     <ul className="traceability-list">
                       {estimation.usageLimits.map((limit) => (
                         <li key={limit}>{limit}</li>
                       ))}
                     </ul>
-                  </div>
-                )}
+                  ) : (
+                    <b>No informados por la API</b>
+                  )}
+                </div>
                 <div className="detail detail-full">
                   <span>Advertencias científicas</span>
                   {estimation.warnings.length > 0 ? (
@@ -662,7 +754,20 @@ export function ScientificJobDetail({
 
           <section className="card">
             <div className="card-head">
-              <h2>{isEstimationView ? 'Estado de la estimación' : 'Estado del experimento'}</h2>
+              <h2>
+                {isEstimationView
+                  ? 'Estado de la estimación'
+                  : 'Estado del experimento'}
+              </h2>
+              {job.result?.pilot_report && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleDownloadPilotReport}
+                >
+                  Descargar informe (.md)
+                </button>
+              )}
               <span className={statusPresentation[job.status].className}>
                 <span aria-hidden="true">
                   {statusPresentation[job.status].icon}
@@ -842,6 +947,15 @@ export function ScientificJobDetail({
                       </div>
 
                       <div className="detail">
+                        <span>Revisión del procesamiento</span>
+                        {processingRevision ? (
+                          <span className="code-pill">{processingRevision}</span>
+                        ) : (
+                          <b>No informada</b>
+                        )}
+                      </div>
+
+                      <div className="detail">
                         <span>Estado del resultado</span>
                         <b>{resultStatusLabel}</b>
                       </div>
@@ -884,6 +998,130 @@ export function ScientificJobDetail({
                       <div className="detail detail-full">
                         <span>Condición experimental</span>
                         <b>{getExperimentalCondition(job.result)}</b>
+                      </div>
+
+                      <h3 className="detail-full">Procedencia de datos</h3>
+                      <div className="detail">
+                        <span>Origen declarado</span>
+                        <b>
+                          {job.result.provenance
+                            ? (datasetOriginLabels[
+                                job.result.provenance.origin
+                              ] ?? 'Desconocido')
+                            : 'No informado por la API'}
+                        </b>
+                      </div>
+                      <div className="detail">
+                        <span>Dataset de origen</span>
+                        <b>
+                          {job.result.provenance?.dataset_id ??
+                            'No informado por la API'}
+                        </b>
+                      </div>
+                      <div className="detail">
+                        <span>Versión del dataset</span>
+                        <b>
+                          {job.result.provenance?.version_number ??
+                            'No informada'}
+                          {job.result.provenance?.version_id
+                            ? ` (${job.result.provenance.version_id})`
+                            : ''}
+                        </b>
+                      </div>
+                      {job.result.provenance && (
+                        <>
+                          <div className="detail">
+                            <span>Checksum del manifiesto</span>
+                            <span className="code-pill">
+                              {job.result.provenance.manifest_checksum}
+                            </span>
+                          </div>
+                          {job.result.provenance.pilot_fixture &&
+                            (job.result.provenance.pilot_fixture.dataset_version ||
+                              job.result.provenance.pilot_fixture.scene_identifier ||
+                              typeof job.result.provenance.pilot_fixture.random_seed ===
+                                'number') && (
+                            <div className="detail detail-full">
+                              <span>Fixture piloto</span>
+                              <dl className="traceability-list">
+                                {job.result.provenance.pilot_fixture
+                                  .dataset_version && (
+                                  <div>
+                                    <dt>Versión fixture</dt>
+                                    <dd>
+                                      {
+                                        job.result.provenance.pilot_fixture
+                                          .dataset_version
+                                      }
+                                    </dd>
+                                  </div>
+                                )}
+                                {job.result.provenance.pilot_fixture
+                                  .scene_identifier && (
+                                  <div>
+                                    <dt>Escena piloto</dt>
+                                    <dd>
+                                      {
+                                        job.result.provenance.pilot_fixture
+                                          .scene_identifier
+                                      }
+                                    </dd>
+                                  </div>
+                                )}
+                                {typeof job.result.provenance.pilot_fixture
+                                  .random_seed === 'number' && (
+                                  <div>
+                                    <dt>Semilla aleatoria</dt>
+                                    <dd>
+                                      {
+                                        job.result.provenance.pilot_fixture
+                                          .random_seed
+                                      }
+                                    </dd>
+                                  </div>
+                                )}
+                              </dl>
+                            </div>
+                          )}
+                          <div className="detail detail-full">
+                            <span>Fuentes</span>
+                            {Array.isArray(job.result.provenance.sources) &&
+                            job.result.provenance.sources.length > 0 ? (
+                              <ul className="traceability-list">
+                                {job.result.provenance.sources.map((source) => (
+                                  <li key={source.id}>
+                                    {source.source_name ?? source.id}
+                                    {source.is_synthetic
+                                      ? ' — sintética'
+                                      : ' — no marcada como sintética'}
+                                    {source.is_experimental
+                                      ? ' — experimental'
+                                      : ''}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <b>No informadas por el manifiesto</b>
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                      <h3 className="detail-full">
+                        Limitaciones científicas
+                      </h3>
+                      <div className="detail detail-full">
+                        {normalizeLimitations(job.result.limitations).length ? (
+                          <ul className="traceability-list">
+                            {normalizeLimitations(job.result.limitations).map(
+                              (limitation) => (
+                                <li key={limitation}>{limitation}</li>
+                              )
+                            )}
+                          </ul>
+                        ) : (
+                          <b>No informadas por la API</b>
+                        )}
                       </div>
 
                       <div className="detail">
@@ -991,7 +1229,7 @@ export function ScientificJobDetail({
                             item.unit?.trim() ||
                             job.result?.unit?.trim() ||
                             job.result?.unidad?.trim() ||
-                            DEFAULT_ESTIMATION_UNIT;
+                            'No informada por la API';
                           const warning =
                             item.warning?.trim() ||
                             (item.warnings?.length
@@ -1006,6 +1244,7 @@ export function ScientificJobDetail({
                             item.station_code ??
                             item.station_name ??
                             `${item.latitude ?? 'na'}-${item.longitude ?? 'na'}-${index}`;
+
 
                           return (
                             <tr key={rowKey}>

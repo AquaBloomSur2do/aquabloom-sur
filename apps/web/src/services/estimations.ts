@@ -1,10 +1,4 @@
-import {
-  executionsService,
-  type JobStatusResponse,
-  type PointPredictionItem,
-} from './executions';
-
-export const DEFAULT_ESTIMATION_UNIT = 'µg/L';
+import type { JobStatusResponse, PointPredictionItem } from './executions';
 
 export const RN10_WARNING =
   'La clorofila-a es un indicador de biomasa fitoplanctónica y no confirma toxicidad ni constituye una alerta sanitaria.';
@@ -22,7 +16,7 @@ export interface EstimationUncertainty {
 export interface EstimationDetail {
   id: string;
   value: number | null;
-  unit: string;
+  unit: string | null;
   date: string | null;
   status: JobStatusResponse['status'];
   model: string | null;
@@ -87,6 +81,7 @@ function resolveEstimatedValue(
     return directValue;
   }
 
+  const pointValues: number[] = [];
   for (const key of ['points', 'predictions']) {
     const candidates = result[key];
     if (!Array.isArray(candidates)) {
@@ -98,23 +93,21 @@ function resolveEstimatedValue(
           ? pointValue(candidate as PointPredictionItem | number)
           : null;
       if (parsed !== null) {
-        return parsed;
+        pointValues.push(parsed);
       }
     }
   }
 
-  return null;
+  return pointValues.length === 1 ? pointValues[0] : null;
 }
 
-function resolveUnit(
-  result: Record<string, unknown>,
-  unitFallback: string
-): string {
+function resolveUnit(result: Record<string, unknown>): string | null {
   const directUnit = nonEmptyString(result.unit) ?? nonEmptyString(result.unidad);
   if (directUnit) {
     return directUnit;
   }
 
+  const pointUnits = new Set<string>();
   for (const key of ['points', 'predictions']) {
     const candidates = result[key];
     if (!Array.isArray(candidates)) {
@@ -124,12 +117,12 @@ function resolveUnit(
       const record = asRecord(candidate);
       const pointUnit = nonEmptyString(record?.unit);
       if (pointUnit) {
-        return pointUnit;
+        pointUnits.add(pointUnit);
       }
     }
   }
 
-  return unitFallback;
+  return pointUnits.size === 1 ? [...pointUnits][0] : null;
 }
 
 function resolveUncertainty(
@@ -166,10 +159,11 @@ export function buildEstimationDetail(
   return {
     id: job.job_id ?? job.id ?? '',
     value: resolveEstimatedValue(result),
-    unit: resolveUnit(result, DEFAULT_ESTIMATION_UNIT),
+    unit: resolveUnit(result),
     date: job.completed_at ?? job.updated_at ?? job.created_at ?? null,
     status: job.status,
     model:
+      nonEmptyString(result.model_name) ??
       nonEmptyString(result.model) ??
       nonEmptyString(result.model_id) ??
       nonEmptyString(config.model_id) ??
@@ -188,13 +182,3 @@ export function buildEstimationDetail(
     raw: job,
   };
 }
-
-export const estimationsService = {
-  async getEstimationDetail(
-    estimationId: string,
-    signal?: AbortSignal
-  ): Promise<EstimationDetail> {
-    const job = await executionsService.getJobStatus(estimationId, signal);
-    return buildEstimationDetail(job);
-  },
-};

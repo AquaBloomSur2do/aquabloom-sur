@@ -7,6 +7,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+def normalize_processing_revision(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
 class TrainingConfig(BaseModel):
     dataset_id: UUID
     version_id: UUID
@@ -104,7 +110,109 @@ class ReproducibilityMetadata(BaseModel):
     seed: int | None
     configuration: dict[str, Any]
     code_version: str = Field(min_length=1)
+    processing_revision: str | None = None
     environment: str = Field(min_length=1)
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
+
+
+class ProvenanceSource(BaseModel):
+    id: str
+    source_name: str | None = None
+    checksum: str
+    is_synthetic: bool = False
+    is_experimental: bool = False
+
+
+class DatasetProvenanceInfo(BaseModel):
+    dataset_id: str = Field(min_length=1)
+    version_id: str = Field(min_length=1)
+    version_number: str = Field(min_length=1)
+    manifest_checksum: str = Field(min_length=64, max_length=64)
+    origin: Literal["synthetic", "real", "mixed", "unknown"]
+    sources: list[ProvenanceSource] = Field(default_factory=list)
+    pilot_fixture: dict[str, Any] | None = None
+
+
+class PilotManifestLink(BaseModel):
+    manifest_checksum: str = Field(min_length=64, max_length=64)
+    storage_path: str | None = None
+    sources: list[str] = Field(default_factory=list)
+
+    @field_validator("manifest_checksum")
+    @classmethod
+    def validate_manifest_checksum(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) != 64 or any(
+            ch not in "0123456789abcdefABCDEF" for ch in normalized
+        ):
+            raise ValueError(
+                "manifest_checksum debe ser un SHA-256 hexadecimal válido."
+            )
+        return normalized.lower()
+
+
+class PilotReportMethod(BaseModel):
+    model: str = Field(min_length=1)
+    strategy: str = Field(min_length=1)
+    target_variable: str = Field(min_length=1)
+    split_strategy: str = Field(min_length=1)
+    split_ratio: float = Field(gt=0, lt=1)
+    configuration: dict[str, Any] = Field(default_factory=dict)
+    code_version: str = Field(min_length=1)
+    environment: str = Field(min_length=1)
+
+
+class PilotReportResults(BaseModel):
+    prediction_value: float
+    predictions: list[float] = Field(min_length=1)
+    unit: str = Field(default="ug/L", min_length=1)
+    metrics: TrainingMetrics
+    train_sample_count: int = Field(ge=1)
+    validation_sample_count: int = Field(ge=1)
+
+    @field_validator("unit", mode="before")
+    @classmethod
+    def normalize_unit(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else "ug/L"
+        return value
+
+
+class PilotReportProvenance(BaseModel):
+    dataset_id: str | None = None
+    dataset_version_id: str = Field(min_length=1)
+    model_version_id: str | None = None
+    processing_revision: str | None = None
+    manifest: PilotManifestLink
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
+
+
+class PilotReport(BaseModel):
+    method: PilotReportMethod
+    results: PilotReportResults
+    limitations: list[str] = Field(min_length=1)
+    provenance: PilotReportProvenance
+
+    @field_validator("limitations")
+    @classmethod
+    def validate_non_empty_limitations(cls, value: list[str]) -> list[str]:
+        cleaned = [
+            item.strip() for item in value if isinstance(item, str) and item.strip()
+        ]
+        if not cleaned:
+            raise ValueError(
+                "limitations debe contener al menos una limitación explícita."
+            )
+        return cleaned
 
 
 class TrainingResult(BaseModel):
@@ -117,8 +225,11 @@ class TrainingResult(BaseModel):
     dataset_version_id: str | None = None
     model_version_id: str | None = None
     reproducibility: ReproducibilityMetadata | None = None
+    pilot_report: PilotReport | None = None
     status: ScientificJobStatusEnum = ScientificJobStatusEnum.COMPLETED
     warnings: list[str] = Field(default_factory=list)
+    provenance: DatasetProvenanceInfo | None = None
+    limitations: list[str] = Field(default_factory=list)
 
 
 class TraceabilityEvidence(BaseModel):
@@ -240,4 +351,3 @@ class ModelArtifactAccess(BaseModel):
     expires_in: int = Field(gt=0)
     checksum: str | None = None
     size_bytes: int | None = Field(default=None, ge=0)
-    

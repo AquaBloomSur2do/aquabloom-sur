@@ -138,6 +138,23 @@ components:
           type: string
           format: uuid
           nullable: true
+        reproducibility:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ReproducibilityMetadata"
+          description: Metadatos de reproducibilidad del entrenamiento.
+        limitations:
+          type: array
+          items:
+            type: string
+          description: Limitaciones metodológicas explícitas del resultado.
+        pilot_report:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PilotReport"
+          description: Informe piloto mínimo con método, resultados, limitaciones y procedencia.
         status:
           type: string
           enum: [queued, running, completed, failed]
@@ -146,6 +163,57 @@ components:
           items:
             type: string
           description: Advertencias y limitaciones metodológicas del resultado.
+
+    ReproducibilityMetadata:
+      type: object
+      required:
+        - dataset_version_id
+        - partition
+        - seed
+        - configuration
+        - code_version
+        - environment
+      properties:
+        dataset_version_id:
+          type: string
+        partition:
+          type: object
+          required:
+            - strategy
+            - split_ratio
+            - train_sample_count
+            - validation_sample_count
+          properties:
+            strategy:
+              type: string
+              enum: [sequential]
+            split_ratio:
+              type: number
+              format: float
+              minimum: 0
+              exclusiveMinimum: true
+              maximum: 1
+              exclusiveMaximum: true
+            train_sample_count:
+              type: integer
+              minimum: 1
+            validation_sample_count:
+              type: integer
+              minimum: 1
+        seed:
+          type: integer
+          nullable: true
+        configuration:
+          type: object
+          additionalProperties: true
+        code_version:
+          type: string
+        processing_revision:
+          type: string
+          nullable: true
+          description: Revisión del código de procesamiento indicada por APP_VERSION.
+        environment:
+          type: string
 
     JobStatus:
       type: object
@@ -204,4 +272,125 @@ components:
           type: string
           format: date-time
           nullable: true
-          
+    PilotManifestLink:
+      type: object
+      required:
+        - manifest_checksum
+      properties:
+        manifest_checksum:
+          type: string
+          minLength: 64
+          maxLength: 64
+          description: Hash SHA-256 del manifiesto del dataset utilizado.
+        storage_path:
+          type: string
+          nullable: true
+        sources:
+          type: array
+          items:
+            type: string
+          description: Fuentes o escenas que componen la versión del dataset.
+
+    PilotReportMethod:
+      type: object
+      required:
+        - model
+        - strategy
+        - target_variable
+        - split_strategy
+        - split_ratio
+        - configuration
+        - code_version
+        - environment
+      properties:
+        model:
+          type: string
+          example: baseline
+        strategy:
+          type: string
+          example: mean_clorofila_a
+        target_variable:
+          type: string
+          example: clorofila_a
+        split_strategy:
+          type: string
+          example: sequential
+        split_ratio:
+          type: number
+          format: float
+        configuration:
+          type: object
+          additionalProperties: true
+        code_version:
+          type: string
+        environment:
+          type: string
+
+    PilotReportResults:
+      type: object
+      required:
+        - prediction_value
+        - predictions
+        - metrics
+        - train_sample_count
+        - validation_sample_count
+      properties:
+        prediction_value:
+          type: number
+          format: float
+        predictions:
+          type: array
+          items:
+            type: number
+            format: float
+        metrics:
+          $ref: "#/components/schemas/TrainingMetrics"
+        train_sample_count:
+          type: integer
+          minimum: 1
+        validation_sample_count:
+          type: integer
+          minimum: 1
+
+    PilotReportProvenance:
+      type: object
+      required:
+        - dataset_version_id
+        - manifest
+      properties:
+        dataset_id:
+          type: string
+          nullable: true
+        dataset_version_id:
+          type: string
+          description: Versión del dataset utilizada en la corrida piloto.
+        model_version_id:
+          type: string
+          nullable: true
+        processing_revision:
+          type: string
+          nullable: true
+          description: Revisión del código de procesamiento indicada por APP_VERSION.
+        manifest:
+          $ref: "#/components/schemas/PilotManifestLink"
+
+    PilotReport:
+      type: object
+      required:
+        - method
+        - results
+        - limitations
+        - provenance
+      properties:
+        method:
+          $ref: "#/components/schemas/PilotReportMethod"
+        results:
+          $ref: "#/components/schemas/PilotReportResults"
+        limitations:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: Limitaciones metodológicas explícitas del resultado piloto.
+        provenance:
+          $ref: "#/components/schemas/PilotReportProvenance"

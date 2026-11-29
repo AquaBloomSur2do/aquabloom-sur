@@ -51,7 +51,32 @@ describe('ScientificJobDetail', () => {
         version: 'version-2026-1',
         dataset_version_id: 'version-2026-1',
         model_version_id: null,
+        reproducibility: { processing_revision: 'test-build-158' },
         status: 'completed',
+        provenance: {
+          dataset_id: 'dataset-1',
+          version_id: 'version-2026-1',
+          version_number: '3',
+          manifest_checksum: 'a'.repeat(64),
+          origin: 'synthetic',
+          sources: [
+            {
+              id: 'pilot-source',
+              source_name: 'Synthetic pilot fixture',
+              checksum: 'b'.repeat(64),
+              is_synthetic: true,
+              is_experimental: false,
+            },
+          ],
+          pilot_fixture: {
+            dataset_version: 'piloto-v1',
+            scene_identifier: 'escena-sintetica-01',
+            random_seed: 42,
+          },
+        },
+        limitations: [
+          'No se calculó exactitud (accuracy) contra valores de referencia independientes.',
+        ],
         warnings: [
           'Modelo baseline de referencia basado en la media de clorofila_a de entrenamiento.',
         ],
@@ -90,6 +115,8 @@ describe('ScientificJobDetail', () => {
     );
     expect(screen.getAllByText('Completado').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Modelo evaluado')).toBeInTheDocument();
+    expect(screen.getByText('Revisión del procesamiento')).toBeInTheDocument();
+    expect(screen.getByText('test-build-158')).toBeInTheDocument();
     expect(screen.getByText('baseline')).toBeInTheDocument();
     expect(screen.getByText('Métricas frente al baseline')).toBeInTheDocument();
     expect(
@@ -102,6 +129,22 @@ describe('ScientificJobDetail', () => {
     expect(screen.getByText('Condición experimental')).toBeInTheDocument();
     expect(
       screen.getByText('Resultado piloto preliminar.')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Procedencia de datos')).toBeInTheDocument();
+    expect(screen.getByText('Sintético')).toBeInTheDocument();
+    expect(screen.getByText('3 (version-2026-1)')).toBeInTheDocument();
+    expect(
+      screen.getByText('Synthetic pilot fixture — sintética')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Fixture piloto')).toBeInTheDocument();
+    expect(screen.getByText('piloto-v1')).toBeInTheDocument();
+    expect(screen.getByText('escena-sintetica-01')).toBeInTheDocument();
+    expect(screen.getByText('42')).toBeInTheDocument();
+    expect(screen.getByText('Limitaciones científicas')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'No se calculó exactitud (accuracy) contra valores de referencia independientes.'
+      )
     ).toBeInTheDocument();
   });
 
@@ -126,6 +169,7 @@ describe('ScientificJobDetail', () => {
           mae: 1.25,
           rmse: 1.75,
         },
+        reproducibility: { processing_revision: null },
         warnings: [],
         status: 'completed',
       },
@@ -155,6 +199,10 @@ describe('ScientificJobDetail', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('1.2500')).toBeInTheDocument();
     expect(screen.getByText('1.7500')).toBeInTheDocument();
+    const processingRevisionDetail = screen
+      .getByText('Revisión del procesamiento')
+      .closest('.detail');
+    expect(processingRevisionDetail).toHaveTextContent('No informada');
     expect(screen.getByText('6')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
     expect(
@@ -294,7 +342,6 @@ describe('ScientificJobDetail', () => {
         dataset_version_id: ' config-version-1 ',
       },
       result: {
-        accuracy: 0.98,
         training_job_id: ' ',
         dataset_id: ' ',
         dataset_version_id: ' ',
@@ -320,20 +367,20 @@ describe('ScientificJobDetail', () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText('dataset-version-1')).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText('config-version-1')).length
+    ).toBeGreaterThanOrEqual(1);
     expect(
       screen.getAllByText('model-version-1').length
     ).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('model-1').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('scene-1').length).toBeGreaterThanOrEqual(1);
-    expect(await screen.findAllByText('config-version-1')).not.toHaveLength(0);
-    expect(screen.getByText('model-version-1')).toBeInTheDocument();
-    expect(screen.getByText('model-1')).toBeInTheDocument();
-    expect(screen.getAllByText('config-dataset-1').length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText('config-dataset-1').length
+    ).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByRole('link', { name: 'Ver entrenamiento config-training-1' })
     ).toHaveAttribute('href', '/scientific/jobs/config-training-1');
-    expect(screen.getByText('scene-1')).toBeInTheDocument();
+    expect(screen.getAllByText('scene-1').length).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByRole('button', { name: 'Abrir manifiesto' })
     ).toBeDisabled();
@@ -375,7 +422,7 @@ describe('ScientificJobDetail', () => {
     );
 
     expect(await screen.findAllByText('No informada por la API')).toHaveLength(
-      4
+      5
     );
     expect(
       screen.queryByRole('button', { name: 'Abrir manifiesto' })
@@ -693,6 +740,66 @@ describe('ScientificJobDetail', () => {
     );
   });
 
+  it('no inventa un valor global ni una unidad en estimaciones multipunto', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-est-multipoint',
+      job_type: 'estimation',
+      status: 'completed',
+      config: {},
+      result: {
+        model_name: 'random_forest',
+        scene_identifier: 'escena-sintetica-42',
+        points: [
+          { point_id: 'p1', predicted_value: 4.2 },
+          { point_id: 'p2', predicted_value: 5.7 },
+        ],
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-25T12:00:00Z',
+      started_at: null,
+      completed_at: '2026-11-25T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-est-multipoint']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Resumen de la estimación' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('Valor estimado').closest('.detail')).toHaveTextContent(
+      'No disponible'
+    );
+    expect(
+      screen.getByText('Unidad', { selector: 'span' }).closest('.detail')
+    ).toHaveTextContent('No informada por la API');
+    expect(
+      screen.getByText('Identificador de escena').closest('.detail')
+    ).toHaveTextContent('escena-sintetica-42');
+    expect(
+      screen.getByText('Límites de uso').closest('.detail')
+    ).toHaveTextContent('No informados por la API');
+    expect(
+      screen.getAllByText('random_forest').length
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('4.2000').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('5.7000').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText('No informada por la API').length
+    ).toBeGreaterThanOrEqual(1);
+  });
+
   it('muestra un error amigable y la correlación cuando falla la consulta', async () => {
     vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
       new ApiError({
@@ -717,6 +824,137 @@ describe('ScientificJobDetail', () => {
       'No se encontró la estimación solicitada o no pertenece a tu organización.'
     );
     expect(screen.getByText('Referencia de correlación: corr-est-404')).toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      status: 401,
+      message: 'Unauthorized',
+      expected:
+        'Tu sesión expiró o no es válida. Inicia sesión nuevamente.',
+      correlationId: 'corr-est-401',
+    },
+    {
+      status: 403,
+      message: 'Forbidden',
+      expected: 'No tienes permisos para consultar esta estimación.',
+      correlationId: 'corr-est-403',
+    },
+    {
+      status: 503,
+      message: 'Service unavailable',
+      expected:
+        'El servicio de estimaciones no está disponible. Intenta nuevamente en unos segundos.',
+      correlationId: 'corr-est-503',
+    },
+  ])(
+    'traduce el error $status a un mensaje accionable con correlación',
+    async ({ status, message, expected, correlationId }) => {
+      vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+        new ApiError({ message, status, correlationId })
+      );
+
+      render(
+        <MemoryRouter initialEntries={['/estimations/job-error-status']}>
+          <Routes>
+            <Route
+              path="/estimations/:jobId"
+              element={<ScientificJobDetail />}
+            />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(expected);
+      expect(
+        screen.getByText(`Referencia de correlación: ${correlationId}`)
+      ).toBeInTheDocument();
+    }
+  );
+
+  it('distingue un 422 por falta de X-Organization-ID de una validación del identificador', async () => {
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Unprocessable Entity',
+        status: 422,
+        details: {
+          detail: [
+            {
+              loc: ['header', 'X-Organization-ID'],
+              msg: 'Field required',
+            },
+          ],
+        },
+      })
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/estimations/job-missing-org']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo identificar tu organización. Inicia sesión nuevamente o selecciona una organización activa.'
+    );
+    unmount();
+
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Unprocessable Entity',
+        status: 422,
+        details: { detail: [{ loc: ['path', 'job_id'], msg: 'Invalid UUID' }] },
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-invalid-id']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'El identificador de la estimación no es válido.'
+    );
+  });
+
+  it('muestra un mensaje de red cuando la API no está disponible', async () => {
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Error de red o servidor no disponible',
+        status: 0,
+        isNetworkError: true,
+        correlationId: 'corr-est-network',
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-network']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo conectar con la API. Revisa tu conexión e inténtalo nuevamente.'
+    );
+    expect(
+      screen.getByText('Referencia de correlación: corr-est-network')
+    ).toBeInTheDocument();
   });
 
   it('muestra errores de carga y el mensaje de error del trabajo fallido', async () => {
@@ -954,5 +1192,140 @@ describe('ScientificJobDetail', () => {
     expect(requestSignal).toBeInstanceOf(AbortSignal);
     unmount();
     expect(requestSignal?.aborted).toBe(true);
+  });
+
+  it('ofrece descarga Markdown cuando hay informe piloto y la omite si no existe', async () => {
+    const createObjectUrlSpy = vi.fn(() => 'blob:http://localhost/pilot-report');
+    const revokeObjectUrlSpy = vi.fn();
+    const clickSpy = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectUrlSpy,
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revokeObjectUrlSpy,
+      configurable: true,
+    });
+    const originalCreateElement = document.createElement.bind(document);
+    const createElementSpy = vi
+      .spyOn(document, 'createElement')
+      .mockImplementation(((tagName: string) => {
+        const el = originalCreateElement(tagName);
+        if (tagName.toLowerCase() === 'a') {
+          el.click = clickSpy;
+        }
+        return el;
+      }) as typeof document.createElement);
+
+    vi.mocked(executionsService.getJobStatus).mockResolvedValueOnce({
+      job_id: 'job-with-report',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        prediction_value: 11.5,
+        predictions: [11.5],
+        metrics: { mae: 1.0, rmse: 1.5 },
+        pilot_report: {
+          method: {
+            model: 'baseline',
+            strategy: 'mean_clorofila_a',
+            target_variable: 'clorofila_a',
+            split_strategy: 'sequential',
+            split_ratio: 0.8,
+            configuration: {},
+            code_version: 'v1',
+            environment: 'test',
+          },
+          results: {
+            prediction_value: 11.5,
+            predictions: [11.5],
+            unit: 'ug/L',
+            metrics: { mae: 1.0, rmse: 1.5 },
+            train_sample_count: 8,
+            validation_sample_count: 2,
+          },
+          limitations: ['Limitación de prueba.'],
+          provenance: {
+            dataset_id: 'ds-1',
+            dataset_version_id: 'ver-1',
+            model_version_id: null,
+            manifest: {
+              manifest_checksum: 'c'.repeat(64),
+              storage_path: null,
+              sources: ['fixture-1'],
+            },
+          },
+        },
+      },
+      dataset_version_id: 'ver-1',
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-29T00:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-with-report']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const downloadBtn = await screen.findByRole('button', {
+      name: 'Descargar informe (.md)',
+    });
+    fireEvent.click(downloadBtn);
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1);
+
+    createElementSpy.mockRestore();
+    unmount();
+
+    vi.mocked(executionsService.getJobStatus).mockResolvedValueOnce({
+      job_id: 'job-without-report',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        prediction_value: 9,
+        predictions: [9],
+        metrics: { mae: 0.5, rmse: 0.5 },
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-29T00:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-without-report']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Métricas frente al baseline')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Descargar informe (.md)' })
+    ).not.toBeInTheDocument();
   });
 });
