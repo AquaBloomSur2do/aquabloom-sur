@@ -38,6 +38,16 @@ Define el ciclo de vida, los roles autorizados y las transiciones válidas e inv
 | **Retirar (previo a publicar)** | `draft`, `submitted`, `approved` | `withdrawn` | `author`, `org_admin` | Cancela la versión antes de su publicación. |
 | **Retirar (publicada)** | `published` | `withdrawn` | `org_admin` | Retira del catálogo activo conservando trazabilidad e historial (`S3-67`). |
 
+### Publicación y auditoría (`S3-53`)
+
+`POST /api/v1/library/versions/{version_id}/publish` solo permite publicar
+una versión cuyo estado actual sea `approved` y cuyo recurso pertenezca a la
+organización indicada por `X-Organization-ID`. Requiere una membresía activa
+`org_admin`; los roles `author` y `reviewer` reciben `403 Forbidden`. Los
+estados distintos de `approved` producen `409 Conflict`. La publicación
+registra el UUID del actor autenticado en `published_by` y la hora de la base
+de datos en `published_at`, junto con la transición a `published`.
+
 ### Efecto de las decisiones de revisión (`S3-11`)
 
 El contrato detallado de solicitud, identificación del revisor desde la sesión

@@ -12,6 +12,7 @@ from apps.api.app.main import app
 client = TestClient(app)
 RESOURCE_ID = uuid4()
 VERSION_ID = uuid4()
+NEXT_VERSION_ID = uuid4()
 ORGANIZATION_ID = uuid4()
 
 
@@ -72,6 +73,14 @@ class FakeRpc:
         )
 
 
+class FakeDataRpc:
+    def __init__(self, data):
+        self.data = data
+
+    def execute(self):
+        return SimpleNamespace(data=self.data)
+
+
 class FakeLibraryClient:
     def __init__(self, error=None):
         self.error = error
@@ -95,6 +104,118 @@ class FakeDatabase:
         return self.library_client.rpc(function_name, params)
 
 
+class FakeVersionDatabase(FakeDatabase):
+    def __init__(self, memberships):
+        super().__init__(memberships)
+        created_at = datetime(2026, 11, 28, tzinfo=UTC).isoformat()
+        self.versions = [
+            {
+                "id": str(VERSION_ID),
+                "resource_id": str(RESOURCE_ID),
+                "version": "1.0.0",
+                "status": "draft",
+                "author": {"status": "known", "name": "Equipo original"},
+                "license": {"spdx_id": "CC-BY-4.0", "url": None},
+                "source": {"name": "Fuente original", "url": None},
+                "created_at": created_at,
+            }
+        ]
+
+    def rpc(self, function_name, params):
+        if function_name == "create_library_resource_version":
+            if params["p_resource_id"] != str(RESOURCE_ID) or params[
+                "p_owner_organization_id"
+            ] != str(ORGANIZATION_ID):
+                raise APIError(
+                    {"code": "P0002", "message": "Resource not found in organization"}
+                )
+            if any(row["version"] == params["p_version"] for row in self.versions):
+                raise APIError(
+                    {"code": "23505", "message": "Duplicate resource version"}
+                )
+
+            created_version = {
+                "id": str(NEXT_VERSION_ID),
+                "resource_id": str(RESOURCE_ID),
+                "version": params["p_version"],
+                "status": "draft",
+                "author": params["p_author"],
+                "license": params["p_license"],
+                "source": params["p_source"],
+                "created_at": datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
+            }
+            self.versions.append(created_version)
+            return FakeDataRpc(created_version)
+
+        assert function_name == "get_library_resource_version"
+        version = next(
+            (
+                row
+                for row in self.versions
+                if row["id"] == params["p_version_id"]
+                and row["resource_id"] == params["p_resource_id"]
+                and params["p_resource_id"] == str(RESOURCE_ID)
+                and params["p_owner_organization_id"] == str(ORGANIZATION_ID)
+            ),
+            None,
+        )
+        return FakeDataRpc(version)
+
+
+class FakeLibraryListDatabase(FakeDatabase):
+    def __init__(self, memberships, resources):
+        super().__init__(memberships)
+        self.resources = resources
+
+    def rpc(self, function_name, params):
+        assert function_name == "list_authorized_library_resources"
+        assert params == {"p_owner_organization_id": str(ORGANIZATION_ID)}
+        return FakeDataRpc(self.resources)
+
+
+class FakePublicationDatabase(FakeDatabase):
+    def __init__(self, memberships, current_status="approved"):
+        super().__init__(memberships)
+        self.version = {
+            "id": str(VERSION_ID),
+            "resource_id": str(RESOURCE_ID),
+            "version": "1.0.0",
+            "status": current_status,
+            "author": {"status": "known", "name": "Equipo científico"},
+            "license": {"spdx_id": "CC-BY-4.0", "url": None},
+            "source": {"name": "Repositorio científico", "url": None},
+            "created_at": datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
+            "published_by": None,
+            "published_at": None,
+        }
+        self.rpc_called = False
+
+    def rpc(self, function_name, params):
+        assert function_name == "publish_library_version"
+        self.rpc_called = True
+        if params["p_version_id"] != str(VERSION_ID) or params[
+            "p_owner_organization_id"
+        ] != str(ORGANIZATION_ID):
+            raise APIError(
+                {"code": "P0002", "message": "Version not found in organization"}
+            )
+        if self.version["status"] != "approved":
+            raise APIError(
+                {
+                    "code": "P0001",
+                    "message": "Only approved versions can be published",
+                    "details": self.version["status"],
+                }
+            )
+
+        self.version.update(
+            status="published",
+            published_by=params["p_published_by"],
+            published_at=datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
+        )
+        return FakeDataRpc(self.version)
+
+
 def valid_resource_payload():
     return {
         "title": "Guía del Lago Azul",
@@ -103,6 +224,57 @@ def valid_resource_payload():
         "author": {"status": "known", "name": "Equipo de monitoreo"},
         "license": {"spdx_id": "CC-BY-4.0", "url": None},
         "source": {"name": "Repositorio Lago Azul", "url": None},
+    }
+
+
+def valid_version_payload(version="1.1.0"):
+    return {
+        "version": version,
+        "author": {"status": "known", "name": "Equipo de monitoreo"},
+        "license": {"spdx_id": "CC-BY-4.0", "url": None},
+        "source": {"name": "Repositorio Lago Azul", "url": None},
+    }
+
+
+def authorized_membership(user_id, role="author"):
+    return {
+        "user_id": str(user_id),
+        "organization_id": str(ORGANIZATION_ID),
+        "status": "active",
+        "role": role,
+    }
+
+
+def resource_list_item(
+    *,
+    resource_id,
+    owner_organization_id,
+    title,
+    visibility,
+    version,
+):
+    created_at = datetime(2026, 11, 28, tzinfo=UTC).isoformat()
+    version_row = None
+    if version is not None:
+        version_row = {
+            "id": str(uuid4()),
+            "resource_id": str(resource_id),
+            "version": version["number"],
+            "status": version["status"],
+            "author": {"status": "known", "name": "Equipo científico"},
+            "license": {"spdx_id": "CC-BY-4.0", "url": None},
+            "source": {"name": "Repositorio científico", "url": None},
+            "created_at": created_at,
+        }
+    return {
+        "id": str(resource_id),
+        "owner_organization_id": str(owner_organization_id),
+        "title": title,
+        "resource_type": "document",
+        "lake_id": None,
+        "visibility": visibility,
+        "created_at": created_at,
+        "version": version_row,
     }
 
 
@@ -206,3 +378,219 @@ def test_duplicate_resource_title_returns_conflict(monkeypatch):
 
     assert response.status_code == 409
     assert "Ya existe un recurso" in response.json()["message"]
+
+
+def test_new_resource_version_preserves_and_returns_each_version(monkeypatch):
+    user_id = uuid4()
+    database = FakeVersionDatabase([authorized_membership(user_id)])
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/resources/{RESOURCE_ID}/versions",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+        json=valid_version_payload(),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["id"] == str(NEXT_VERSION_ID)
+    assert response.json()["version"] == "1.1.0"
+    assert response.json()["status"] == "draft"
+    assert [row["version"] for row in database.versions] == ["1.0.0", "1.1.0"]
+
+    original_response = client.get(
+        f"/api/v1/library/resources/{RESOURCE_ID}/versions/{VERSION_ID}",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+    new_response = client.get(
+        f"/api/v1/library/resources/{RESOURCE_ID}/versions/{NEXT_VERSION_ID}",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert original_response.status_code == 200
+    assert original_response.json()["version"] == "1.0.0"
+    assert new_response.status_code == 200
+    assert new_response.json()["version"] == "1.1.0"
+
+
+def test_duplicate_resource_version_returns_conflict(monkeypatch):
+    user_id = uuid4()
+    database = FakeVersionDatabase([authorized_membership(user_id)])
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/resources/{RESOURCE_ID}/versions",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+        json=valid_version_payload("1.0.0"),
+    )
+
+    assert response.status_code == 409
+    assert "versión indicada ya existe" in response.json()["message"]
+
+
+def test_unknown_resource_version_returns_not_found(monkeypatch):
+    user_id = uuid4()
+    database = FakeVersionDatabase([authorized_membership(user_id)])
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.get(
+        f"/api/v1/library/resources/{RESOURCE_ID}/versions/{NEXT_VERSION_ID}",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 404
+
+
+def test_resource_list_includes_owned_drafts_and_published_public_resources(
+    monkeypatch,
+):
+    user_id = uuid4()
+    another_organization_id = uuid4()
+    database = FakeLibraryListDatabase(
+        [authorized_membership(user_id, role="reviewer")],
+        [
+            resource_list_item(
+                resource_id=uuid4(),
+                owner_organization_id=ORGANIZATION_ID,
+                title="Borrador propio",
+                visibility="private",
+                version={"number": "1.0.0", "status": "draft"},
+            ),
+            resource_list_item(
+                resource_id=uuid4(),
+                owner_organization_id=another_organization_id,
+                title="Recurso público publicado",
+                visibility="public",
+                version={"number": "2.0.0", "status": "published"},
+            ),
+            resource_list_item(
+                resource_id=uuid4(),
+                owner_organization_id=another_organization_id,
+                title="Borrador público ajeno",
+                visibility="public",
+                version={"number": "1.0.0", "status": "draft"},
+            ),
+            resource_list_item(
+                resource_id=uuid4(),
+                owner_organization_id=another_organization_id,
+                title="Recurso privado ajeno",
+                visibility="private",
+                version={"number": "1.0.0", "status": "published"},
+            ),
+        ],
+    )
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.get(
+        "/api/v1/library/resources",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 200
+    resources = {resource["title"]: resource for resource in response.json()}
+    assert set(resources) == {"Borrador propio", "Recurso público publicado"}
+    assert resources["Borrador propio"]["version"]["status"] == "draft"
+    assert resources["Recurso público publicado"]["version"]["status"] == "published"
+
+
+def test_org_admin_publishes_approved_version_and_records_actor_and_date(monkeypatch):
+    user_id = uuid4()
+    database = FakePublicationDatabase([authorized_membership(user_id, "org_admin")])
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/versions/{VERSION_ID}/publish",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(VERSION_ID)
+    assert response.json()["version"] == "1.0.0"
+    assert response.json()["status"] == "published"
+    assert response.json()["published_by"] == str(user_id)
+    assert response.json()["published_at"] is not None
+    assert database.version["published_by"] == str(user_id)
+    assert database.version["published_at"] is not None
+
+
+@pytest.mark.parametrize("role", ["author", "reviewer"])
+def test_non_admin_cannot_publish_library_version(monkeypatch, role):
+    user_id = uuid4()
+    database = FakePublicationDatabase([authorized_membership(user_id, role)])
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/versions/{VERSION_ID}/publish",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 403
+    assert not database.rpc_called
+
+
+@pytest.mark.parametrize(
+    "current_status", ["draft", "submitted", "withdrawn", "published"]
+)
+def test_only_approved_library_versions_can_be_published(monkeypatch, current_status):
+    user_id = uuid4()
+    database = FakePublicationDatabase(
+        [authorized_membership(user_id, "org_admin")],
+        current_status=current_status,
+    )
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/versions/{VERSION_ID}/publish",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 409
+    assert database.version["status"] == current_status
