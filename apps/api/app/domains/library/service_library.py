@@ -6,11 +6,11 @@ from fastapi import HTTPException, status
 from postgrest.exceptions import APIError
 
 from apps.api.app.domains.library.domain_library import (
+    RESOURCE_CREATE_ROLES,
+    REVIEW_ROLES,
     LibraryAccessDeniedError,
     LibraryResourceNotFoundError,
     LibraryVersionNotFoundError,
-    RESOURCE_CREATE_ROLES,
-    REVIEW_ROLES,
     SelfReviewForbiddenError,
     build_library_version_record,
     can_create_library_version,
@@ -18,6 +18,7 @@ from apps.api.app.domains.library.domain_library import (
     ensure_not_self_review,
     reconstruct_library_version_response,
 )
+
 from apps.api.app.domains.library.model_library import (
     fetch_active_organization_membership,
     fetch_library_resource_by_id,
