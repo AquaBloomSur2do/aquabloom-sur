@@ -63,6 +63,46 @@ export interface PointPredictionItem {
   warnings?: string[];
 }
 
+export interface PilotReportMethod {
+  model: string;
+  strategy: string;
+  target_variable: string;
+  split_strategy: string;
+  split_ratio: number;
+  configuration: Record<string, unknown>;
+  code_version: string;
+  environment: string;
+}
+
+export interface PilotReportResults {
+  prediction_value: number;
+  predictions: number[];
+  unit: string;
+  metrics: TrainingMetrics;
+  train_sample_count: number;
+  validation_sample_count: number;
+}
+
+export interface PilotReportManifestLink {
+  manifest_checksum: string;
+  storage_path?: string | null;
+  sources: string[];
+}
+
+export interface PilotReportProvenance {
+  dataset_id?: string | null;
+  dataset_version_id: string;
+  model_version_id?: string | null;
+  manifest: PilotReportManifestLink;
+}
+
+export interface PilotReport {
+  method: PilotReportMethod;
+  results: PilotReportResults;
+  limitations: string[];
+  provenance: PilotReportProvenance;
+}
+
 export interface TrainingJobResult {
   model?: string;
   model_name?: string | null;
@@ -86,6 +126,7 @@ export interface TrainingJobResult {
   artifact_checksum?: string;
   provenance?: DatasetProvenance | null;
   limitations?: string[];
+  pilot_report?: PilotReport | null;
   status?: 'queued' | 'running' | 'completed' | 'failed' | string;
   warnings?: string[];
   [key: string]: unknown;
