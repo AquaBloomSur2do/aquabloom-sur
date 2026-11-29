@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import secrets
 from collections.abc import Hashable, Iterable, Mapping
 from typing import Any
@@ -67,6 +68,7 @@ def validate_fixture_version_reference(
     fixture: Any,
     *,
     requested_version_name: str | None = None,
+    requested_version_number: str | None = None,
 ) -> None:
     """Valida IDs y etiquetas de versión antes de incorporar un fixture al informe."""
     if requested_version is None:
@@ -80,23 +82,27 @@ def validate_fixture_version_reference(
     if requested_version_name is not None:
         if isinstance(requested_version_name, str):
             normalized_name = requested_version_name.strip()
-            requested_name = (
-                _normalize_version_reference(normalized_name)
-                if normalized_name
-                else None
-            )
+            if not normalized_name:
+                raise InvalidFixtureVersionError(
+                    "La referencia de nombre de versión solicitada no puede estar vacía."
+                )
+            requested_name = _normalize_version_reference(normalized_name)
         else:
             requested_name = _normalize_version_reference(requested_version_name)
+    requested_number = (
+        _normalize_version_reference(requested_version_number)
+        if requested_version_number is not None
+        else None
+    )
 
     if fixture is None:
         raise InvalidFixtureVersionError(
             "El fixture no contiene una referencia de versión válida."
         )
-    fixture_data = (
-        fixture.model_dump(mode="json")
-        if hasattr(fixture, "model_dump")
-        else fixture
-    )
+    if hasattr(fixture, "model_dump"):
+        fixture_data = fixture.model_dump(mode="json", exclude_none=True)
+    else:
+        fixture_data = fixture
     if not isinstance(fixture_data, Mapping):
         raise InvalidFixtureVersionError(
             "El fixture no contiene una referencia de versión válida."
@@ -143,18 +149,35 @@ def validate_fixture_version_reference(
                     f"pero se solicitó '{requested_name}' "
                     "(campo 'dataset_version')."
                 )
-        elif not requested_is_uuid:
+        elif not requested_is_uuid or _is_uuid_reference(fixture_name):
             if fixture_name != requested_id:
                 raise InvalidFixtureVersionError(
                     f"El fixture referencia la versión '{fixture_name}' "
                     f"pero se solicitó '{requested_id}' "
                     "(campo 'dataset_version')."
                 )
-        elif _is_uuid_reference(fixture_name) and fixture_name != requested_id:
+        elif requested_number is not None:
+            label_version = re.search(
+                r"(?:^|[-_.])v?([0-9]+(?:\.[0-9]+)*)$",
+                fixture_name,
+                re.IGNORECASE,
+            )
+            if label_version is None:
+                raise InvalidFixtureVersionError(
+                    "El fixture contiene dataset_version no verificable "
+                    f"('{fixture_name}') contra el número de versión solicitado "
+                    f"'{requested_number}'."
+                )
+            if label_version.group(1) != requested_number:
+                raise InvalidFixtureVersionError(
+                    f"La etiqueta de versión '{fixture_name}' no corresponde "
+                    f"al número de versión solicitado '{requested_number}'."
+                )
+        elif not id_references_found:
             raise InvalidFixtureVersionError(
-                f"El fixture referencia la versión '{fixture_name}' "
-                f"pero se solicitó '{requested_id}' "
-                "(campo 'dataset_version')."
+                "El fixture contiene dataset_version no verificable "
+                f"('{fixture_name}') contra el UUID solicitado '{requested_id}' "
+                "sin una clave de ID concordante ni requested_version_name."
             )
 
     if not id_references_found and "dataset_version" not in fixture_data:
@@ -653,6 +676,8 @@ def build_pilot_report(
     dataset_version_id: str,
     manifest_checksum: str,
     dataset_id: str | None = None,
+    requested_version_name: str | None = None,
+    requested_version_number: str | None = None,
     model_version_id: str | None = None,
     storage_path: str | None = None,
     sources: list[str] | None = None,
@@ -660,7 +685,12 @@ def build_pilot_report(
 ) -> dict[str, Any]:
     """Valida y serializa el informe piloto con método, resultados, limitaciones y procedencia."""
     if pilot_fixture is not None:
-        validate_fixture_version_reference(dataset_version_id, pilot_fixture)
+        validate_fixture_version_reference(
+            dataset_version_id,
+            pilot_fixture,
+            requested_version_name=requested_version_name,
+            requested_version_number=requested_version_number,
+        )
     report = PilotReport(
         method=method,
         results=results,
