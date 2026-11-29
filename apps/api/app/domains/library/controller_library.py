@@ -16,14 +16,18 @@ from apps.api.app.domains.library.domain_library import (
 from apps.api.app.domains.library.schemas_library import (
     LibraryResourceCreate,
     LibraryResourceCreated,
+    LibraryResourceVersionCreate,
+    LibraryResourceVersionDetails,
     LibraryVersionCreate,
     LibraryVersionResponse,
     ReviewDecisionInput,
 )
 from apps.api.app.domains.library.service_library import (
     create_library_resource_service,
+    create_library_resource_version_service,
     create_library_version_service,
     decide_review_request_service,
+    get_library_resource_version_service,
     get_library_version_service,
 )
 
@@ -145,5 +149,48 @@ def create_library_resource(
     user_id = _extract_user_id(payload)
     return create_library_resource_service(
         client, str(user_id), organization_id, resource_input
+    )
+
+
+@router.post(
+    "/resources/{resource_id}/versions",
+    response_model=LibraryResourceVersionDetails,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_library_resource_version(
+    resource_id: UUID,
+    version_input: LibraryResourceVersionCreate,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    client = _require_database()
+    user_id = _extract_user_id(payload)
+    return create_library_resource_version_service(
+        client,
+        str(user_id),
+        organization_id,
+        resource_id,
+        version_input,
+    )
+
+
+@router.get(
+    "/resources/{resource_id}/versions/{version_id}",
+    response_model=LibraryResourceVersionDetails,
+)
+def get_library_resource_version(
+    resource_id: UUID,
+    version_id: UUID,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    client = _require_database()
+    user_id = _extract_user_id(payload)
+    return get_library_resource_version_service(
+        client,
+        str(user_id),
+        organization_id,
+        resource_id,
+        version_id,
     )
   

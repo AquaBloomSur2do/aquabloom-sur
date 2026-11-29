@@ -224,6 +224,26 @@ class LibraryResourceVersionCreated(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class LibraryResourceVersionCreate(BaseModel):
+    version: SemVer
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
+
+
+class LibraryResourceVersionDetails(BaseModel):
+    id: UUID
+    resource_id: UUID
+    version: str
+    status: Literal["draft"]
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class LibraryResourceCreated(BaseModel):
     id: UUID
     owner_organization_id: UUID
