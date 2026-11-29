@@ -1,8 +1,16 @@
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { executionsService } from '../services/executions';
+import * as pilotReportsModule from '../services/pilotReports';
 import BaseMap from '../components/Map/BaseMap';
 import { ScientificJobDetail } from './ScientificJobDetail';
 
@@ -11,6 +19,19 @@ vi.mock('../services/executions', () => ({
     getJobStatus: vi.fn(),
   },
 }));
+
+vi.mock('../services/pilotReports', async (importOriginal) => {
+  const actual = await importOriginal<typeof pilotReportsModule>();
+  return {
+    ...actual,
+    pilotReportsService: {
+      ...actual.pilotReportsService,
+      getPilotReportById: vi.fn(),
+    },
+  };
+});
+
+const { pilotReportsService } = pilotReportsModule;
 
 vi.mock('../components/Map/BaseMap', () => ({
   default: vi.fn(() => <div data-testid="base-map" />),
@@ -880,5 +901,213 @@ describe('ScientificJobDetail', () => {
     expect(requestSignal).toBeInstanceOf(AbortSignal);
     unmount();
     expect(requestSignal?.aborted).toBe(true);
+  });
+
+  it('abre el informe piloto asociado por identificador y muestra «No informado» en vínculos ausentes sin enlaces rotos', async () => {
+    const reportId = '77777777-7777-4777-8777-777777777777';
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-pilot-report-1',
+      job_type: 'training',
+      status: 'completed',
+      config: {
+        dataset_id: 'dataset-panguipulli',
+        version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      },
+      result: {
+        model: 'baseline',
+        pilot_report_id: reportId,
+        status: 'completed',
+      },
+      pilot_report_id: reportId,
+      dataset_version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      model_version_id: null,
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-28T12:00:00Z',
+      started_at: '2026-11-28T12:00:01Z',
+      completed_at: '2026-11-28T12:00:02Z',
+      updated_at: null,
+    });
+
+    vi.mocked(pilotReportsService.getPilotReportById).mockResolvedValue({
+      report_id: reportId,
+      job_id: 'job-pilot-report-1',
+      organization_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      dataset_version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      model_version_id: null,
+      title: 'Informe Piloto Panguipulli #1',
+      created_by: 'user-1',
+      created_at: '2026-11-28T12:05:00Z',
+      updated_at: null,
+      report: {
+        job_type: 'training',
+        status: 'completed',
+        generated_at: '2026-11-28T12:05:00Z',
+        method: {
+          model: 'baseline',
+          strategy: 'mean_clorofila_a',
+          target_variable: 'clorofila_a',
+          split_strategy: 'sequential',
+          split_ratio: 0.8,
+          code_version: '0.3.0',
+          environment: 'staging',
+        },
+        results: {
+          prediction_value: 11.5,
+          unit: 'ug/L',
+          predictions: [11.5],
+          metrics: {
+            mae: 1.5,
+            rmse: 2.0,
+          },
+          train_sample_count: 10,
+          validation_sample_count: 3,
+        },
+        limitations: [
+          'Modelo baseline experimental; no reemplaza muestreo limnológico in situ.',
+        ],
+        provenance: {
+          dataset_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          dataset_version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          scene_id: null,
+          scene_identifier: 'No informado',
+          model_version_id: null,
+          execution_job_id: 'job-pilot-report-1',
+          manifest: {
+            manifest_checksum: 'd'.repeat(64),
+            storage_path: 'No informado',
+            sources: 'No informado',
+          },
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-pilot-report-1']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const openButton = await screen.findByRole('button', {
+      name: 'Abrir informe piloto',
+    });
+    expect(screen.getByText(reportId)).toBeInTheDocument();
+
+    fireEvent.click(openButton);
+
+    const reportRegion = await screen.findByRole('region', {
+      name: 'Informe Piloto Panguipulli #1',
+    });
+    expect(pilotReportsService.getPilotReportById).toHaveBeenCalledWith(
+      reportId,
+      expect.any(AbortSignal),
+    );
+    expect(within(reportRegion).getByText('11.5000 ug/L')).toBeInTheDocument();
+
+    const sceneField = within(reportRegion)
+      .getByText('Escena (scene_id)')
+      .closest('.detail');
+    expect(sceneField).toHaveTextContent('No informado');
+
+    const modelField = within(reportRegion)
+      .getByText('Versión del modelo (model_version_id)')
+      .closest('.detail');
+    expect(modelField).toHaveTextContent('No informado');
+
+    expect(reportRegion.querySelectorAll('a')).toHaveLength(0);
+  });
+
+  it('muestra el error si falla la descarga del informe piloto asociado', async () => {
+    const reportId = '88888888-8888-4888-8888-888888888888';
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-pilot-report-err',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        pilot_report_id: reportId,
+      },
+      pilot_report_id: reportId,
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-28T12:00:00Z',
+      started_at: null,
+      completed_at: '2026-11-28T12:00:02Z',
+      updated_at: null,
+    });
+
+    vi.mocked(pilotReportsService.getPilotReportById).mockRejectedValueOnce(
+      new Error('No tienes permisos para ver este informe piloto.'),
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-pilot-report-err']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Abrir informe piloto' }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No tienes permisos para ver este informe piloto.',
+    );
+  });
+
+  it('no inventa una consulta por trabajo cuando la API no informa el ID del informe', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-pilot-report-no-id',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        status: 'completed',
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-28T12:00:00Z',
+      started_at: null,
+      completed_at: '2026-11-28T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter
+        initialEntries={['/scientific/jobs/job-pilot-report-no-id']}
+      >
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Identificador del informe')).toBeInTheDocument();
+    expect(
+      screen.getByText('Identificador del informe').closest('.detail'),
+    ).toHaveTextContent('No informado');
+    expect(
+      screen.queryByRole('button', { name: 'Abrir informe piloto' }),
+    ).not.toBeInTheDocument();
+    expect(pilotReportsService.getPilotReportById).not.toHaveBeenCalled();
   });
 });

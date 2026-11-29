@@ -86,6 +86,9 @@ export interface TrainingJobResult {
   artifact_checksum?: string;
   provenance?: DatasetProvenance | null;
   limitations?: string[];
+  pilot_report_id?: string | null;
+  report_id?: string | null;
+  pilot_report?: Record<string, unknown> | null;
   status?: 'queued' | 'running' | 'completed' | 'failed' | string;
   warnings?: string[];
   [key: string]: unknown;
@@ -101,6 +104,8 @@ export interface JobStatusResponse {
   dataset_version_id: string | null;
   model_version_id: string | null;
   scene_id?: string | null;
+  pilot_report_id?: string | null;
+  report_id?: string | null;
   requested_by: string | null;
   error_message: string | null;
   created_at: string;
@@ -119,7 +124,7 @@ export function setActiveOrganizationId(organizationId: string): void {
   }
 }
 
-async function resolveOrganizationId(
+export async function resolveOrganizationId(
   signal?: AbortSignal,
 ): Promise<string | null> {
   try {
