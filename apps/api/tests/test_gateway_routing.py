@@ -121,6 +121,37 @@ def test_prefix_is_forwarded_to_its_configured_service(
     assert not call["url"].startswith(service_urls[other_setting])
 
 
+@pytest.mark.parametrize(
+    ("path", "expected_path"),
+    [
+        ("/api/v1/scenes", "/api/v1/scenes"),
+        (
+            "/api/v1/scenes/scene-1?details=true",
+            "/api/v1/scenes/scene-1?details=true",
+        ),
+        ("/api/v1/observations", "/api/v1/observations"),
+        (
+            "/api/v1/observations/observation-1?details=true",
+            "/api/v1/observations/observation-1?details=true",
+        ),
+    ],
+)
+def test_legacy_satellite_routes_are_forwarded_to_satellite_service(
+    recorder: _Recorder,
+    service_urls: dict[str, str],
+    path: str,
+    expected_path: str,
+):
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert len(recorder.calls) == 1
+    assert (
+        recorder.calls[0]["url"]
+        == f"{service_urls['satellite_service_url']}{expected_path}"
+    )
+
+
 @pytest.mark.parametrize(("prefix", "url_setting"), SERVICE_CASES)
 def test_prefix_forwards_method_body_and_headers(
     recorder: _Recorder,

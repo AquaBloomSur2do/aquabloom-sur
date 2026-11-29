@@ -22,11 +22,16 @@ from apps.scientific.app.domains.execution.schemas_execution import (
     TrainingMetrics,
     TrainingResult,
     ValidatedEstimationInput,
+    normalize_processing_revision,
 )
 
 JOB_TIMEOUT_SECONDS = 10.0
 MAX_ERROR_MESSAGE_LENGTH = 1000
 DEFAULT_JOB_ERROR_MESSAGE = "Error interno durante la ejecución del trabajo científico."
+PROCESSING_REVISION_MISSING_LIMITATION = (
+    "No se informó la revisión del procesamiento (APP_VERSION); "
+    "la evidencia no identifica la revisión del pipeline."
+)
 
 
 class JobLimitExceededError(RuntimeError):
@@ -499,11 +504,14 @@ def build_pilot_report_results(
     rmse: float,
     train_sample_count: int,
     validation_sample_count: int,
+    unit: str = "ug/L",
 ) -> PilotReportResults:
-    """Construye la sección results del informe piloto (S3-09)."""
+    """Construye la sección results del informe piloto (S3-09 / S3-57)."""
+    normalized_unit = unit.strip() if isinstance(unit, str) and unit.strip() else "ug/L"
     return PilotReportResults(
         prediction_value=prediction_value,
         predictions=predictions,
+        unit=normalized_unit,
         metrics=TrainingMetrics(mae=mae, rmse=rmse),
         train_sample_count=train_sample_count,
         validation_sample_count=validation_sample_count,
@@ -517,20 +525,35 @@ def build_pilot_report(
     limitations: list[str],
     dataset_version_id: str,
     manifest_checksum: str,
+    processing_revision: str | None = None,
     dataset_id: str | None = None,
     model_version_id: str | None = None,
     storage_path: str | None = None,
     sources: list[str] | None = None,
 ) -> dict[str, Any]:
     """Valida y serializa el informe piloto con método, resultados, limitaciones y procedencia."""
+    processing_revision = normalize_processing_revision(processing_revision)
+    report_limitations = list(limitations)
+    missing_revision_notice_present = any(
+        limitation.strip() == PROCESSING_REVISION_MISSING_LIMITATION
+        for limitation in report_limitations
+        if isinstance(limitation, str)
+    )
+    if (
+        processing_revision is None
+        and not missing_revision_notice_present
+    ):
+        report_limitations.append(PROCESSING_REVISION_MISSING_LIMITATION)
+
     report = PilotReport(
         method=method,
         results=results,
-        limitations=limitations,
+        limitations=report_limitations,
         provenance=PilotReportProvenance(
             dataset_id=dataset_id,
             dataset_version_id=dataset_version_id,
             model_version_id=model_version_id,
+            processing_revision=processing_revision,
             manifest=PilotManifestLink(
                 manifest_checksum=manifest_checksum,
                 storage_path=storage_path,
