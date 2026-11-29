@@ -28,7 +28,11 @@ from apps.scientific.app.domains.execution import (
 )
 from apps.scientific.app.domains.execution.domain_execution import (
     MAX_ERROR_MESSAGE_LENGTH,
+    PROCESSING_REVISION_MISSING_LIMITATION,
     JobLimitExceededError,
+    build_pilot_report,
+    build_pilot_report_method,
+    build_pilot_report_results,
     calculate_baseline,
     parse_training_csv,
     resolve_job_timeout,
@@ -38,6 +42,9 @@ from apps.scientific.app.domains.execution.model_artifacts import (
 )
 from apps.scientific.app.domains.execution.model_execution import (
     fetch_training_file,
+)
+from apps.scientific.app.domains.execution.schemas_execution import (
+    normalize_processing_revision,
 )
 from apps.scientific.app.domains.execution.service_execution import (
     process_scientific_job,
@@ -679,7 +686,7 @@ def test_execution_job_sanitizes_oversized_exception_message(
 
 
 def test_execution_job_persists_failed_state_on_cancellation(
-    monkeypatch, fake_database
+    monkeypatch, fake_database, caplog
 ):
     """Una cancelación del worker deja el trabajo en failed y relanza CancelledError."""
     job_id = str(uuid.uuid4())
@@ -704,9 +711,21 @@ def test_execution_job_persists_failed_state_on_cancellation(
         "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
         cancel_algorithm,
     )
+    caplog.set_level(
+        "WARNING", logger="apps.scientific.app.domains.execution.service_execution"
+    )
 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(process_scientific_job(job_id, "estimation", config))
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "failed"
+    )
+    assert execution_record.job_id == job_id
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
 
     status_response = client.get(f"/api/v1/executions/{job_id}", headers=AUTH_HEADERS)
     assert status_response.status_code == 200
@@ -714,6 +733,147 @@ def test_execution_job_persists_failed_state_on_cancellation(
     assert data["status"] == "failed"
     assert data["completed_at"] is not None
     assert "cancelada" in data["error_message"].lower()
+
+
+def test_execution_completion_log_includes_duration_and_status(
+    monkeypatch, fake_database, caplog
+):
+    job_id = str(uuid.uuid4())
+    sentinels = (
+        "S3-42-CSV-SENTINEL",
+        "S3-42-INPUT-PAYLOAD-SENTINEL",
+        "S3-42-SECRET-SENTINEL",
+    )
+    config = {
+        "model_id": MODEL_VERSION_ID,
+        "scene_id": SCENE_ID,
+        "csv_row": sentinels[0],
+        "input_payload": sentinels[1],
+        "secret": sentinels[2],
+    }
+    fake_database.rows.append(
+        {
+            "id": job_id,
+            "job_type": "estimation",
+            "config": config,
+            "status": "queued",
+            "organization_id": ORGANIZATION_ID,
+            "requested_by": USER_ID,
+            "result": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    async def succeed(*_args, **_kwargs):
+        return {"status": "completed", "predictions": [1.0]}
+
+    monkeypatch.setattr(
+        "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
+        succeed,
+    )
+    caplog.set_level(
+        "INFO", logger="apps.scientific.app.domains.execution.service_execution"
+    )
+
+    asyncio.run(
+        process_scientific_job(
+            job_id,
+            "estimation",
+            config,
+            correlation_id="corr-execution-success",
+        )
+    )
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "completed"
+    )
+    assert execution_record.job_id == job_id
+    assert execution_record.status == "completed"
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
+    assert execution_record.correlation_id == "corr-execution-success"
+    assert job_id in execution_record.getMessage()
+    assert "status=completed" in execution_record.getMessage()
+
+    for record in caplog.records:
+        assert sentinels[0] not in record.getMessage()
+        assert sentinels[1] not in record.getMessage()
+        assert sentinels[2] not in record.getMessage()
+        for value in record.__dict__.values():
+            assert sentinels[0] not in str(value)
+            assert sentinels[1] not in str(value)
+            assert sentinels[2] not in str(value)
+
+
+def test_execution_failed_log_includes_safe_duration_and_no_input_data(
+    monkeypatch, fake_database, caplog
+):
+    job_id = str(uuid.uuid4())
+    sentinels = (
+        "S3-42-CSV-SENTINEL",
+        "S3-42-INPUT-PAYLOAD-SENTINEL",
+        "S3-42-SECRET-SENTINEL",
+    )
+    config = {
+        "model_id": MODEL_VERSION_ID,
+        "scene_id": SCENE_ID,
+        "csv_row": sentinels[0],
+        "input_payload": sentinels[1],
+        "secret": sentinels[2],
+    }
+    fake_database.rows.append(
+        {
+            "id": job_id,
+            "job_type": "estimation",
+            "config": config,
+            "status": "queued",
+            "organization_id": ORGANIZATION_ID,
+            "requested_by": USER_ID,
+            "result": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    async def fail(*_args, **_kwargs):
+        raise RuntimeError("Fallo controlado sin datos de entrada")
+
+    monkeypatch.setattr(
+        "apps.scientific.app.domains.execution.service_execution.run_scientific_algorithm",
+        fail,
+    )
+    caplog.set_level(
+        "INFO", logger="apps.scientific.app.domains.execution.service_execution"
+    )
+
+    asyncio.run(
+        process_scientific_job(
+            job_id,
+            "estimation",
+            config,
+            correlation_id="corr-execution-failed",
+        )
+    )
+
+    execution_record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "status", None) == "failed"
+    )
+    assert execution_record.job_id == job_id
+    assert execution_record.status == "failed"
+    assert isinstance(execution_record.duration_ms, (int, float))
+    assert execution_record.duration_ms >= 0
+    assert execution_record.correlation_id == "corr-execution-failed"
+
+    for record in caplog.records:
+        record_text = " ".join(
+            [record.getMessage(), *(str(value) for value in record.__dict__.values())]
+        )
+        assert sentinels[0] not in record_text
+        assert sentinels[1] not in record_text
+        assert sentinels[2] not in record_text
 
 
 def test_failed_job_error_is_isolated_by_organization(monkeypatch, fake_database):
@@ -1000,11 +1160,23 @@ def test_baseline_falla_con_particiones_vacias():
         calculate_baseline([{"clorofila_a": 10.0}], [])
 
 
+@pytest.mark.parametrize(
+    ("app_version", "expected_revision"),
+    [
+        ("test-build-158", "test-build-158"),
+        ("", None),
+        ("   ", None),
+        (None, None),
+    ],
+)
 def test_get_training_job_status_exposes_full_structured_result(
-    fake_database, monkeypatch
+    fake_database, monkeypatch, app_version, expected_revision
 ):
     monkeypatch.setattr(scientific_settings, "environment", "staging")
-    monkeypatch.setenv("APP_VERSION", "test-build-158")
+    if app_version is None:
+        monkeypatch.delenv("APP_VERSION", raising=False)
+    else:
+        monkeypatch.setenv("APP_VERSION", app_version)
     csv_data = b"clorofila_a\n10.0\n20.0\n30.0\n"
     mock_training_file(monkeypatch, csv_data)
 
@@ -1065,9 +1237,77 @@ def test_get_training_job_status_exposes_full_structured_result(
             "split_strategy": "sequential",
             "split_ratio": 0.8,
         },
-        "code_version": "test-build-158",
+        "code_version": expected_revision or "dev",
+        "processing_revision": expected_revision,
         "environment": "staging",
     }
+    assert (
+        result["pilot_report"]["provenance"]["processing_revision"]
+        == expected_revision
+    )
+    if expected_revision is None:
+        missing_revision_notice = (
+            "No se informó la revisión del procesamiento (APP_VERSION); "
+            "la evidencia no identifica la revisión del pipeline."
+        )
+        assert missing_revision_notice in result["limitations"]
+        assert missing_revision_notice in result["pilot_report"]["limitations"]
+    else:
+        assert result["pilot_report"]["limitations"] == result["limitations"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("pipeline-42", "pipeline-42"),
+        (" pipeline-42 ", "pipeline-42"),
+        ("", None),
+        (" \t ", None),
+        (None, None),
+    ],
+)
+def test_normalize_processing_revision(value, expected):
+    assert normalize_processing_revision(value) == expected
+
+
+@pytest.mark.parametrize("processing_revision", [None, "   "])
+@pytest.mark.parametrize(
+    "limitations",
+    [
+        [],
+        [PROCESSING_REVISION_MISSING_LIMITATION],
+        [f" {PROCESSING_REVISION_MISSING_LIMITATION} "],
+    ],
+)
+def test_build_pilot_report_marks_missing_processing_revision_once(
+    processing_revision, limitations
+):
+    report = build_pilot_report(
+        method=build_pilot_report_method(
+            model="baseline",
+            strategy="mean_clorofila_a",
+            target_variable="clorofila_a",
+            code_version="dev",
+            environment="test",
+        ),
+        results=build_pilot_report_results(
+            prediction_value=1.0,
+            predictions=[1.0],
+            mae=0.0,
+            rmse=0.0,
+            train_sample_count=1,
+            validation_sample_count=1,
+        ),
+        limitations=limitations,
+        dataset_version_id=VERSION_ID,
+        manifest_checksum="a" * 64,
+        processing_revision=processing_revision,
+    )
+
+    assert report["provenance"]["processing_revision"] is None
+    assert (
+        report["limitations"].count(PROCESSING_REVISION_MISSING_LIMITATION) == 1
+    )
 
 
 # =========================================================
@@ -1805,6 +2045,7 @@ def test_pilot_report_schema_validates_complete_and_rejects_missing_provenance()
     assert report.results.metrics.mae == 15.0
     assert len(report.limitations) == 1
     assert report.provenance.dataset_version_id == VERSION_ID
+    assert report.provenance.processing_revision is None
     assert report.provenance.manifest.manifest_checksum == "a" * 64
 
     invalid_payload = {
@@ -1817,9 +2058,10 @@ def test_pilot_report_schema_validates_complete_and_rejects_missing_provenance()
 
 
 def test_training_execution_persists_validated_pilot_report(fake_database, monkeypatch):
-    """La ejecución de entrenamiento real genera pilot_report con los 4 bloques mínimos (S3-09)."""
+    """La ejecución real persiste un informe piloto validado con procedencia."""
     from apps.scientific.app.domains.execution.schemas_execution import PilotReport
 
+    monkeypatch.setenv("APP_VERSION", "dev")
     csv_data = b"clorofila_a\n10.0\n20.0\n30.0\n"
     checksum = hashlib.sha256(csv_data).hexdigest()
     monkeypatch.setattr(
@@ -1866,9 +2108,15 @@ def test_training_execution_persists_validated_pilot_report(fake_database, monke
 
     assert validated.method.strategy == "mean_clorofila_a"
     assert validated.results.prediction_value == 15.0
+    assert validated.results.unit == "ug/L"
     assert len(validated.limitations) >= 1
     assert validated.provenance.dataset_version_id == VERSION_ID
     assert validated.provenance.manifest.manifest_checksum == "a" * 64
+    assert validated.provenance.processing_revision == "dev"
+    assert (
+        status_response.json()["result"]["reproducibility"]["processing_revision"]
+        == validated.provenance.processing_revision
+    )
 
 
 def test_training_execution_fails_on_invalid_provenance_contract(
