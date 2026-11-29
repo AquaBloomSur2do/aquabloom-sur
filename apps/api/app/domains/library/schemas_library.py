@@ -41,6 +41,9 @@ SemVer = Annotated[
         pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
     ),
 ]
+LibraryVersionStatus = Literal[
+    "draft", "submitted", "approved", "published", "withdrawn"
+]
 
 
 class ResourceAuthor(BaseModel):
@@ -92,11 +95,44 @@ class LibraryResourceCreate(BaseModel):
     source: ResourceSource
 
 
+class LibraryResourceVersionCreate(BaseModel):
+    version: SemVer
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
+
+
 class LibraryResourceVersionCreated(BaseModel):
     id: UUID
     version: str
     status: Literal["draft"]
     created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LibraryResourceVersionDetails(BaseModel):
+    id: UUID
+    resource_id: UUID
+    version: str
+    status: LibraryVersionStatus
+    author: ResourceAuthor
+    license: ResourceLicense | None
+    source: ResourceSource
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LibraryResourceListItem(BaseModel):
+    id: UUID
+    owner_organization_id: UUID
+    title: str
+    resource_type: str
+    lake_id: UUID | None
+    visibility: Literal["private", "public"]
+    created_at: datetime
+    version: LibraryResourceVersionDetails | None
 
     model_config = ConfigDict(from_attributes=True)
 
