@@ -24,4 +24,4 @@ CREATE INDEX IF NOT EXISTS idx_scientific_jobs_dataset_version_id
 COMMENT ON COLUMN public.scientific_jobs.dataset_version_id IS
     'Vincula el trabajo científico con la versión del dataset usada como procedencia.';
 
-GRANT ALL PRIVILEGES ON TABLE public.scientific_jobs TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.scientific_jobs TO service_role;
