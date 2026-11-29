@@ -1,0 +1,69 @@
+# Contrato mínimo de recurso de biblioteca (S3-07)
+
+**Objetivo:** definir los metadatos mínimos de un recurso de biblioteca sin
+confundir su publicación con la creación o publicación de un dataset.
+
+## Representación del recurso
+
+El contrato mínimo requiere todos los campos de la tabla. Si un dato no aplica
+o se desconoce, se representa explícitamente como se indica; no se omiten
+propiedades requeridas.
+
+| Campo | Tipo | Regla |
+| :--- | :--- | :--- |
+| `title` | string | Obligatorio, no vacío después de quitar espacios, máximo 200 caracteres. |
+| `author` | objeto | Obligatorio. Usa `status` (`known` o `unknown`) y `name` según el [formato de atribución](./library-attribution-format.md); `orcid` es opcional. |
+| `type` | string | Obligatorio. Identificador estable en minúsculas, entre 1 y 64 caracteres; ejemplos: `dataset`, `model`, `document`. Los ejemplos no forman una lista cerrada. |
+| `license` | objeto o `null` | Obligatorio. Si existe, requiere `spdx_id` y admite `url`, según el [formato de atribución](./library-attribution-format.md). `null` significa que no se declaró licencia; no concede permisos de reutilización. |
+| `lake_id` | UUID o `null` | Obligatorio. Identifica el lago asociado; `null` indica que el recurso no corresponde a un único lago. |
+| `visibility` | string | Obligatorio. Admite `private` o `public`. `private` no aparece en el catálogo público; `public` permite descubrir el recurso en él. |
+
+## Ejemplo
+
+```json
+{
+  "title": "Guía de monitoreo del Lago Villarrica",
+  "author": {
+    "status": "known",
+    "name": "Equipo de monitoreo"
+  },
+  "type": "document",
+  "license": {
+    "spdx_id": "CC-BY-4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  "lake_id": "44444444-4444-4444-8444-444444444444",
+  "visibility": "private"
+}
+```
+
+## Regla de publicación e independencia de Dataset
+
+Publicar un recurso de biblioteca solo cambia su disponibilidad dentro de la
+biblioteca. No debe crear, publicar, actualizar ni eliminar datasets,
+versiones, membresías o manifiestos; tampoco debe invocar el flujo de
+publicación de versiones de Dataset. La regla se mantiene aunque
+`type` tenga el valor `dataset`: publicar el recurso no publica ni modifica
+ningún dataset.
+
+Este contrato define la regla para el flujo futuro de biblioteca. Actualmente
+el endpoint de creación no publica el recurso ni modifica datasets.
+
+## Creación de un recurso en borrador (S3-30)
+
+`POST /api/v1/library/resources` crea un recurso y su primera versión
+`draft` en una única operación. Requiere un JWT válido, el encabezado
+`X-Organization-ID` y una membresía activa en esa organización con rol
+`author` u `org_admin`. El identificador del recurso se conserva para las
+operaciones posteriores de la biblioteca.
+
+El cuerpo usa `resource_type` para el campo `type` del contrato y requiere
+`title`, `author`, `license` y `source`. También admite `version` (por defecto
+`1.0.0`), `lake_id` (por defecto `null`) y `visibility` (por defecto
+`private`). `license` debe enviarse incluso cuando su valor sea `null`.
+La respuesta exitosa es `201 Created` e incluye el recurso y el identificador
+de su versión inicial. Un título ya usado por la misma organización responde
+`409 Conflict`.
+
+La creación no envía la versión a revisión ni la publica. La operación no
+crea ni modifica datasets, versiones de dataset, membresías o manifiestos.

@@ -8,6 +8,16 @@ from apps.api.app.core.database import supabase
 from apps.api.app.domains.library.schemas_library import ReviewDecisionInput
 from apps.api.app.domains.library.service_library import (
     decide_review_request_service,
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+
+from apps.api.app.core.auth import verify_supabase_jwt
+from apps.api.app.core.database import supabase
+from apps.api.app.domains.library.schemas_library import (
+    LibraryResourceCreate,
+    LibraryResourceCreated,
+)
+from apps.api.app.domains.library.service_library import (
+    create_library_resource_service,
 )
 
 router = APIRouter(prefix="/api/v1/library", tags=["Library"])
@@ -17,6 +27,14 @@ router = APIRouter(prefix="/api/v1/library", tags=["Library"])
 def decide_review_request(
     review_request_id: UUID,
     decision_input: ReviewDecisionInput,
+@router.post(
+    "/resources",
+    response_model=LibraryResourceCreated,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_library_resource(
+    resource_input: LibraryResourceCreate,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
     payload: Annotated[dict, Depends(verify_supabase_jwt)],
 ):
     if supabase is None:
@@ -27,6 +45,8 @@ def decide_review_request(
 
     reviewer_id = payload.get("sub")
     if not reviewer_id:
+    user_id = payload.get("sub")
+    if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token sin identificador de usuario.",
@@ -34,4 +54,6 @@ def decide_review_request(
 
     return decide_review_request_service(
         supabase, review_request_id, str(reviewer_id), decision_input
+    return create_library_resource_service(
+        supabase, str(user_id), organization_id, resource_input
     )

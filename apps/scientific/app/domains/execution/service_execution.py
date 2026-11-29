@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import BackgroundTasks, HTTPException, status
 from postgrest.exceptions import APIError
+from pydantic import ValidationError
 
 from apps.scientific.app.core.config import settings
 from apps.scientific.app.core.correlation import resolve_correlation_id
@@ -16,8 +17,12 @@ from apps.scientific.app.domains.execution.domain_execution import (
     build_completed_update_payload,
     build_failure_update_payload,
     build_job_accepted_response,
+    build_pilot_report,
+    build_pilot_report_method,
+    build_pilot_report_results,
     build_running_update_payload,
     build_timeout_error_message,
+    build_training_limitations,
     calculate_baseline,
     execute_point_inference,
     format_exception_error_message,
@@ -35,6 +40,7 @@ from apps.scientific.app.domains.execution.model_artifacts import (
 )
 from apps.scientific.app.domains.execution.model_execution import (
     download_model_artifact_from_storage,
+    fetch_dataset_provenance,
     fetch_training_file,
     find_scientific_job_in_db,
     get_dataset_version_for_training,
@@ -45,6 +51,7 @@ from apps.scientific.app.domains.execution.model_execution import (
     update_scientific_job_in_db,
 )
 from apps.scientific.app.domains.execution.schemas_execution import (
+    DatasetProvenanceInfo,
     EstimationConfig,
     JobCreate,
     ReproducibilityMetadata,
@@ -59,6 +66,34 @@ TRAINING_SPLIT_RATIO = 0.8
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+async def _resolve_and_validate_training_provenance(
+    version_id: str,
+    organization_id: UUID | str,
+    expected_dataset_id: Any,
+) -> dict[str, Any]:
+    raw_provenance = await asyncio.to_thread(
+        fetch_dataset_provenance, version_id, organization_id
+    )
+    if raw_provenance is None:
+        raise ValueError(
+            "Core no devolvió la procedencia de la versión del dataset."
+        )
+    try:
+        provenance_model = DatasetProvenanceInfo.model_validate(raw_provenance)
+    except ValidationError as exc:
+        raise ValueError(
+            "La procedencia recibida desde Core no cumple el contrato esperado."
+        ) from exc
+    if provenance_model.version_id != version_id or (
+        expected_dataset_id is not None
+        and provenance_model.dataset_id != str(expected_dataset_id)
+    ):
+        raise ValueError(
+            "La procedencia recibida no corresponde a la versión de dataset utilizada."
+        )
+    return provenance_model.model_dump(mode="json")
 
 
 def _parse_optional_uuid_str(value: Any) -> str | None:
@@ -298,6 +333,11 @@ async def run_scientific_algorithm(
         organization_id,
         requested_by,
     )
+    provenance = await _resolve_and_validate_training_provenance(
+        str(version_id),
+        organization_id,
+        config.get("dataset_id"),
+    )
     raw_data = parse_training_csv(file_bytes, checksum)
     train_data, val_data = split_training_validation(
         raw_data, split_ratio=TRAINING_SPLIT_RATIO
@@ -328,6 +368,49 @@ async def run_scientific_algorithm(
         code_version=os.getenv("APP_VERSION") or "dev",
         environment=settings.environment,
     ).model_dump(mode="json")
+    result["provenance"] = provenance
+    result["limitations"] = build_training_limitations(
+        provenance,
+        train_sample_count=result["baseline"]["train_sample_count"],
+        validation_sample_count=result["baseline"]["validation_sample_count"],
+    )
+    dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
+    raw_unit = config.get("unit") or result.get("unit") or "ug/L"
+    report_unit = (
+        raw_unit.strip() if isinstance(raw_unit, str) and raw_unit.strip() else "ug/L"
+    )
+    sources_list = [
+        str(src.get("source_name") or src["id"])
+        for src in provenance.get("sources") or []
+        if isinstance(src, dict) and (src.get("source_name") or src.get("id"))
+    ]
+    result["pilot_report"] = build_pilot_report(
+        method=build_pilot_report_method(
+            model=result["model"],
+            strategy=result["baseline"]["strategy"],
+            target_variable=result["baseline"]["target_variable"],
+            split_strategy="sequential",
+            split_ratio=TRAINING_SPLIT_RATIO,
+            configuration=result["reproducibility"]["configuration"],
+            code_version=result["reproducibility"]["code_version"],
+            environment=result["reproducibility"]["environment"],
+        ),
+        results=build_pilot_report_results(
+            prediction_value=result["prediction_value"],
+            predictions=result["predictions"],
+            mae=result["metrics"]["mae"],
+            rmse=result["metrics"]["rmse"],
+            train_sample_count=result["baseline"]["train_sample_count"],
+            validation_sample_count=result["baseline"]["validation_sample_count"],
+            unit=report_unit,
+        ),
+        limitations=list(result["limitations"]),
+        dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,
+        dataset_version_id=str(version_id),
+        model_version_id=str(model_version_id) if model_version_id else None,
+        manifest_checksum=str(provenance["manifest_checksum"]),
+        sources=sources_list,
+    )
     return result
 
 
@@ -519,8 +602,8 @@ def get_job_status_service(
     if "id" in response_job:
         response_job["job_id"] = response_job.pop("id")
     result = response_job.get("result")
-    if isinstance(result, dict):
-        response_job["traceability_evidence"] = result.get("traceability_evidence")
+    if isinstance(result, dict) and "traceability_evidence" in result:
+        response_job["traceability_evidence"] = result["traceability_evidence"]
     return response_job
 
 def get_model_artifact_access_service(
