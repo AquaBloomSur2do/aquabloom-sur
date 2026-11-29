@@ -3,6 +3,10 @@ import { Link, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
 import { executionsService } from '../services/executions';
+import {
+  buildPilotReportFilename,
+  buildPilotReportMarkdown,
+} from '../services/pilotReportMarkdown';
 import type {
   JobStatusResponse,
   PointPredictionItem,
@@ -74,7 +78,18 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'dataset_id',
   'model_artifact',
   'artifact_checksum',
+  'provenance',
+  'limitations',
+  'reproducibility',
+  'pilot_report',
 ]);
+
+const datasetOriginLabels = {
+  synthetic: 'Sintético',
+  real: 'No marcado como sintético por el manifiesto',
+  mixed: 'Mixto (sintético y no sintético)',
+  unknown: 'Desconocido',
+};
 
 function displayValue(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -104,6 +119,17 @@ function normalizeWarnings(warnings: string[] | undefined): string[] {
   return warnings
     .map((warning) => warning.trim())
     .filter((warning) => warning.length > 0);
+}
+
+function normalizeLimitations(
+  limitations: string[] | undefined
+): string[] {
+  if (!Array.isArray(limitations)) {
+    return [];
+  }
+  return limitations
+    .map((limitation) => limitation.trim())
+    .filter((limitation) => limitation.length > 0);
 }
 
 function formatPointValue(value: number | null | undefined): string {
@@ -136,6 +162,8 @@ function isStructuredTrainingResult(result: TrainingJobResult): boolean {
       result.version ||
       result.model_version_id ||
       result.dataset_version_id ||
+      result.provenance ||
+      result.limitations?.length ||
       normalizedWarnings.length > 0
   );
 }
@@ -249,6 +277,7 @@ export function ScientificJobDetail({
     };
 
     void loadJob(true);
+
     return () => {
       active = false;
       activeController.abort();
@@ -259,6 +288,8 @@ export function ScientificJobDetail({
   }, [jobId, pollIntervalMs]);
 
   const resolvedDatasetVersionId = job ? resolveDatasetVersionId(job) : null;
+  const processingRevision =
+    job?.result?.reproducibility?.processing_revision?.trim() || null;
 
   const extraResultEntries = job?.result
     ? Object.entries(job.result).filter(
@@ -376,6 +407,37 @@ export function ScientificJobDetail({
       : (job?.result?.status ??
         statusPresentation[job?.status ?? 'queued'].label);
 
+  const handleDownloadPilotReport = () => {
+    if (!job?.result?.pilot_report) return;
+    const markdown = buildPilotReportMarkdown(job, job.result.pilot_report);
+    if (!markdown) return;
+    const filename = buildPilotReportFilename(job);
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const createObjectURL =
+      typeof URL.createObjectURL === 'function' ? URL.createObjectURL : null;
+    const revokeObjectURL =
+      typeof URL.revokeObjectURL === 'function' ? URL.revokeObjectURL : null;
+
+    const anchor = document.createElement('a');
+    if (createObjectURL) {
+      const objectUrl = createObjectURL(blob);
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      if (revokeObjectURL) {
+        revokeObjectURL(objectUrl);
+      }
+      return;
+    }
+    anchor.href = `data:text/markdown;charset=utf-8,${encodeURIComponent(markdown)}`;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
   return (
     <div className="content-container">
       <header className="page-head">
@@ -408,6 +470,15 @@ export function ScientificJobDetail({
           )}
           <section className="card">
             <div className="card-head">
+              {job.result?.pilot_report && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleDownloadPilotReport}
+                >
+                  Descargar informe (.md)
+                </button>
+              )}
               <h2>Estado del experimento</h2>
               <span className={statusPresentation[job.status].className}>
                 <span aria-hidden="true">
@@ -588,6 +659,15 @@ export function ScientificJobDetail({
                       </div>
 
                       <div className="detail">
+                        <span>Revisión del procesamiento</span>
+                        {processingRevision ? (
+                          <span className="code-pill">{processingRevision}</span>
+                        ) : (
+                          <b>No informada</b>
+                        )}
+                      </div>
+
+                      <div className="detail">
                         <span>Estado del resultado</span>
                         <b>{resultStatusLabel}</b>
                       </div>
@@ -630,6 +710,130 @@ export function ScientificJobDetail({
                       <div className="detail detail-full">
                         <span>Condición experimental</span>
                         <b>{getExperimentalCondition(job.result)}</b>
+                      </div>
+
+                      <h3 className="detail-full">Procedencia de datos</h3>
+                      <div className="detail">
+                        <span>Origen declarado</span>
+                        <b>
+                          {job.result.provenance
+                            ? (datasetOriginLabels[
+                                job.result.provenance.origin
+                              ] ?? 'Desconocido')
+                            : 'No informado por la API'}
+                        </b>
+                      </div>
+                      <div className="detail">
+                        <span>Dataset de origen</span>
+                        <b>
+                          {job.result.provenance?.dataset_id ??
+                            'No informado por la API'}
+                        </b>
+                      </div>
+                      <div className="detail">
+                        <span>Versión del dataset</span>
+                        <b>
+                          {job.result.provenance?.version_number ??
+                            'No informada'}
+                          {job.result.provenance?.version_id
+                            ? ` (${job.result.provenance.version_id})`
+                            : ''}
+                        </b>
+                      </div>
+                      {job.result.provenance && (
+                        <>
+                          <div className="detail">
+                            <span>Checksum del manifiesto</span>
+                            <span className="code-pill">
+                              {job.result.provenance.manifest_checksum}
+                            </span>
+                          </div>
+                          {job.result.provenance.pilot_fixture &&
+                            (job.result.provenance.pilot_fixture.dataset_version ||
+                              job.result.provenance.pilot_fixture.scene_identifier ||
+                              typeof job.result.provenance.pilot_fixture.random_seed ===
+                                'number') && (
+                            <div className="detail detail-full">
+                              <span>Fixture piloto</span>
+                              <dl className="traceability-list">
+                                {job.result.provenance.pilot_fixture
+                                  .dataset_version && (
+                                  <div>
+                                    <dt>Versión fixture</dt>
+                                    <dd>
+                                      {
+                                        job.result.provenance.pilot_fixture
+                                          .dataset_version
+                                      }
+                                    </dd>
+                                  </div>
+                                )}
+                                {job.result.provenance.pilot_fixture
+                                  .scene_identifier && (
+                                  <div>
+                                    <dt>Escena piloto</dt>
+                                    <dd>
+                                      {
+                                        job.result.provenance.pilot_fixture
+                                          .scene_identifier
+                                      }
+                                    </dd>
+                                  </div>
+                                )}
+                                {typeof job.result.provenance.pilot_fixture
+                                  .random_seed === 'number' && (
+                                  <div>
+                                    <dt>Semilla aleatoria</dt>
+                                    <dd>
+                                      {
+                                        job.result.provenance.pilot_fixture
+                                          .random_seed
+                                      }
+                                    </dd>
+                                  </div>
+                                )}
+                              </dl>
+                            </div>
+                          )}
+                          <div className="detail detail-full">
+                            <span>Fuentes</span>
+                            {Array.isArray(job.result.provenance.sources) &&
+                            job.result.provenance.sources.length > 0 ? (
+                              <ul className="traceability-list">
+                                {job.result.provenance.sources.map((source) => (
+                                  <li key={source.id}>
+                                    {source.source_name ?? source.id}
+                                    {source.is_synthetic
+                                      ? ' — sintética'
+                                      : ' — no marcada como sintética'}
+                                    {source.is_experimental
+                                      ? ' — experimental'
+                                      : ''}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <b>No informadas por el manifiesto</b>
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                      <h3 className="detail-full">
+                        Limitaciones científicas
+                      </h3>
+                      <div className="detail detail-full">
+                        {normalizeLimitations(job.result.limitations).length ? (
+                          <ul className="traceability-list">
+                            {normalizeLimitations(job.result.limitations).map(
+                              (limitation) => (
+                                <li key={limitation}>{limitation}</li>
+                              )
+                            )}
+                          </ul>
+                        ) : (
+                          <b>No informadas por la API</b>
+                        )}
                       </div>
 
                       <div className="detail">
@@ -738,6 +942,7 @@ export function ScientificJobDetail({
                             item.station_code ??
                             item.station_name ??
                             `${item.latitude ?? 'na'}-${item.longitude ?? 'na'}-${index}`;
+
 
                           return (
                             <tr key={rowKey}>

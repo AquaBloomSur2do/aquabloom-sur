@@ -1,6 +1,8 @@
 import logging
+from typing import Annotated
 
 from fastapi import Depends, FastAPI
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -9,14 +11,15 @@ from starlette.requests import Request
 
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.auth import router as auth_router
-from apps.api.app.core.config import settings
+from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
-from apps.api.app.core.database import check_supabase_connection
 from apps.api.app.core.dependencies import require_permission
 from apps.api.app.core.handlers import (
     auth_exception_handler,
     global_exception_handler,
 )
+from apps.api.app.core.system import API_VERSION, SERVICE_NAME
+from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_catalog import (
     router as catalog_router,
 )
@@ -33,15 +36,21 @@ from apps.api.app.domains.internal.controller_internal import (
     router as internal_router,
 )
 from apps.api.app.domains.reports.controller_reports import router as reports_router
+from apps.api.app.domains.library.controller_library import (
+    router as library_router,
+)
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
 )
-from apps.satellite.app.domains.observations.controller_observations import (
-    router as observations_router,
-)
-from apps.satellite.app.domains.scenes.controller_scenes import (
-    router as scenes_router,
+from apps.api.app.gateway.health_gateway import (
+    DatabaseChecker,
+    GatewayHealthResponse,
+    HttpClientFactory,
+    check_pilot_dependencies,
+    get_database_health_checker,
+    get_health_http_client_factory,
+    get_health_settings,
 )
 from apps.scientific.app.domains.execution.controller_execution import (
     router as execution_router,
@@ -59,6 +68,10 @@ tags_metadata = [
     {"name": "Observations", "description": "Observaciones espectrales."},
     {"name": "Datasets", "description": "Versionado y manifiestos de datasets."},
     {"name": "Manifests", "description": "Trazabilidad y validación criptográfica."},
+    {
+        "name": "Library",
+        "description": "Módulo habilitable y versionado de recursos de biblioteca.",
+    },
 ]
 
 logger = logging.getLogger(__name__)
@@ -111,12 +124,17 @@ COMMON_RESPONSES = {
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
+    content = {
+        "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
+        "message": str(exc.detail),
+    }
+    error_code = (exc.headers or {}).get("X-Error-Code")
+    if error_code:
+        content["code"] = error_code
     return JSONResponse(
         status_code=exc.status_code,
-        content={
-            "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
-            "message": str(exc.detail),
-        },
+        content=content,
+        headers=exc.headers,
     )
 
 
@@ -127,7 +145,7 @@ async def validation_exception_handler(request, exc):
         content={
             "error": "Validation Error",
             "message": "Parámetros de entrada inválidos",
-            "details": exc.errors(),
+            "details": jsonable_encoder(exc.errors()),
         },
     )
 
@@ -136,14 +154,14 @@ app.add_exception_handler(AuthException, auth_exception_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 
 app.include_router(auth_router)
+app.include_router(system_router)
 app.include_router(gateway_router)
 app.include_router(executions_bridge_router)
 app.include_router(identity_router)
 app.include_router(catalog_router)
 app.include_router(ingestion_router)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
-app.include_router(scenes_router)
-app.include_router(observations_router, responses=COMMON_RESPONSES)
+app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
 app.include_router(reports_router)
 app.include_router(internal_router)
@@ -193,15 +211,32 @@ def read_root():
     return {"message": f"API inicializada en ambiente: {settings.environment}"}
 
 
-@app.get("/api/v1/health", tags=["System"])
-def health_check():
-    db_status = check_supabase_connection()
-    return {
-        "service": "AquaBloom Sur",
-        "version": "v1",
-        "status": "ok" if db_status["status"] == "ok" else "degraded",
-        "database": db_status,
-    }
+@app.get("/api/v1/health", response_model=GatewayHealthResponse, tags=["System"])
+async def health_check(
+    request: Request,
+    config: Annotated[Settings, Depends(get_health_settings)],
+    db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
+    http_client_factory: Annotated[
+        HttpClientFactory, Depends(get_health_http_client_factory)
+    ],
+) -> GatewayHealthResponse:
+    correlation_id = getattr(request.state, "correlation_id", None)
+    db_status, dependencies, unhealthy = await check_pilot_dependencies(
+        db_checker=db_checker,
+        satellite_url=config.satellite_service_url,
+        scientific_url=config.scientific_service_url,
+        correlation_id=correlation_id,
+        http_client_factory=http_client_factory,
+    )
+    return GatewayHealthResponse(
+        service=SERVICE_NAME,
+        version=API_VERSION,
+        commit=config.deployed_commit,
+        status="ok" if not unhealthy else "degraded",
+        database=db_status,
+        dependencies=dependencies,
+        unhealthy_dependencies=unhealthy,
+    )
 
 
 @app.get(
