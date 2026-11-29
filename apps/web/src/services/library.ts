@@ -29,13 +29,18 @@ export interface LibraryVersion {
 
 export interface LibraryResource {
   id: string;
-  owner_organization_id?: string;
+  owner_organization_id: string;
   title: string;
   resource_type: string;
-  lake_id?: string | null;
-  visibility?: 'private' | 'public';
-  created_at?: string;
-  version?: LibraryVersion | null;
+  lake_id: string | null;
+  visibility: 'private' | 'public';
+  created_at: string;
+  version: LibraryVersion | null;
+}
+
+export interface ListLibraryResourcesOptions {
+  lakeId?: string;
+  signal?: AbortSignal;
 }
 
 interface LakesPage {
@@ -115,64 +120,34 @@ export async function fetchActiveLibraryLakes(
     .map(({ id, name }) => ({ id, name }));
 }
 
-export async function fetchLibraryResources(
-  lakeId: string,
-  signal?: AbortSignal,
-): Promise<LibraryResource[]> {
-  const query = lakeId ? `?lake_id=${encodeURIComponent(lakeId)}` : '';
-  const payload = await apiClient.get<unknown>(`library/resources${query}`, {
-    signal,
-  });
-  const rows = Array.isArray(payload)
-    ? payload
-    : isRecord(payload) && Array.isArray(payload.items)
-      ? payload.items
-      : isRecord(payload) && Array.isArray(payload.data)
-        ? payload.data
-        : null;
-
-  if (rows === null) {
-    throw new Error('La respuesta de recursos de Biblioteca no tiene un formato válido.');
-  }
-
-  return rows.map((value, index) => {
-    if (
-      !isRecord(value) ||
-      typeof value.id !== 'string' ||
-      typeof value.title !== 'string' ||
-      typeof value.resource_type !== 'string'
-    ) {
-      throw new Error(
-        `El recurso ${index + 1} no contiene los campos requeridos de Biblioteca.`,
-      );
-    }
-
-    return {
-      id: value.id,
-      title: value.title,
-      resource_type: value.resource_type,
-    };
-  });
-}
-
 export async function listLibraryResources(
-  signal?: AbortSignal
+  options?: AbortSignal | ListLibraryResourcesOptions,
 ): Promise<LibraryResource[]> {
+  const resolvedOptions: ListLibraryResourcesOptions =
+    options instanceof AbortSignal ? { signal: options } : (options ?? {});
+  const { lakeId, signal } = resolvedOptions;
+
   const organizationId = await getActiveOrganizationId(signal);
   if (!organizationId) {
     throw new Error('No se pudo determinar la organización activa.');
   }
 
-  return apiClient.get<LibraryResource[]>('library/resources', {
+  const resources = await apiClient.get<LibraryResource[]>('library/resources', {
     signal,
     headers: { 'X-Organization-ID': organizationId },
   });
+
+  if (!lakeId) {
+    return resources;
+  }
+
+  return resources.filter((resource) => resource.lake_id === lakeId);
 }
 
 export async function getLibraryResource(
   resourceId: string,
   signal?: AbortSignal
 ): Promise<LibraryResource | null> {
-  const resources = await listLibraryResources(signal);
+  const resources = await listLibraryResources({ signal });
   return resources.find((resource) => resource.id === resourceId) ?? null;
 }
