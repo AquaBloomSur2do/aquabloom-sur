@@ -170,6 +170,9 @@ def create_library_resource_service(
 ) -> LibraryResourceCreated:
     creator_id = _parse_user_id(user_id)
     _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
+    _validate_membership(
+        client, creator_id, organization_id, RESOURCE_CREATE_ROLES
+    )
 
     params = {
         "p_owner_organization_id": str(organization_id),
@@ -229,6 +232,9 @@ def create_library_resource_version_service(
 ) -> LibraryResourceVersionDetails:
     creator_id = _parse_user_id(user_id)
     _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
+    _validate_membership(
+        client, creator_id, organization_id, RESOURCE_CREATE_ROLES
+    )
 
     params = {
         "p_resource_id": str(resource_id),
