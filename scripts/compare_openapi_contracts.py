@@ -2,7 +2,7 @@
 
 Detecta cambios incompatibles (breaking changes) entre una especificación
 OpenAPI base (`baseline`) y una revisión candidata (`candidate`), permitiendo
-únicamente evolución aditiva compatible hacia atrás.
+únicamente evolución aditiva compatible hacia atrás (reglas de S3-13).
 
 Uso por CLI:
     python scripts/compare_openapi_contracts.py baseline.json candidate.json
@@ -22,6 +22,7 @@ from typing import Any
 HTTP_METHODS: frozenset[str] = frozenset(
     {"get", "post", "put", "patch", "delete", "options", "head", "trace"}
 )
+RefVisitKey = tuple[str | None, str | None, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,138 +34,199 @@ class ContractBreakingChange:
     message: str
 
 
+def _resolve_json_pointer(
+    ref: str,
+    root_spec: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Resuelve un puntero JSON interno `#/...` sobre la raíz OpenAPI."""
+    if not ref.startswith("#/"):
+        return None
+    target: Any = root_spec
+    for part in ref[2:].split("/"):
+        unescaped = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(target, dict) and unescaped in target:
+            target = target[unescaped]
+        else:
+            return None
+    return target if isinstance(target, dict) else None
+
+
+def _is_null_only_schema(schema: dict[str, Any]) -> bool:
+    """Indica si un esquema representa exclusivamente el tipo `null`."""
+    return schema.get("type") == "null" and not any(
+        key in schema for key in ("properties", "required", "items", "enum")
+    )
+
+
+def _merge_schema_fields(
+    target: dict[str, Any],
+    source: dict[str, Any],
+    *,
+    include_required: bool = True,
+) -> None:
+    """Combina `properties`, `required`, `enum`, `items` y `type` en `target`."""
+    src_props = source.get("properties")
+    if isinstance(src_props, dict):
+        merged_props = dict(target.get("properties") or {})
+        merged_props.update(src_props)
+        target["properties"] = merged_props
+
+    if include_required:
+        src_required = source.get("required")
+        if isinstance(src_required, list):
+            merged_required = list(target.get("required") or [])
+            for item in src_required:
+                if isinstance(item, str) and item not in merged_required:
+                    merged_required.append(item)
+            target["required"] = merged_required
+
+    if "items" not in target and isinstance(source.get("items"), dict):
+        target["items"] = source["items"]
+    if "enum" not in target and isinstance(source.get("enum"), list):
+        target["enum"] = list(source["enum"])
+    if "type" not in target and "type" in source:
+        target["type"] = source["type"]
+
+
+def _merge_union_variants(
+    merged: dict[str, Any],
+    variants: list[Any],
+    root_spec: dict[str, Any],
+    seen_refs: frozenset[str],
+) -> None:
+    """Integra propiedades y campos requeridos comunes de `anyOf` / `oneOf`."""
+    resolved_variants = [
+        _resolve_schema(variant, root_spec, seen_refs)[0]
+        for variant in variants
+    ]
+    non_null = [
+        variant
+        for variant in resolved_variants
+        if variant and not _is_null_only_schema(variant)
+    ]
+    if len(non_null) == 1:
+        _merge_schema_fields(merged, non_null[0], include_required=True)
+        return
+    if len(non_null) <= 1:
+        return
+
+    for variant in non_null:
+        _merge_schema_fields(merged, variant, include_required=False)
+    required_sets = [
+        {item for item in variant.get("required", []) if isinstance(item, str)}
+        for variant in non_null
+        if isinstance(variant.get("properties"), dict)
+        or isinstance(variant.get("required"), list)
+    ]
+    if required_sets:
+        existing = list(merged.get("required") or [])
+        for item in sorted(set.intersection(*required_sets)):
+            if item not in existing:
+                existing.append(item)
+        if existing:
+            merged["required"] = existing
+
+
 def _resolve_schema(
     schema: Any,
     root_spec: dict[str, Any],
-    seen_refs: set[str] | None = None,
+    seen_refs: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], str | None]:
-    """Resuelve referencias internas `#/...` y combina `allOf` evitando ciclos."""
+    """Resuelve `$ref` internos y combina `allOf` / `anyOf` / `oneOf` sin ciclos."""
     if not isinstance(schema, dict):
         return {}, None
 
-    visited = seen_refs if seen_refs is not None else set()
     ref = schema.get("$ref")
     if isinstance(ref, str) and ref.startswith("#/"):
-        if ref in visited:
+        if ref in seen_refs:
             return {}, ref
-
-        target: Any = root_spec
-        for part in ref[2:].split("/"):
-            unescaped = part.replace("~1", "/").replace("~0", "~")
-            if isinstance(target, dict) and unescaped in target:
-                target = target[unescaped]
-            else:
-                return {}, ref
-
-        if not isinstance(target, dict):
+        target = _resolve_json_pointer(ref, root_spec)
+        if target is None:
             return {}, ref
-
-        resolved, _ = _resolve_schema(target, root_spec, visited | {ref})
+        resolved, _ = _resolve_schema(target, root_spec, seen_refs | {ref})
         return resolved, ref
+
+    merged: dict[str, Any] = dict(schema)
 
     all_of = schema.get("allOf")
     if isinstance(all_of, list):
-        merged: dict[str, Any] = {
-            key: value for key, value in schema.items() if key != "allOf"
-        }
-        merged_props: dict[str, Any] = dict(merged.get("properties") or {})
-        merged_required: list[str] = list(merged.get("required") or [])
+        merged.pop("allOf", None)
         for part_schema in all_of:
-            resolved_part, _ = _resolve_schema(part_schema, root_spec, visited)
-            if isinstance(resolved_part.get("properties"), dict):
-                merged_props.update(resolved_part["properties"])
-            if isinstance(resolved_part.get("required"), list):
-                for req in resolved_part["required"]:
-                    if isinstance(req, str) and req not in merged_required:
-                        merged_required.append(req)
-            if "type" not in merged and "type" in resolved_part:
-                merged["type"] = resolved_part["type"]
-        if merged_props:
-            merged["properties"] = merged_props
-        if merged_required:
-            merged["required"] = merged_required
-        return merged, None
+            resolved_part, _ = _resolve_schema(part_schema, root_spec, seen_refs)
+            _merge_schema_fields(merged, resolved_part, include_required=True)
 
-    return schema, None
+    for combinator in ("anyOf", "oneOf"):
+        variants = schema.get(combinator)
+        if isinstance(variants, list):
+            _merge_union_variants(merged, variants, root_spec, seen_refs)
+
+    return merged, None
 
 
 def _extract_type_signature(
     schema: dict[str, Any],
     root_spec: dict[str, Any],
+    seen_refs: frozenset[str] = frozenset(),
 ) -> frozenset[str] | None:
     """Normaliza el tipo OpenAPI 3.0/3.1 a un conjunto comparable."""
-    resolved, _ = _resolve_schema(schema, root_spec)
-    if not resolved:
+    if not isinstance(schema, dict):
         return None
 
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/"):
+        if ref in seen_refs:
+            return None
+        target = _resolve_json_pointer(ref, root_spec)
+        if target is None:
+            return None
+        return _extract_type_signature(target, root_spec, seen_refs | {ref})
+
     types: set[str] = set()
-    raw_type = resolved.get("type")
+    raw_type = schema.get("type")
     if isinstance(raw_type, str):
         types.add(raw_type)
     elif isinstance(raw_type, list):
         types.update(item for item in raw_type if isinstance(item, str))
 
-    if resolved.get("nullable") is True:
+    if schema.get("nullable") is True:
         types.add("null")
 
-    for combinator in ("anyOf", "oneOf"):
-        variants = resolved.get(combinator)
+    for combinator in ("anyOf", "oneOf", "allOf"):
+        variants = schema.get(combinator)
         if isinstance(variants, list):
             for variant in variants:
-                sub_types = _extract_type_signature(variant, root_spec)
+                sub_types = _extract_type_signature(
+                    variant, root_spec, seen_refs
+                )
                 if sub_types:
                     types.update(sub_types)
 
     return frozenset(types) if types else None
 
 
-def _compare_schemas(
-    baseline_schema: dict[str, Any],
-    candidate_schema: dict[str, Any],
+def _compare_enum_and_required(
+    base_resolved: dict[str, Any],
+    cand_resolved: dict[str, Any],
     *,
-    baseline_root: dict[str, Any],
-    candidate_root: dict[str, Any],
     location: str,
     context: str,
     changes: list[ContractBreakingChange],
-    visited_refs: set[tuple[str | None, str | None, str]],
 ) -> None:
-    """Compara recursivamente dos esquemas OpenAPI detectando rupturas."""
-    base_resolved, base_ref = _resolve_schema(baseline_schema, baseline_root)
-    cand_resolved, cand_ref = _resolve_schema(candidate_schema, candidate_root)
-
-    ref_key = (base_ref, cand_ref, context)
-    if (base_ref is not None or cand_ref is not None) and ref_key in visited_refs:
-        return
-    if base_ref is not None or cand_ref is not None:
-        visited_refs = visited_refs | {ref_key}
-
-    base_types = _extract_type_signature(base_resolved, baseline_root)
-    cand_types = _extract_type_signature(cand_resolved, candidate_root)
-    if base_types is not None and cand_types is not None and base_types != cand_types:
-        changes.append(
-            ContractBreakingChange(
-                code="PROPERTY_TYPE_CHANGED",
-                location=location,
-                message=(
-                    f"El tipo cambió de {sorted(base_types)} a {sorted(cand_types)}."
-                ),
-            )
-        )
-        return
-
+    """Compara valores permitidos de `enum` y campos de `required`."""
     base_enum = base_resolved.get("enum")
     cand_enum = cand_resolved.get("enum")
     if isinstance(base_enum, list) and isinstance(cand_enum, list):
-        removed_values = [value for value in base_enum if value not in cand_enum]
-        for value in removed_values:
-            changes.append(
-                ContractBreakingChange(
-                    code="ENUM_VALUE_REMOVED",
-                    location=location,
-                    message=f"Se eliminó el valor permitido {value!r} del enum.",
+        for value in base_enum:
+            if value not in cand_enum:
+                changes.append(
+                    ContractBreakingChange(
+                        code="ENUM_VALUE_REMOVED",
+                        location=location,
+                        message=(
+                            f"Se eliminó el valor permitido {value!r} del enum."
+                        ),
+                    )
                 )
-            )
 
     base_required = {
         item for item in base_resolved.get("required", []) if isinstance(item, str)
@@ -172,11 +234,6 @@ def _compare_schemas(
     cand_required = {
         item for item in cand_resolved.get("required", []) if isinstance(item, str)
     }
-
-    base_props = base_resolved.get("properties")
-    cand_props = cand_resolved.get("properties")
-    base_props_dict = base_props if isinstance(base_props, dict) else {}
-    cand_props_dict = cand_props if isinstance(cand_props, dict) else {}
 
     for field_name in sorted(base_required - cand_required):
         changes.append(
@@ -203,6 +260,62 @@ def _compare_schemas(
                 )
             )
 
+
+def _compare_schemas(
+    baseline_schema: dict[str, Any],
+    candidate_schema: dict[str, Any],
+    *,
+    baseline_root: dict[str, Any],
+    candidate_root: dict[str, Any],
+    location: str,
+    context: str,
+    changes: list[ContractBreakingChange],
+    visited_refs: frozenset[RefVisitKey] = frozenset(),
+) -> None:
+    """Compara recursivamente dos esquemas OpenAPI sin corte temprano."""
+    base_resolved, base_ref = _resolve_schema(baseline_schema, baseline_root)
+    cand_resolved, cand_ref = _resolve_schema(candidate_schema, candidate_root)
+
+    ref_key: RefVisitKey = (base_ref, cand_ref, context)
+    if (base_ref is not None or cand_ref is not None) and ref_key in visited_refs:
+        return
+    next_visited = (
+        visited_refs | {ref_key}
+        if (base_ref is not None or cand_ref is not None)
+        else visited_refs
+    )
+
+    base_types = _extract_type_signature(baseline_schema, baseline_root)
+    cand_types = _extract_type_signature(candidate_schema, candidate_root)
+    if (
+        base_types is not None
+        and cand_types is not None
+        and base_types != cand_types
+    ):
+        changes.append(
+            ContractBreakingChange(
+                code="PROPERTY_TYPE_CHANGED",
+                location=location,
+                message=(
+                    f"El tipo cambió de {sorted(base_types)} "
+                    f"a {sorted(cand_types)}."
+                ),
+            )
+        )
+
+    _compare_enum_and_required(
+        base_resolved,
+        cand_resolved,
+        location=location,
+        context=context,
+        changes=changes,
+    )
+
+    base_props = base_resolved.get("properties")
+    cand_props = cand_resolved.get("properties")
+    base_props_dict = base_props if isinstance(base_props, dict) else {}
+    cand_props_dict = cand_props if isinstance(cand_props, dict) else {}
+
     for prop_name in sorted(base_props_dict):
         prop_location = f"{location}.properties.{prop_name}"
         if prop_name not in cand_props_dict:
@@ -225,7 +338,7 @@ def _compare_schemas(
             location=prop_location,
             context=context,
             changes=changes,
-            visited_refs=visited_refs,
+            visited_refs=next_visited,
         )
 
     base_items = base_resolved.get("items")
@@ -239,7 +352,7 @@ def _compare_schemas(
             location=f"{location}.items",
             context=context,
             changes=changes,
-            visited_refs=visited_refs,
+            visited_refs=next_visited,
         )
 
 
@@ -273,6 +386,7 @@ def _compare_parameters(
     candidate_root: dict[str, Any],
     operation_loc: str,
     changes: list[ContractBreakingChange],
+    visited_refs: frozenset[RefVisitKey] = frozenset(),
 ) -> None:
     base_params = _collect_parameters(
         baseline_path_item, baseline_operation, baseline_root
@@ -322,7 +436,7 @@ def _compare_parameters(
                 location=f"{param_loc}.schema",
                 context="request",
                 changes=changes,
-                visited_refs=set(),
+                visited_refs=visited_refs,
             )
 
     for key in sorted(cand_params.keys() - base_params.keys()):
@@ -349,10 +463,13 @@ def _compare_content_schemas(
     location: str,
     context: str,
     changes: list[ContractBreakingChange],
+    visited_refs: frozenset[RefVisitKey] = frozenset(),
 ) -> None:
     if not isinstance(baseline_content, dict):
         return
-    cand_content_dict = candidate_content if isinstance(candidate_content, dict) else {}
+    cand_content_dict = (
+        candidate_content if isinstance(candidate_content, dict) else {}
+    )
 
     for media_type in sorted(baseline_content):
         media_loc = f"{location}.content[{media_type}]"
@@ -385,7 +502,121 @@ def _compare_content_schemas(
                 location=f"{media_loc}.schema",
                 context=context,
                 changes=changes,
-                visited_refs=set(),
+                visited_refs=visited_refs,
+            )
+
+
+def _compare_request_body(
+    base_op: dict[str, Any],
+    cand_op: dict[str, Any],
+    *,
+    baseline_root: dict[str, Any],
+    candidate_root: dict[str, Any],
+    op_loc: str,
+    changes: list[ContractBreakingChange],
+    visited_refs: frozenset[RefVisitKey] = frozenset(),
+) -> None:
+    raw_base_rb = base_op.get("requestBody")
+    raw_cand_rb = cand_op.get("requestBody")
+    base_rb = (
+        _resolve_schema(raw_base_rb, baseline_root)[0]
+        if isinstance(raw_base_rb, dict)
+        else None
+    )
+    cand_rb = (
+        _resolve_schema(raw_cand_rb, candidate_root)[0]
+        if isinstance(raw_cand_rb, dict)
+        else None
+    )
+
+    if base_rb:
+        if not cand_rb:
+            changes.append(
+                ContractBreakingChange(
+                    code="REQUEST_BODY_REMOVED",
+                    location=f"{op_loc}.requestBody",
+                    message=f"Se eliminó el requestBody en '{op_loc}'.",
+                )
+            )
+            return
+
+        if not base_rb.get("required") and cand_rb.get("required"):
+            changes.append(
+                ContractBreakingChange(
+                    code="REQUEST_BODY_MADE_REQUIRED",
+                    location=f"{op_loc}.requestBody",
+                    message=(
+                        f"El requestBody de '{op_loc}' pasó a ser obligatorio."
+                    ),
+                )
+            )
+        _compare_content_schemas(
+            base_rb.get("content"),
+            cand_rb.get("content"),
+            baseline_root=baseline_root,
+            candidate_root=candidate_root,
+            location=f"{op_loc}.requestBody",
+            context="request",
+            changes=changes,
+            visited_refs=visited_refs,
+        )
+    elif cand_rb and cand_rb.get("required"):
+        changes.append(
+            ContractBreakingChange(
+                code="REQUEST_BODY_MADE_REQUIRED",
+                location=f"{op_loc}.requestBody",
+                message=f"Se agregó un requestBody obligatorio en '{op_loc}'.",
+            )
+        )
+
+
+def _compare_responses(
+    base_op: dict[str, Any],
+    cand_op: dict[str, Any],
+    *,
+    baseline_root: dict[str, Any],
+    candidate_root: dict[str, Any],
+    op_loc: str,
+    changes: list[ContractBreakingChange],
+    visited_refs: frozenset[RefVisitKey] = frozenset(),
+) -> None:
+    base_responses = base_op.get("responses", {})
+    cand_responses = cand_op.get("responses", {})
+    if not isinstance(base_responses, dict):
+        return
+    cand_resp_dict = cand_responses if isinstance(cand_responses, dict) else {}
+
+    for status_code in sorted(base_responses):
+        resp_loc = f"{op_loc}.responses.{status_code}"
+        if status_code not in cand_resp_dict:
+            changes.append(
+                ContractBreakingChange(
+                    code="RESPONSE_STATUS_REMOVED",
+                    location=resp_loc,
+                    message=(
+                        f"Se eliminó el código de respuesta "
+                        f"'{status_code}' en '{op_loc}'."
+                    ),
+                )
+            )
+            continue
+
+        base_resp, _ = _resolve_schema(
+            base_responses[status_code], baseline_root
+        )
+        cand_resp, _ = _resolve_schema(
+            cand_resp_dict[status_code], candidate_root
+        )
+        if base_resp and cand_resp:
+            _compare_content_schemas(
+                base_resp.get("content"),
+                cand_resp.get("content"),
+                baseline_root=baseline_root,
+                candidate_root=candidate_root,
+                location=resp_loc,
+                context="response",
+                changes=changes,
+                visited_refs=visited_refs,
             )
 
 
@@ -420,7 +651,6 @@ def _compare_component_schemas(
             location=schema_loc,
             context="component",
             changes=changes,
-            visited_refs=set(),
         )
 
 
@@ -446,9 +676,9 @@ def _compare_paths(
             )
             continue
 
-        base_path_item = base_paths[path]
-        cand_path_item = cand_paths_dict[path]
-        if not isinstance(base_path_item, dict) or not isinstance(cand_path_item, dict):
+        base_path_item, _ = _resolve_schema(base_paths[path], baseline)
+        cand_path_item, _ = _resolve_schema(cand_paths_dict[path], candidate)
+        if not base_path_item or not cand_path_item:
             continue
 
         base_methods = {
@@ -490,85 +720,22 @@ def _compare_paths(
                 operation_loc=op_loc,
                 changes=changes,
             )
-
-            base_req_body = base_op.get("requestBody")
-            cand_req_body = cand_op.get("requestBody")
-            if isinstance(base_req_body, dict):
-                if not isinstance(cand_req_body, dict):
-                    changes.append(
-                        ContractBreakingChange(
-                            code="REQUEST_BODY_REMOVED",
-                            location=f"{op_loc}.requestBody",
-                            message=f"Se eliminó el requestBody en '{op_loc}'.",
-                        )
-                    )
-                else:
-                    if not base_req_body.get("required") and cand_req_body.get(
-                        "required"
-                    ):
-                        changes.append(
-                            ContractBreakingChange(
-                                code="REQUEST_BODY_MADE_REQUIRED",
-                                location=f"{op_loc}.requestBody",
-                                message=(
-                                    f"El requestBody de '{op_loc}' pasó a ser "
-                                    "obligatorio."
-                                ),
-                            )
-                        )
-                    _compare_content_schemas(
-                        base_req_body.get("content"),
-                        cand_req_body.get("content"),
-                        baseline_root=baseline,
-                        candidate_root=candidate,
-                        location=f"{op_loc}.requestBody",
-                        context="request",
-                        changes=changes,
-                    )
-            elif isinstance(cand_req_body, dict) and cand_req_body.get("required"):
-                changes.append(
-                    ContractBreakingChange(
-                        code="REQUEST_BODY_MADE_REQUIRED",
-                        location=f"{op_loc}.requestBody",
-                        message=(
-                            f"Se agregó un requestBody obligatorio en '{op_loc}'."
-                        ),
-                    )
-                )
-
-            base_responses = base_op.get("responses", {})
-            cand_responses = cand_op.get("responses", {})
-            if isinstance(base_responses, dict):
-                cand_resp_dict = (
-                    cand_responses if isinstance(cand_responses, dict) else {}
-                )
-                for status_code in sorted(base_responses):
-                    resp_loc = f"{op_loc}.responses.{status_code}"
-                    if status_code not in cand_resp_dict:
-                        changes.append(
-                            ContractBreakingChange(
-                                code="RESPONSE_STATUS_REMOVED",
-                                location=resp_loc,
-                                message=(
-                                    f"Se eliminó el código de respuesta "
-                                    f"'{status_code}' en '{op_loc}'."
-                                ),
-                            )
-                        )
-                        continue
-
-                    base_resp = base_responses[status_code]
-                    cand_resp = cand_resp_dict[status_code]
-                    if isinstance(base_resp, dict) and isinstance(cand_resp, dict):
-                        _compare_content_schemas(
-                            base_resp.get("content"),
-                            cand_resp.get("content"),
-                            baseline_root=baseline,
-                            candidate_root=candidate,
-                            location=resp_loc,
-                            context="response",
-                            changes=changes,
-                        )
+            _compare_request_body(
+                base_op,
+                cand_op,
+                baseline_root=baseline,
+                candidate_root=candidate,
+                op_loc=op_loc,
+                changes=changes,
+            )
+            _compare_responses(
+                base_op,
+                cand_op,
+                baseline_root=baseline,
+                candidate_root=candidate,
+                op_loc=op_loc,
+                changes=changes,
+            )
 
 
 def compare_openapi_contracts(
@@ -577,7 +744,9 @@ def compare_openapi_contracts(
 ) -> list[ContractBreakingChange]:
     """Compara dos especificaciones OpenAPI y devuelve los cambios incompatibles."""
     if not isinstance(baseline, dict) or not isinstance(candidate, dict):
-        raise TypeError("baseline y candidate deben ser diccionarios OpenAPI válidos.")
+        raise TypeError(
+            "baseline y candidate deben ser diccionarios OpenAPI válidos."
+        )
 
     changes: list[ContractBreakingChange] = []
     _compare_paths(baseline, candidate, changes)
@@ -601,14 +770,22 @@ def load_openapi_file(path: Path) -> dict[str, Any]:
             import yaml
         except ImportError as exc:
             raise RuntimeError(
-                "Se requiere PyYAML para leer archivos .yaml/.yml; usa formato .json."
+                "Se requiere PyYAML para leer archivos .yaml/.yml; "
+                "usa formato .json."
             ) from exc
-        loaded = yaml.safe_load(raw_text)
+        try:
+            loaded = yaml.safe_load(raw_text)
+        except yaml.YAMLError as exc:
+            raise ValueError(
+                f"El archivo YAML '{path}' tiene formato inválido: {exc}"
+            ) from exc
     else:
         loaded = json.loads(raw_text)
 
     if not isinstance(loaded, dict):
-        raise TypeError(f"El archivo '{path}' no contiene un objeto OpenAPI válido.")
+        raise TypeError(
+            f"El archivo '{path}' no contiene un objeto OpenAPI válido."
+        )
     return loaded
 
 
@@ -658,11 +835,13 @@ def main(argv: list[str] | None = None) -> int:
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     elif not breaking_changes:
-        print("OK: Sin cambios incompatibles detectados entre revisiones OpenAPI.")
+        print(
+            "OK: Sin cambios incompatibles detectados entre revisiones OpenAPI."
+        )
     else:
         print(
-            f"ERROR: Se detectaron {len(breaking_changes)} cambios incompatibles "
-            "en el contrato OpenAPI:"
+            f"ERROR: Se detectaron {len(breaking_changes)} cambios "
+            "incompatibles en el contrato OpenAPI:"
         )
         for item in breaking_changes:
             print(f" - [{item.code}] {item.location}: {item.message}")
@@ -672,5 +851,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
