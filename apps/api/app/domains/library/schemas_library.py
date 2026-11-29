@@ -132,7 +132,7 @@ class LibraryAttribution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     author: LibraryAuthor
-    license: LibraryLicense | None = None
+    license: LibraryLicense | None
     version: str = Field(..., max_length=64)
     source: LibrarySource
 
