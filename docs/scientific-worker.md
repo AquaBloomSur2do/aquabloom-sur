@@ -36,6 +36,12 @@ docker compose -f compose.yaml -f compose.staging.yaml logs -f scientific-worker
 El gateway de la API también reenvía las solicitudes `/api/v1/satellite/*` al
 servicio Satellite, de acuerdo con `SATELLITE_SERVICE_URL`.
 
+Para el procedimiento de detención controlada, reinicio y comprobación de
+reposo antes de intervenir, consulta el [ensayo de reinicio del worker en
+staging](./reinicio-controlado-worker-staging.md). El worker registra cada
+tarea retirada antes de procesarla; la finalización correspondiente se
+identifica por `task_id` en los logs.
+
 ## Carácter temporal
 
 `compose.yaml` usa `redis:7-alpine` sin configurar explícitamente opciones RDB
