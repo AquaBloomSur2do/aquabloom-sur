@@ -375,6 +375,10 @@ async def run_scientific_algorithm(
         validation_sample_count=result["baseline"]["validation_sample_count"],
     )
     dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
+    raw_unit = config.get("unit") or result.get("unit") or "ug/L"
+    report_unit = (
+        raw_unit.strip() if isinstance(raw_unit, str) and raw_unit.strip() else "ug/L"
+    )
     sources_list = [
         str(src.get("source_name") or src["id"])
         for src in provenance.get("sources") or []
@@ -398,6 +402,7 @@ async def run_scientific_algorithm(
             rmse=result["metrics"]["rmse"],
             train_sample_count=result["baseline"]["train_sample_count"],
             validation_sample_count=result["baseline"]["validation_sample_count"],
+            unit=report_unit,
         ),
         limitations=list(result["limitations"]),
         dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,

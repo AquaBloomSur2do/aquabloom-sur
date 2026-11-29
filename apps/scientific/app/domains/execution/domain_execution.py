@@ -499,11 +499,14 @@ def build_pilot_report_results(
     rmse: float,
     train_sample_count: int,
     validation_sample_count: int,
+    unit: str = "ug/L",
 ) -> PilotReportResults:
-    """Construye la sección results del informe piloto (S3-09)."""
+    """Construye la sección results del informe piloto (S3-09 / S3-57)."""
+    normalized_unit = unit.strip() if isinstance(unit, str) and unit.strip() else "ug/L"
     return PilotReportResults(
         prediction_value=prediction_value,
         predictions=predictions,
+        unit=normalized_unit,
         metrics=TrainingMetrics(mae=mae, rmse=rmse),
         train_sample_count=train_sample_count,
         validation_sample_count=validation_sample_count,

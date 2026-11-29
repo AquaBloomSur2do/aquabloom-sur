@@ -3,6 +3,10 @@ import { Link, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
 import { executionsService } from '../services/executions';
+import {
+  buildPilotReportFilename,
+  buildPilotReportMarkdown,
+} from '../services/pilotReportMarkdown';
 import type {
   JobStatusResponse,
   PointPredictionItem,
@@ -337,6 +341,7 @@ export function ScientificJobDetail({
     };
 
     void loadJob(true);
+
     return () => {
       active = false;
       activeController.abort();
@@ -470,6 +475,37 @@ export function ScientificJobDetail({
       : (job?.result?.status ??
         statusPresentation[job?.status ?? 'queued'].label);
 
+  const handleDownloadPilotReport = () => {
+    if (!job?.result?.pilot_report) return;
+    const markdown = buildPilotReportMarkdown(job, job.result.pilot_report);
+    if (!markdown) return;
+    const filename = buildPilotReportFilename(job);
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const createObjectURL =
+      typeof URL.createObjectURL === 'function' ? URL.createObjectURL : null;
+    const revokeObjectURL =
+      typeof URL.revokeObjectURL === 'function' ? URL.revokeObjectURL : null;
+
+    const anchor = document.createElement('a');
+    if (createObjectURL) {
+      const objectUrl = createObjectURL(blob);
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      if (revokeObjectURL) {
+        revokeObjectURL(objectUrl);
+      }
+      return;
+    }
+    anchor.href = `data:text/markdown;charset=utf-8,${encodeURIComponent(markdown)}`;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
   return (
     <div className="content-container">
       <header className="page-head">
@@ -502,6 +538,15 @@ export function ScientificJobDetail({
           )}
           <section className="card">
             <div className="card-head">
+              {job.result?.pilot_report && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleDownloadPilotReport}
+                >
+                  Descargar informe (.md)
+                </button>
+              )}
               <h2>Estado del experimento</h2>
               <span className={statusPresentation[job.status].className}>
                 <span aria-hidden="true">
@@ -1038,6 +1083,7 @@ export function ScientificJobDetail({
                             item.station_code ??
                             item.station_name ??
                             `${item.latitude ?? 'na'}-${item.longitude ?? 'na'}-${index}`;
+
 
                           return (
                             <tr key={rowKey}>
