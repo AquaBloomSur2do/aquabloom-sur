@@ -11,7 +11,7 @@ observations from a date remain in the same partition.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from math import ceil, isfinite
 from typing import Literal
 
@@ -28,7 +28,7 @@ class DateEvaluationPartition:
 def _parse_acquisition_date(value: object, row_number: int) -> date:
     if isinstance(value, datetime):
         if value.tzinfo is not None:
-            return value.astimezone(timezone.utc).date()
+            return value.astimezone(UTC).date()
         return value.date()
     if isinstance(value, date):
         return value
@@ -38,9 +38,9 @@ def _parse_acquisition_date(value: object, row_number: int) -> date:
             return date.fromisoformat(normalized)
         except ValueError:
             try:
-                timestamp = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
+                timestamp = datetime.fromisoformat(normalized)
                 if timestamp.tzinfo is not None:
-                    return timestamp.astimezone(timezone.utc).date()
+                    return timestamp.astimezone(UTC).date()
                 return timestamp.date()
             except ValueError as exc:
                 raise ValueError(
