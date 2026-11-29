@@ -1,4 +1,5 @@
 import logging
+from typing import Annotated
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -9,9 +10,8 @@ from starlette.requests import Request
 
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.auth import router as auth_router
-from apps.api.app.core.config import settings
+from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
-from apps.api.app.core.database import check_supabase_connection
 from apps.api.app.core.dependencies import require_permission
 from apps.api.app.core.handlers import (
     auth_exception_handler,
@@ -37,8 +37,13 @@ from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
 )
 from apps.api.app.gateway.health_gateway import (
+    DatabaseChecker,
     GatewayHealthResponse,
+    HttpClientFactory,
     check_pilot_dependencies,
+    get_database_health_checker,
+    get_health_http_client_factory,
+    get_health_settings,
 )
 from apps.satellite.app.domains.observations.controller_observations import (
     router as observations_router,
@@ -196,13 +201,21 @@ def read_root():
 
 
 @app.get("/api/v1/health", response_model=GatewayHealthResponse, tags=["System"])
-async def health_check(request: Request) -> GatewayHealthResponse:
+async def health_check(
+    request: Request,
+    config: Annotated[Settings, Depends(get_health_settings)],
+    db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
+    http_client_factory: Annotated[
+        HttpClientFactory, Depends(get_health_http_client_factory)
+    ],
+) -> GatewayHealthResponse:
     correlation_id = getattr(request.state, "correlation_id", None)
     db_status, dependencies, unhealthy = await check_pilot_dependencies(
-        db_checker=check_supabase_connection,
-        satellite_url=settings.satellite_service_url,
-        scientific_url=settings.scientific_service_url,
+        db_checker=db_checker,
+        satellite_url=config.satellite_service_url,
+        scientific_url=config.scientific_service_url,
         correlation_id=correlation_id,
+        http_client_factory=http_client_factory,
     )
     return GatewayHealthResponse(
         service="AquaBloom Sur",
@@ -221,7 +234,3 @@ async def health_check(request: Request) -> GatewayHealthResponse:
 )
 def test_permission_route() -> dict:
     return {"message": "Acceso permitido. Tienes el rol correcto."}
-
-
-
-

@@ -7,11 +7,17 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+
+from apps.api.app.core.config import Settings, settings
+from apps.api.app.core.database import check_supabase_connection
 
 HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
 SATELLITE_HEALTH_PATH = "/health"
 SCIENTIFIC_HEALTH_PATH = "/api/v1/health"
+
+DatabaseChecker = Callable[[], dict[str, Any]]
+HttpClientFactory = Callable[[float], httpx.AsyncClient]
 
 
 class DependencyHealth(BaseModel):
@@ -21,6 +27,8 @@ class DependencyHealth(BaseModel):
     healthy: bool
     detail: str
     http_status: int | None = None
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class GatewayHealthResponse(BaseModel):
@@ -33,9 +41,30 @@ class GatewayHealthResponse(BaseModel):
     dependencies: dict[str, DependencyHealth]
     unhealthy_dependencies: list[str]
 
+    model_config = ConfigDict(extra="forbid")
+
+
+def get_health_settings() -> Settings:
+    """Proveedor inyectable de configuración para aislar estado en pruebas."""
+    return settings
+
+
+def get_database_health_checker() -> DatabaseChecker:
+    """Proveedor inyectable del diagnóstico de base de datos."""
+    return check_supabase_connection
+
+
+def _default_http_client_factory(timeout_seconds: float) -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=timeout_seconds)
+
+
+def get_health_http_client_factory() -> HttpClientFactory:
+    """Proveedor inyectable del cliente HTTP asíncrono para sondeos de salud."""
+    return _default_http_client_factory
+
 
 def _safe_check_database(
-    db_checker: Callable[[], dict[str, Any]],
+    db_checker: DatabaseChecker,
 ) -> dict[str, Any]:
     """Ejecuta el diagnóstico de base de datos sin fugas ni errores no capturados."""
     try:
@@ -157,18 +186,24 @@ async def probe_http_dependency(
 
 async def check_pilot_dependencies(
     *,
-    db_checker: Callable[[], dict[str, Any]],
+    db_checker: DatabaseChecker,
     satellite_url: str,
     scientific_url: str,
     correlation_id: str | None = None,
     timeout_seconds: float = HEALTH_CHECK_TIMEOUT_SECONDS,
+    http_client_factory: HttpClientFactory | None = None,
 ) -> tuple[dict[str, Any], dict[str, DependencyHealth], list[str]]:
     """Comprueba database, satellite y scientific en paralelo."""
     headers: dict[str, str] = {}
     if correlation_id:
         headers["X-Correlation-ID"] = correlation_id
 
-    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+    factory = (
+        _default_http_client_factory
+        if http_client_factory is None
+        else http_client_factory
+    )
+    async with factory(timeout_seconds) as client:
         db_status, satellite_health, scientific_health = await asyncio.gather(
             asyncio.to_thread(_safe_check_database, db_checker),
             probe_http_dependency(
@@ -194,6 +229,3 @@ async def check_pilot_dependencies(
         name for name, state in dependencies.items() if not state.healthy
     ]
     return db_status, dependencies, unhealthy_dependencies
-
-
-
