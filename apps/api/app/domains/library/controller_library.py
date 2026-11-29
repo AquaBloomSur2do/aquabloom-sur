@@ -8,11 +8,15 @@ from apps.api.app.core.database import supabase
 from apps.api.app.domains.library.schemas_library import (
     LibraryResourceCreate,
     LibraryResourceCreated,
+    LibraryResourceVersionCreate,
+    LibraryResourceVersionDetails,
     ReviewDecisionInput,
 )
 from apps.api.app.domains.library.service_library import (
     create_library_resource_service,
+    create_library_resource_version_service,
     decide_review_request_service,
+    get_library_resource_version_service,
 )
 
 router = APIRouter(prefix="/api/v1/library", tags=["Library"])
@@ -67,4 +71,69 @@ def create_library_resource(
 
     return create_library_resource_service(
         supabase, str(user_id), organization_id, resource_input
+    )
+
+
+@router.post(
+    "/resources/{resource_id}/versions",
+    response_model=LibraryResourceVersionDetails,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_library_resource_version(
+    resource_id: UUID,
+    version_input: LibraryResourceVersionCreate,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    if supabase is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio de base de datos no disponible.",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario.",
+        )
+
+    return create_library_resource_version_service(
+        supabase,
+        str(user_id),
+        organization_id,
+        resource_id,
+        version_input,
+    )
+
+
+@router.get(
+    "/resources/{resource_id}/versions/{version_id}",
+    response_model=LibraryResourceVersionDetails,
+)
+def get_library_resource_version(
+    resource_id: UUID,
+    version_id: UUID,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    if supabase is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Servicio de base de datos no disponible.",
+        )
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario.",
+        )
+
+    return get_library_resource_version_service(
+        supabase,
+        str(user_id),
+        organization_id,
+        resource_id,
+        version_id,
     )

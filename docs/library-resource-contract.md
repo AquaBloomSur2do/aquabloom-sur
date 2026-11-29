@@ -67,3 +67,17 @@ de su versión inicial. Un título ya usado por la misma organización responde
 
 La creación no envía la versión a revisión ni la publica. La operación no
 crea ni modifica datasets, versiones de dataset, membresías o manifiestos.
+
+## Crear y consultar versiones (S3-31)
+
+`POST /api/v1/library/resources/{resource_id}/versions` agrega una versión
+inmutable al recurso. Requiere una membresía activa `author` u `org_admin` en
+`X-Organization-ID`; el cuerpo incluye `version`, `author`, `license` y
+`source`. La nueva versión queda en `draft`, y un SemVer ya usado para ese
+recurso responde `409 Conflict`. Un recurso inexistente o ajeno a la
+organización responde `404 Not Found`.
+
+Cada versión se consulta individualmente con
+`GET /api/v1/library/resources/{resource_id}/versions/{version_id}`. Cualquier
+miembro activo de la organización propietaria puede consultar sus datos de
+atribución y estado, sin alterar las versiones anteriores.
