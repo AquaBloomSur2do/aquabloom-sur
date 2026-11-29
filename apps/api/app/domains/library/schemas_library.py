@@ -1,6 +1,8 @@
+from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 
 class ReviewDecisionInput(BaseModel):
@@ -9,11 +11,7 @@ class ReviewDecisionInput(BaseModel):
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=2000),
     ]
-from datetime import datetime
-from typing import Annotated, Literal
-from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SemVer = Annotated[

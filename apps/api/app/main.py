@@ -46,12 +46,6 @@ from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
 )
-from apps.satellite.app.domains.observations.controller_observations import (
-    router as observations_router,
-)
-from apps.satellite.app.domains.scenes.controller_scenes import (
-    router as scenes_router,
-)
 from apps.scientific.app.domains.execution.controller_execution import (
     router as execution_router,
 )
@@ -158,8 +152,6 @@ app.include_router(catalog_router)
 app.include_router(ingestion_router)
 app.include_router(library_router)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
-app.include_router(scenes_router)
-app.include_router(observations_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
 app.include_router(internal_router)
 

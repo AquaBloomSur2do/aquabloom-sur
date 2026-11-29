@@ -1,3 +1,4 @@
+RESOURCE_CREATE_ROLES = {"author", "org_admin"}
 REVIEW_ROLES = {"reviewer", "org_admin"}
 
 
@@ -10,4 +11,3 @@ def ensure_not_self_review(reviewer_id: str, author_id: str) -> None:
         raise SelfReviewForbiddenError(
             "No puedes revisar ni aprobar tu propia versión."
         )
-RESOURCE_CREATE_ROLES = {"author", "org_admin"}

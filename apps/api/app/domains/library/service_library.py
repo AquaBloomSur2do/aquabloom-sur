@@ -2,37 +2,18 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from postgrest.exceptions import APIError
 
 from apps.api.app.domains.library.domain_library import (
+    RESOURCE_CREATE_ROLES,
     REVIEW_ROLES,
     SelfReviewForbiddenError,
     ensure_not_self_review,
 )
-from apps.api.app.domains.library.schemas_library import ReviewDecisionInput
-
-
-def _fetch_rows(query) -> list[dict]:
-    response = query.execute()
-    return response.data or []
-
-
-def decide_review_request_service(
-    client,
-    review_request_id: UUID,
-    reviewer_id: str,
-    decision_input: ReviewDecisionInput,
-) -> dict:
-    try:
-        reviewer_id = str(UUID(reviewer_id))
-from uuid import UUID
-
-from fastapi import HTTPException, status
-from postgrest.exceptions import APIError
-
-from apps.api.app.domains.library.domain_library import RESOURCE_CREATE_ROLES
 from apps.api.app.domains.library.schemas_library import (
     LibraryResourceCreate,
     LibraryResourceCreated,
+    ReviewDecisionInput,
 )
 
 
@@ -57,14 +38,19 @@ def _validate_creator_membership(client, user_id: UUID, organization_id: UUID) -
         )
 
 
-def create_library_resource_service(
+def _fetch_rows(query) -> list[dict]:
+    response = query.execute()
+    return response.data or []
+
+
+def decide_review_request_service(
     client,
-    user_id: str,
-    organization_id: UUID,
-    resource_input: LibraryResourceCreate,
-) -> LibraryResourceCreated:
+    review_request_id: UUID,
+    reviewer_id: str,
+    decision_input: ReviewDecisionInput,
+) -> dict:
     try:
-        creator_id = UUID(user_id)
+        reviewer_id = str(UUID(reviewer_id))
     except (ValueError, TypeError, AttributeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -85,6 +71,22 @@ def create_library_resource_service(
         )
 
     review_request = requests[0]
+    memberships = _fetch_rows(
+        client.table("memberships")
+        .select("role")
+        .eq("user_id", reviewer_id)
+        .eq("organization_id", str(review_request["organization_id"]))
+        .eq("status", "active")
+    )
+    if not any(
+        str(membership.get("role", "")).strip().lower() in REVIEW_ROLES
+        for membership in memberships
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permisos para revisar esta solicitud.",
+        )
+
     try:
         author_id = str(UUID(str(review_request["author_id"])))
     except (KeyError, ValueError, TypeError, AttributeError) as exc:
@@ -107,22 +109,6 @@ def create_library_resource_service(
             status_code=status.HTTP_409_CONFLICT,
             detail="La solicitud ya no está pendiente de revisión.",
             headers={"X-Error-Code": "REVIEW_REQUEST_NOT_PENDING"},
-        )
-
-    memberships = _fetch_rows(
-        client.table("memberships")
-        .select("role")
-        .eq("user_id", reviewer_id)
-        .eq("organization_id", str(review_request["organization_id"]))
-        .eq("status", "active")
-    )
-    if not any(
-        str(membership.get("role", "")).strip().lower() in REVIEW_ROLES
-        for membership in memberships
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permisos para revisar esta solicitud.",
         )
 
     decided_at = datetime.now(UTC).isoformat()
@@ -148,6 +134,22 @@ def create_library_resource_service(
             headers={"X-Error-Code": "REVIEW_REQUEST_NOT_PENDING"},
         )
     return updated[0]
+
+
+def create_library_resource_service(
+    client,
+    user_id: str,
+    organization_id: UUID,
+    resource_input: LibraryResourceCreate,
+) -> LibraryResourceCreated:
+    try:
+        creator_id = UUID(user_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin un identificador de usuario válido.",
+        ) from exc
+
     _validate_creator_membership(client, creator_id, organization_id)
 
     params = {
