@@ -62,6 +62,7 @@ tags_metadata = [
     {"name": "Observations", "description": "Observaciones espectrales."},
     {"name": "Datasets", "description": "Versionado y manifiestos de datasets."},
     {"name": "Manifests", "description": "Trazabilidad y validación criptográfica."},
+    {"name": "Library", "description": "Módulo habilitable de biblioteca en Core."},
 ]
 
 logger = logging.getLogger(__name__)
