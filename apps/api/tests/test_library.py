@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -187,12 +188,19 @@ class FakePublicationDatabase(FakeDatabase):
             "created_at": datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
             "published_by": None,
             "published_at": None,
+            "owner_organization_id": str(ORGANIZATION_ID),
+            "title": "Secreto de la Organización A",
+            "metadata": {"source": "Metadato privado A"},
         }
+        self.resource_versions = [self.version]
         self.rpc_called = False
+        self.rpc_call_count = 0
+        self.publication_events = []
 
     def rpc(self, function_name, params):
         assert function_name == "publish_library_version"
         self.rpc_called = True
+        self.rpc_call_count += 1
         if params["p_version_id"] != str(VERSION_ID) or params[
             "p_owner_organization_id"
         ] != str(ORGANIZATION_ID):
@@ -212,6 +220,9 @@ class FakePublicationDatabase(FakeDatabase):
             status="published",
             published_by=params["p_published_by"],
             published_at=datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
+        )
+        self.publication_events.append(
+            {"version_id": params["p_version_id"], "published_by": params["p_published_by"]}
         )
         return FakeDataRpc(self.version)
 
@@ -545,6 +556,61 @@ def test_org_admin_publishes_approved_version_and_records_actor_and_date(monkeyp
     assert response.json()["published_at"] is not None
     assert database.version["published_by"] == str(user_id)
     assert database.version["published_at"] is not None
+
+
+def test_org_admin_cannot_publish_another_organizations_version(monkeypatch):
+    user_id = uuid4()
+    organization_a = ORGANIZATION_ID
+    organization_b = uuid4()
+    database = FakePublicationDatabase(
+        [
+            {
+                **authorized_membership(user_id, "org_admin"),
+                "organization_id": str(organization_b),
+            }
+        ]
+    )
+    version_before = deepcopy(database.version)
+    monkeypatch.setattr(
+        "apps.api.app.domains.library.controller_library.supabase", database
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    try:
+        assert organization_a != organization_b
+        assert version_before["status"] == "approved"
+        assert version_before["published_at"] is None
+
+        response_for_member_organization = client.post(
+            f"/api/v1/library/versions/{VERSION_ID}/publish",
+            headers={"X-Organization-ID": str(organization_b)},
+        )
+        response_for_resource_organization = client.post(
+            f"/api/v1/library/versions/{VERSION_ID}/publish",
+            headers={"X-Organization-ID": str(organization_a)},
+        )
+
+        assert response_for_member_organization.status_code == 404
+        assert response_for_resource_organization.status_code == 403
+        for response in (
+            response_for_member_organization,
+            response_for_resource_organization,
+        ):
+            error_body = response.text.lower()
+            assert "secreto de la organización a" not in error_body
+            assert "metadato privado a" not in error_body
+            assert "approved" not in error_body
+            assert str(organization_a) not in error_body
+
+        assert database.rpc_call_count == 1
+        assert database.publication_events == []
+        assert database.resource_versions == [version_before]
+    finally:
+        app.dependency_overrides.clear()
 
 
 @pytest.mark.parametrize("role", ["author", "reviewer"])
