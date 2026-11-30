@@ -1,14 +1,33 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../services/apiClient';
 import {
   fetchActiveLibraryLakes,
   getLibraryResource,
   listLibraryResources,
+  decideLibraryReviewRequest,
+  submitLibraryVersionForReview,
   type LibraryLakeOption,
   type LibraryResource,
+  type LibraryReviewDecision,
+  type LibraryVersion,
 } from '../services/library';
 import { PageState } from '../components/PageState';
+
+const VERSION_STATUS_LABELS: Record<LibraryVersion['status'], string> = {
+  draft: 'Borrador',
+  submitted: 'En revisión',
+  approved: 'Aprobada',
+  published: 'Publicada',
+  withdrawn: 'Retirada',
+  changes_requested: 'Cambios solicitados',
+};
+
+function resolveEffectiveVersionStatus(version: LibraryVersion): LibraryVersion['status'] {
+  return version.review_request?.status === 'changes_requested'
+    ? 'changes_requested'
+    : version.status;
+}
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error
@@ -51,6 +70,7 @@ function ResourceAttribution({ resource }: { resource: LibraryResource }) {
 }
 
 function ResourceFacts({ resource }: { resource: LibraryResource }) {
+  const effectiveStatus = resource.version ? resolveEffectiveVersionStatus(resource.version) : null;
   return (
     <dl className="traceability-list">
       <div>
@@ -59,7 +79,7 @@ function ResourceFacts({ resource }: { resource: LibraryResource }) {
       </div>
       <div>
         <dt>Estado</dt>
-        <dd>{resource.version?.status ?? 'Sin versión'}</dd>
+        <dd>{effectiveStatus ? VERSION_STATUS_LABELS[effectiveStatus] : 'Sin versión'}</dd>
       </div>
       <div>
         <dt>Lago</dt>
@@ -70,6 +90,95 @@ function ResourceFacts({ resource }: { resource: LibraryResource }) {
         <dd>{resource.visibility === 'public' ? 'Público' : 'Privado'}</dd>
       </div>
     </dl>
+  );
+}
+
+function ReviewWorkflowSection({
+  version,
+  onUpdated,
+}: {
+  version: LibraryVersion;
+  onUpdated: () => Promise<void>;
+}) {
+  const [decision, setDecision] = useState<LibraryReviewDecision>('approved');
+  const [reason, setReason] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const reviewRequest = version.review_request ?? null;
+  const effectiveStatus = resolveEffectiveVersionStatus(version);
+  const canSubmitForReview =
+    effectiveStatus === 'draft' || effectiveStatus === 'changes_requested';
+  const canDecideReview =
+    reviewRequest?.status === 'submitted' && Boolean(reviewRequest.id);
+
+  async function handleSubmit() {
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await submitLibraryVersionForReview(version.id);
+      await onUpdated();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setActionError('El endpoint de envío a revisión no está disponible en el backend actual de main.');
+      } else {
+        setActionError(getErrorMessage(err));
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function handleDecision(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!reviewRequest?.id) return;
+    if (reason.trim() === '') {
+      setActionError('Debes ingresar un motivo para registrar la decisión.');
+      return;
+    }
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await decideLibraryReviewRequest(reviewRequest.id, { decision, reason });
+      setReason('');
+      await onUpdated();
+    } catch (err) {
+      setActionError(getErrorMessage(err));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <section aria-label="Flujo de revisión" className="library-review-workflow">
+      <h2>Revisión de versión</h2>
+      <p>Estado actual: <strong>{VERSION_STATUS_LABELS[effectiveStatus]}</strong></p>
+      {reviewRequest?.reason && (
+        <p className="review-decision-reason">Motivo de decisión: <span>{reviewRequest.reason}</span></p>
+      )}
+      {actionError && <p className="field-error" role="alert">{actionError}</p>}
+      {canSubmitForReview && (
+        <button type="button" className="btn btn-primary" disabled={isSubmitting} onClick={() => void handleSubmit()}>
+          Enviar versión a revisión
+        </button>
+      )}
+      {canDecideReview && (
+        <form onSubmit={(e) => void handleDecision(e)}>
+          <div>
+            <label htmlFor="review-decision-select">Decisión de revisión</label>
+            <select id="review-decision-select" value={decision} onChange={(e) => setDecision(e.target.value as LibraryReviewDecision)}>
+              <option value="approved">Aprobar</option>
+              <option value="changes_requested">Solicitar cambios</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="review-decision-reason">Motivo de la decisión</label>
+            <textarea id="review-decision-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
+          <button type="submit" className="btn btn-primary" disabled={isSubmitting}>Registrar decisión</button>
+        </form>
+      )}
+    </section>
   );
 }
 
@@ -312,6 +421,7 @@ export function LibraryResourceDetail() {
           </header>
           <ResourceAttribution resource={resource} />
           <ResourceFacts resource={resource} />
+          {resource.version ? <ReviewWorkflowSection version={resource.version} onUpdated={loadResource} /> : null}
         </article>
       )}
     </main>
