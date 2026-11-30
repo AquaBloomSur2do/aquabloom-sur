@@ -38,6 +38,7 @@ def get_library_environment_snapshot(
 
 
 def fetch_library_version(client, version_id: str) -> dict | None:
+    """Lee ids, estado y versión para publicar, sin cargar contenido privado."""
     rows = (
         client.schema("library")
         .table("resource_versions")
@@ -51,6 +52,7 @@ def fetch_library_version(client, version_id: str) -> dict | None:
 
 
 def fetch_library_resource(client, resource_id: str) -> dict | None:
+    """Lee id y organización propietaria para autorizar, sin cargar contenido privado."""
     rows = (
         client.schema("library")
         .table("resources")
@@ -66,6 +68,7 @@ def fetch_library_resource(client, resource_id: str) -> dict | None:
 def fetch_active_memberships(
     client, user_id: str, organization_id: str
 ) -> list[dict]:
+    """Lee solo roles activos necesarios para autorizar la publicación."""
     response = (
         client.table("memberships")
         .select("role")

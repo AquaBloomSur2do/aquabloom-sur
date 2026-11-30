@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -64,6 +65,9 @@ class FakeQuery:
             matching = matching[: self.limit_value]
 
         if self.updated is not None:
+            self.database.update_attempts += 1
+            if self.database.force_empty_update:
+                return SimpleNamespace(data=[])
             for row in matching:
                 row.update(self.updated)
             return SimpleNamespace(data=[row.copy() for row in matching])
@@ -87,22 +91,38 @@ class FakeSchema:
 
 
 class FakeSupabase:
-    def __init__(self, role="org_admin", status="approved"):
+    def __init__(
+        self,
+        role="org_admin",
+        status="approved",
+        membership_scope="same_org",
+        force_empty_update=False,
+    ):
         self.actor_id = str(uuid4())
         self.organization_id = str(uuid4())
         self.resource_id = str(uuid4())
         self.version_id = str(uuid4())
         self.fail_audit_insert = False
+        self.force_empty_update = force_empty_update
+        self.update_attempts = 0
         self.audit_events = []
-        self.tables = {
-            "memberships": [
+        memberships = []
+        if membership_scope != "none":
+            membership_organization_id = (
+                self.organization_id
+                if membership_scope == "same_org"
+                else str(uuid4())
+            )
+            memberships.append(
                 {
                     "user_id": self.actor_id,
-                    "organization_id": self.organization_id,
+                    "organization_id": membership_organization_id,
                     "role": role,
                     "status": "active",
                 }
-            ],
+            )
+        self.tables = {
+            "memberships": memberships,
             "audit_events": self.audit_events,
         }
         self.library_tables = {
@@ -150,6 +170,18 @@ def library_request(monkeypatch):
         yield database
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def configure_publication_request(monkeypatch):
+    def configure(database):
+        monkeypatch.setattr(controller_library, "supabase", database)
+        app.dependency_overrides[verify_supabase_jwt] = lambda: {
+            "sub": database.actor_id
+        }
+
+    yield configure
+    app.dependency_overrides.clear()
 
 
 def test_publish_records_required_audit_fields_without_private_content(
@@ -225,10 +257,14 @@ def test_publish_rejects_non_admin_and_unapproved_versions(monkeypatch):
 
 
 def test_audit_insert_failure_is_reported_without_claiming_success(
-    library_request,
+    library_request, caplog
 ):
     database = library_request
     database.fail_audit_insert = True
+    caplog.set_level(
+        logging.ERROR,
+        logger="apps.api.app.domains.library.service_library",
+    )
 
     response = client.post(f"/api/v1/library/versions/{database.version_id}/publish")
 
@@ -236,3 +272,91 @@ def test_audit_insert_failure_is_reported_without_claiming_success(
     assert "no se pudo registrar su auditoría" in response.json()["detail"]
     assert database.audit_events == []
     assert database.library_tables["resource_versions"][0]["status"] == "published"
+    assert database.version_id in caplog.text
+    assert database.organization_id in caplog.text
+    assert "SYNTHETIC_PRIVATE" not in caplog.text
+    assert "SYNTHETIC_PRIVATE_TOKEN" not in caplog.text
+
+
+def test_publish_returns_404_for_missing_version_without_mutation(
+    configure_publication_request,
+):
+    database = FakeSupabase()
+    configure_publication_request(database)
+
+    response = client.post(f"/api/v1/library/versions/{uuid4()}/publish")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "La versión de biblioteca no existe."
+    assert database.update_attempts == 0
+    assert database.audit_events == []
+    assert database.library_tables["resource_versions"][0]["status"] == "approved"
+
+
+@pytest.mark.parametrize(
+    ("membership_scope", "version_status"),
+    [
+        ("none", "draft"),
+        ("none", "approved"),
+        ("other_org", "draft"),
+        ("other_org", "approved"),
+    ],
+)
+def test_publish_hides_version_from_non_membership(
+    configure_publication_request,
+    membership_scope,
+    version_status,
+):
+    database = FakeSupabase(
+        status=version_status,
+        membership_scope=membership_scope,
+    )
+    configure_publication_request(database)
+
+    response = client.post(
+        f"/api/v1/library/versions/{database.version_id}/publish"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "La versión de biblioteca no existe."
+    assert database.update_attempts == 0
+    assert database.audit_events == []
+    assert database.library_tables["resource_versions"][0]["status"] == version_status
+
+
+def test_publish_checks_membership_role_before_version_status(
+    configure_publication_request,
+):
+    database = FakeSupabase(role="author", status="draft")
+    configure_publication_request(database)
+
+    response = client.post(
+        f"/api/v1/library/versions/{database.version_id}/publish"
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "No tienes permisos para publicar esta versión."
+    )
+    assert database.update_attempts == 0
+    assert database.audit_events == []
+    assert database.library_tables["resource_versions"][0]["status"] == "draft"
+
+
+def test_publish_returns_conflict_when_approved_update_loses_race(
+    configure_publication_request,
+):
+    database = FakeSupabase(force_empty_update=True)
+    configure_publication_request(database)
+
+    response = client.post(
+        f"/api/v1/library/versions/{database.version_id}/publish"
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "La versión cambió antes de poder publicarse."
+    )
+    assert database.update_attempts == 1
+    assert database.audit_events == []
+    assert database.library_tables["resource_versions"][0]["status"] == "approved"

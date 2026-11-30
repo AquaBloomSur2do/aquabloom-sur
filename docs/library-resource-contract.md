@@ -55,6 +55,11 @@ como actor; el evento registra `action: publish`, `resource_type:
 library_resource_version`, el UUID de versión, la organización y `event_date`
 UTC. `metadata` contiene exclusivamente el número de versión.
 
+Sin membresía activa en la organización propietaria, la solicitud devuelve
+`404` con un mensaje genérico para evitar enumerar versiones. Un miembro activo
+sin rol `org_admin` recibe `403`; solo después de autorizar al administrador
+se valida el estado, y una versión no aprobada devuelve `409`.
+
 El evento se escribe en `public.audit_events`, cuya fecha es `event_date` y
 cuyo registro es inmutable ante `UPDATE`. No se copian título, atribución,
 fuente, licencia, cuerpo/archivo, tokens ni otros datos de la versión al evento.

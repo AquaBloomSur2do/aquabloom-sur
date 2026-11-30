@@ -566,6 +566,10 @@ def publish_library_version_service(
     try:
         version = fetch_library_version(client, str(version_id))
     except Exception as exc:
+        logger.exception(
+            "No se pudo consultar la versión de biblioteca | version_id=%s",
+            version_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se pudo consultar la versión de biblioteca.",
@@ -577,15 +581,13 @@ def publish_library_version_service(
             detail="La versión de biblioteca no existe.",
         )
 
-    if version.get("status") != "approved":
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Solo se pueden publicar versiones aprobadas.",
-        )
-
     try:
         resource = fetch_library_resource(client, version["resource_id"])
     except Exception as exc:
+        logger.exception(
+            "No se pudo consultar el recurso de biblioteca | version_id=%s",
+            version_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se pudo consultar el recurso de biblioteca.",
@@ -594,7 +596,7 @@ def publish_library_version_service(
     if resource is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="El recurso de biblioteca no existe.",
+            detail="La versión de biblioteca no existe.",
         )
 
     organization_id = str(resource["owner_organization_id"])
@@ -603,10 +605,22 @@ def publish_library_version_service(
             client, str(actor_id), organization_id
         )
     except Exception as exc:
+        logger.exception(
+            "No se pudo comprobar la membresía de biblioteca | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            organization_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se pudo comprobar la membresía de biblioteca.",
         ) from exc
+
+    if not memberships:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
 
     if not any(
         str(membership.get("role", "")).strip().lower() == "org_admin"
@@ -617,9 +631,21 @@ def publish_library_version_service(
             detail="No tienes permisos para publicar esta versión.",
         )
 
+    if version.get("status") != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Solo se pueden publicar versiones aprobadas.",
+        )
+
     try:
         updated_versions = publish_approved_library_version(client, str(version_id))
     except Exception as exc:
+        logger.exception(
+            "No se pudo publicar la versión de biblioteca | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            organization_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se pudo publicar la versión de biblioteca.",
@@ -645,6 +671,12 @@ def publish_library_version_service(
     try:
         insert_library_publication_event(client, event)
     except Exception as exc:
+        logger.exception(
+            "No se pudo registrar la auditoría de publicación | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            organization_id,
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La versión se publicó, pero no se pudo registrar su auditoría.",
