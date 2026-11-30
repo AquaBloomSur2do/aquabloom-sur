@@ -20,6 +20,15 @@ SEMVER_PATTERN = re.compile(
 ORCID_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$")
 
 
+class LibraryPublicationResponse(BaseModel):
+    version_id: UUID
+    actor: UUID
+    event_date: datetime
+    version: str
+    operation: Literal["publish"]
+    status: Literal["published"]
+
+
 class LibraryAuthorizationInfo(BaseModel):
     provider: Literal["core_supabase_jwt_rbac"] = "core_supabase_jwt_rbac"
     required_permission: str

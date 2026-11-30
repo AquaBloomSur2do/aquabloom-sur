@@ -18,6 +18,7 @@ from apps.api.app.domains.library.domain_library import (
     LibraryVersionNotFoundError,
 )
 from apps.api.app.domains.library.schemas_library import (
+    LibraryPublicationResponse,
     LibraryResourceCreate,
     LibraryResourceCreated,
     LibraryResourceListItem,
@@ -39,6 +40,7 @@ from apps.api.app.domains.library.service_library import (
     get_library_startup_status,
     get_library_version_service,
     list_library_resources_service,
+    publish_library_version_service,
 )
 
 router = APIRouter(prefix=LIBRARY_ROUTE_PREFIX, tags=["Library"])
@@ -247,4 +249,16 @@ def get_library_resource_version(
         resource_id,
         version_id,
     )
-  
+
+
+@router.post(
+    "/versions/{version_id}/publish",
+    response_model=LibraryPublicationResponse,
+)
+def publish_library_version(
+    version_id: UUID,
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+) -> LibraryPublicationResponse:
+    user_id = _extract_user_id(payload)
+    client = _require_database()
+    return publish_library_version_service(client, version_id, user_id)

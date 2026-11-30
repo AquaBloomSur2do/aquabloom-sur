@@ -29,6 +29,20 @@ const MENU_ITEMS = [
     ],
   },
   {
+    path: '/library',
+    label: 'Biblioteca',
+    allowedRoles: [
+      'admin',
+      'administrador',
+      'supervisor',
+      'investigador',
+      'auditor',
+      'author',
+      'org_admin',
+      'reviewer',
+    ],
+  },
+  {
     path: '/organizations',
     label: 'Administración',
     allowedRoles: ['administrador'],
@@ -101,14 +115,6 @@ export const PrivateLayout = () => {
               {item.label}
             </NavLink>
           ))}
-          <NavLink
-            to="/library"
-            className={({ isActive }) =>
-              `app-nav-link${isActive ? ' is-active' : ''}`
-            }
-          >
-            Biblioteca
-          </NavLink>
           <NavLink
             to="/profile"
             className={({ isActive }) =>

@@ -70,7 +70,14 @@ tags_metadata = [
     {"name": "Manifests", "description": "Trazabilidad y validación criptográfica."},
     {
         "name": "Library",
-        "description": "Módulo habilitable y versionado de recursos de biblioteca.",
+        "description": (
+            "Módulo habilitable y versionado de recursos de biblioteca, "
+            "publicación y auditoría."
+        ),
+    },
+    {
+        "name": "Reports",
+        "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
     },
 ]
 
@@ -163,7 +170,7 @@ app.include_router(ingestion_router)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
-app.include_router(reports_router)
+app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
 
 app.add_middleware(
