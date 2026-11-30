@@ -1,4 +1,11 @@
 import type { JobStatusResponse, PilotReport } from './executions';
+import {
+  formatCount,
+  formatScientificMeasurement,
+  MISSING_UNIT_LABEL,
+  resolvePrecision,
+  resolveUnit,
+} from './scientificMeasurement';
 
 const MISSING_LINK_LABEL = 'Enlace no informado';
 
@@ -23,12 +30,12 @@ function formatReference(value: unknown): string {
   return formatLinkOrMissing(value);
 }
 
-function formatNumberWithUnit(value: unknown, unit: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return `No disponible (${unit})`;
-  }
-  const formatted = Number.isInteger(value) ? String(value) : value.toFixed(4);
-  return `${formatted} ${unit}`;
+function formatNumberWithUnit(
+  value: unknown,
+  unit: string | null,
+  precision: number | null
+): string {
+  return formatScientificMeasurement(value, { unit, precision }).label;
 }
 
 export function buildPilotReportFilename(job: JobStatusResponse): string {
@@ -45,10 +52,12 @@ export function buildPilotReportMarkdown(
     return '';
   }
 
-  const unit = formatCleanText(report.results.unit, 'ug/L');
+  const unit = resolveUnit(report.results.unit, job.result?.unit);
+  // Misma precisión que la ficha web para que la vista y el .md coincidan.
+  const precision = resolvePrecision(job.result?.precision);
   const predictions = Array.isArray(report.results.predictions)
     ? report.results.predictions
-        .map((pred, idx) => `  - Muestra ${idx + 1}: ${formatNumberWithUnit(pred, unit)}`)
+        .map((pred, idx) => `  - Muestra ${idx + 1}: ${formatNumberWithUnit(pred, unit, precision)}`)
         .join('\n')
     : `  - ${MISSING_LINK_LABEL}`;
 
@@ -91,12 +100,12 @@ export function buildPilotReportMarkdown(
     '',
     '## Resultados',
     '',
-    `- **Valor de predicción:** ${formatNumberWithUnit(report.results.prediction_value, unit)}`,
-    `- **Unidad:** ${unit}`,
-    `- **MAE:** ${formatNumberWithUnit(report.results.metrics.mae, unit)}`,
-    `- **RMSE:** ${formatNumberWithUnit(report.results.metrics.rmse, unit)}`,
-    `- **Muestras de entrenamiento:** ${report.results.train_sample_count}`,
-    `- **Muestras de validación:** ${report.results.validation_sample_count}`,
+    `- **Valor de predicción:** ${formatNumberWithUnit(report.results.prediction_value, unit, precision)}`,
+    `- **Unidad:** ${unit ?? MISSING_UNIT_LABEL}`,
+    `- **MAE:** ${formatNumberWithUnit(report.results.metrics.mae, unit, precision)}`,
+    `- **RMSE:** ${formatNumberWithUnit(report.results.metrics.rmse, unit, precision)}`,
+    `- **Muestras de entrenamiento:** ${formatCount(report.results.train_sample_count).text}`,
+    `- **Muestras de validación:** ${formatCount(report.results.validation_sample_count).text}`,
     '- **Predicciones individuales:**',
     predictions,
     '',
