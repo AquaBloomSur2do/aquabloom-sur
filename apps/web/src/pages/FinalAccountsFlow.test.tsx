@@ -71,7 +71,7 @@ const orgAResource: LibraryResource = {
     status: 'published',
     author: { status: 'known', name: 'Equipo Org A' },
     license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/cc-by-4' },
-    source: { name: 'Piloto Villarrica', url: null },
+    source: { name: 'Repositorio científico', url: null },
     created_at: '2026-11-29T00:00:00Z',
   },
 };
