@@ -251,6 +251,48 @@ def build_startup_diagnostic(
     }
 
 
+def _validate_gateway_limits(
+    cfg: Settings,
+    issues: list[ConfigValidationIssue],
+) -> None:
+    if cfg.gateway_upstream_timeout_seconds <= 0:
+        issues.append(
+            ConfigValidationIssue(
+                variable="GATEWAY_UPSTREAM_TIMEOUT_SECONDS",
+                reason="debe ser mayor a 0 segundos.",
+                sanitized_value=str(cfg.gateway_upstream_timeout_seconds),
+            )
+        )
+    if cfg.gateway_connect_timeout_seconds <= 0:
+        issues.append(
+            ConfigValidationIssue(
+                variable="GATEWAY_CONNECT_TIMEOUT_SECONDS",
+                reason="debe ser mayor a 0 segundos.",
+                sanitized_value=str(cfg.gateway_connect_timeout_seconds),
+            )
+        )
+    elif (
+        cfg.gateway_upstream_timeout_seconds > 0
+        and cfg.gateway_connect_timeout_seconds
+        > cfg.gateway_upstream_timeout_seconds
+    ):
+        issues.append(
+            ConfigValidationIssue(
+                variable="GATEWAY_CONNECT_TIMEOUT_SECONDS",
+                reason="no puede exceder GATEWAY_UPSTREAM_TIMEOUT_SECONDS.",
+                sanitized_value=str(cfg.gateway_connect_timeout_seconds),
+            )
+        )
+    if cfg.gateway_max_request_body_bytes <= 0:
+        issues.append(
+            ConfigValidationIssue(
+                variable="GATEWAY_MAX_REQUEST_BODY_BYTES",
+                reason="debe ser mayor a 0 bytes.",
+                sanitized_value=str(cfg.gateway_max_request_body_bytes),
+            )
+        )
+
+
 def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
     """Valida la configuración de dependencias y credenciales al arrancar."""
     secret_values = _collect_secret_values(cfg)
@@ -304,6 +346,8 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
                 )
             )
 
+    _validate_gateway_limits(cfg, issues)
+
     diagnostic = build_startup_diagnostic(
         cfg,
         issues,
@@ -325,6 +369,12 @@ class Settings(BaseSettings):
     satellite_service_url: str = "http://satellite:8000"
     scientific_service_url: str = "http://scientific:8000"
     internal_service_token: SecretStr | None = None
+    git_sha: str | None = None
+    app_version: str | None = None
+    library_module_enabled: bool = False
+    gateway_upstream_timeout_seconds: float = 10.0
+    gateway_connect_timeout_seconds: float = 3.0
+    gateway_max_request_body_bytes: int = 10 * 1024 * 1024
 
     # Variables obligatorias (sin valor por defecto)
     supabase_url: str
@@ -344,8 +394,13 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",")]
 
+    @property
+    def deployed_commit(self) -> str:
+        """Resuelve el commit o versión desplegada desde Settings."""
+        for candidate in (self.git_sha, self.app_version):
+            if candidate is not None and candidate.strip():
+                return candidate.strip()
+        return "unknown"
+
 
 settings = Settings()
-
-
-

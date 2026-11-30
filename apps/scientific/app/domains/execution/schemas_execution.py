@@ -7,6 +7,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+def normalize_processing_revision(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
 class TrainingConfig(BaseModel):
     dataset_id: UUID
     version_id: UUID
@@ -104,7 +110,13 @@ class ReproducibilityMetadata(BaseModel):
     seed: int | None
     configuration: dict[str, Any]
     code_version: str = Field(min_length=1)
+    processing_revision: str | None = None
     environment: str = Field(min_length=1)
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class ProvenanceSource(BaseModel):
@@ -157,16 +169,31 @@ class PilotReportMethod(BaseModel):
 class PilotReportResults(BaseModel):
     prediction_value: float
     predictions: list[float] = Field(min_length=1)
+    unit: str = Field(default="ug/L", min_length=1)
     metrics: TrainingMetrics
     train_sample_count: int = Field(ge=1)
     validation_sample_count: int = Field(ge=1)
+
+    @field_validator("unit", mode="before")
+    @classmethod
+    def normalize_unit(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else "ug/L"
+        return value
 
 
 class PilotReportProvenance(BaseModel):
     dataset_id: str | None = None
     dataset_version_id: str = Field(min_length=1)
     model_version_id: str | None = None
+    processing_revision: str | None = None
     manifest: PilotManifestLink
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class PilotReport(BaseModel):
@@ -324,3 +351,4 @@ class ModelArtifactAccess(BaseModel):
     expires_in: int = Field(gt=0)
     checksum: str | None = None
     size_bytes: int | None = Field(default=None, ge=0)
+    
