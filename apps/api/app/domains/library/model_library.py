@@ -16,7 +16,7 @@ from apps.api.app.domains.library.domain_library import (
     LibraryVersionNotFoundError,
 )
 
-LIBRARY_STORAGE_BUCKET: str = "library"
+LIBRARY_UPLOAD_BUCKET: str = "library"
 
 
 class LibraryStorageError(Exception):
@@ -29,7 +29,7 @@ def upload_library_file_to_storage(
     storage_path: str,
     content: bytes,
     content_type: str,
-    bucket: str = LIBRARY_STORAGE_BUCKET,
+    bucket: str = LIBRARY_UPLOAD_BUCKET,
 ) -> dict[str, Any]:
     """Sube un archivo validado al bucket de biblioteca en Supabase Storage."""
     try:
@@ -73,7 +73,7 @@ def get_library_environment_snapshot(
     )
 
 
-def upload_library_file_to_storage(
+def upload_library_version_file_to_storage(
     client: Any,
     storage_path: str,
     content: bytes,

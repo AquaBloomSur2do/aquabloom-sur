@@ -38,6 +38,7 @@ from apps.api.app.domains.library.domain_library import (
 )
 from apps.api.app.domains.library.model_library import (
     LIBRARY_STORAGE_BUCKET,
+    LIBRARY_UPLOAD_BUCKET,
     LibraryStorageError,
     download_library_file_from_storage,
     fetch_active_memberships,
@@ -54,6 +55,7 @@ from apps.api.app.domains.library.model_library import (
     publish_approved_library_version,
     remove_library_file_from_storage,
     upload_library_file_to_storage,
+    upload_library_version_file_to_storage,
 )
 from apps.api.app.domains.library.schemas_library import (
     LibraryAuthorizationInfo,
@@ -106,7 +108,7 @@ def upload_library_file_service(
             storage_path=storage_path,
             content=content,
             content_type=resolved_mime,
-            bucket=LIBRARY_STORAGE_BUCKET,
+            bucket=LIBRARY_UPLOAD_BUCKET,
         )
     except LibraryStorageError as exc:
         raise HTTPException(
@@ -651,7 +653,7 @@ def store_library_file_with_checksum(
             )
 
     storage_path = build_library_storage_path(resource_id, version_id, filename)
-    upload_library_file_to_storage(
+    upload_library_version_file_to_storage(
         client,
         storage_path,
         content,
