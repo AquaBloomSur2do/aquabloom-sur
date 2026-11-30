@@ -1,3 +1,17 @@
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class LibraryFileUploadResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1)
+    extension: str = Field(min_length=2)
+    content_type: str = Field(min_length=1)
+    size_bytes: int = Field(gt=0)
+    bucket: str = Field(min_length=1)
+    storage_path: str = Field(min_length=1)
+    uploaded_by: str = Field(min_length=1)
+
 import re
 from datetime import datetime
 from typing import Annotated, Literal
@@ -18,6 +32,17 @@ SEMVER_PATTERN = re.compile(
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
 ORCID_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$")
+
+
+class LibraryPublicationResponse(BaseModel):
+    version_id: UUID
+    actor: UUID
+    event_date: datetime
+    published_by: UUID
+    published_at: datetime
+    version: str
+    operation: Literal["publish"]
+    status: Literal["published"]
 
 
 class LibraryAuthorizationInfo(BaseModel):
@@ -250,6 +275,29 @@ class LibraryResourceVersionCreate(BaseModel):
     source: ResourceSource
 
 
+class LibraryResourceVersionUpdate(BaseModel):
+    version: SemVer | None = None
+    author: ResourceAuthor | None = None
+    license: ResourceLicense | None = None
+    source: ResourceSource | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_non_empty_update(self) -> "LibraryResourceVersionUpdate":
+        if not self.model_fields_set:
+            raise ValueError(
+                "Debe enviarse al menos un campo para actualizar."
+            )
+        if "version" in self.model_fields_set and self.version is None:
+            raise ValueError("La versión no puede ser nula.")
+        if "author" in self.model_fields_set and self.author is None:
+            raise ValueError("El autor no puede ser nulo.")
+        if "source" in self.model_fields_set and self.source is None:
+            raise ValueError("La fuente no puede ser nula.")
+        return self
+
+
 class LibraryResourceVersionCreated(BaseModel):
     id: UUID
     version: str
@@ -296,4 +344,3 @@ class LibraryResourceCreated(BaseModel):
     initial_version: LibraryResourceVersionCreated
 
     model_config = ConfigDict(from_attributes=True)
-    

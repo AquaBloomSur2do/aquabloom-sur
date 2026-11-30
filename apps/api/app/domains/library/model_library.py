@@ -15,6 +15,40 @@ from apps.api.app.domains.library.domain_library import (
     LibraryVersionNotFoundError,
 )
 
+LIBRARY_STORAGE_BUCKET: str = "library"
+
+
+class LibraryStorageError(Exception):
+    """Error al interactuar con el almacenamiento de archivos de biblioteca."""
+
+
+def upload_library_file_to_storage(
+    client: Any,
+    *,
+    storage_path: str,
+    content: bytes,
+    content_type: str,
+    bucket: str = LIBRARY_STORAGE_BUCKET,
+) -> dict[str, Any]:
+    """Sube un archivo validado al bucket de biblioteca en Supabase Storage."""
+    try:
+        storage_api = client.storage.from_(bucket)
+        result = storage_api.upload(
+            path=storage_path,
+            file=content,
+            file_options={"content-type": content_type, "upsert": "false"},
+        )
+    except Exception as exc:
+        raise LibraryStorageError(
+            "No fue posible almacenar el archivo en el servicio de Storage."
+        ) from exc
+
+    return {
+        "bucket": bucket,
+        "storage_path": storage_path,
+        "response": result,
+    }
+
 LIBRARY_RESOURCES_TABLE = "library_resources"
 
 
@@ -35,6 +69,73 @@ def get_library_environment_snapshot(
         enabled=bool(active_config.library_module_enabled),
         environment=active_config.environment,
     )
+
+
+def fetch_library_version(client, version_id: str) -> dict | None:
+    """Lee ids, estado y versión para publicar, sin cargar contenido privado."""
+    rows = (
+        client.schema("library")
+        .table("resource_versions")
+        .select("id, resource_id, version, status")
+        .eq("id", version_id)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def fetch_library_resource(client, resource_id: str) -> dict | None:
+    """Lee id y organización propietaria para autorizar, sin cargar contenido privado."""
+    rows = (
+        client.schema("library")
+        .table("resources")
+        .select("id, owner_organization_id")
+        .eq("id", resource_id)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def fetch_active_memberships(
+    client, user_id: str, organization_id: str
+) -> list[dict]:
+    """Lee solo roles activos necesarios para autorizar la publicación."""
+    response = (
+        client.table("memberships")
+        .select("role")
+        .eq("user_id", user_id)
+        .eq("organization_id", organization_id)
+        .eq("status", "active")
+        .execute()
+    )
+    return response.data or []
+
+
+def publish_approved_library_version(
+    client, version_id: str, published_by: str, published_at: str
+) -> list[dict]:
+    response = (
+        client.schema("library")
+        .table("resource_versions")
+        .update(
+            {
+                "status": "published",
+                "published_by": published_by,
+                "published_at": published_at,
+            }
+        )
+        .eq("id", version_id)
+        .eq("status", "approved")
+        .execute()
+    )
+    return response.data or []
+
+
+def insert_library_publication_event(client, event: dict) -> None:
+    client.table("audit_events").insert(event).execute()
 
 
 try:

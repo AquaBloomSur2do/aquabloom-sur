@@ -17,14 +17,54 @@ export interface LibraryLicense {
   url: string | null;
 }
 
+export interface LibrarySource {
+  name: string;
+  url: string | null;
+}
+
 export interface LibraryVersion {
   id: string;
   resource_id: string;
   version: string;
-  status: 'draft' | 'submitted' | 'approved' | 'published' | 'withdrawn';
+  status: 'draft' | 'submitted' | 'approved' | 'published' | 'withdrawn' | 'changes_requested';
   author: LibraryAuthor;
   license: LibraryLicense | null;
+  source: LibrarySource;
   created_at: string;
+  review_request?: LibraryReviewRequest | null;
+}
+
+export type LibraryReviewDecision = 'approved' | 'changes_requested';
+
+export type LibraryReviewRequestStatus = 'submitted' | LibraryReviewDecision;
+
+export interface LibraryReviewRequest {
+  id: string;
+  resource_version_id: string;
+  organization_id: string;
+  author_id: string;
+  status: LibraryReviewRequestStatus;
+  decision: LibraryReviewDecision | null;
+  reason: string | null;
+  submitted_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+}
+
+export interface LibraryReviewDecisionInput {
+  decision: LibraryReviewDecision;
+  reason: string;
+}
+
+export interface LibraryVersionReviewResponse {
+  review_id: string;
+  version_id: string;
+  reviewer_id: string;
+  decision: LibraryReviewDecision;
+  reason: string;
+  previous_status: 'submitted';
+  resulting_status: 'approved' | 'draft';
+  reviewed_at: string;
 }
 
 export interface LibraryResource {
@@ -131,11 +171,14 @@ export async function listLibraryResources(
   if (!organizationId) {
     throw new Error('No se pudo determinar la organización activa.');
   }
-
-  const resources = await apiClient.get<LibraryResource[]>('library/resources', {
-    signal,
-    headers: { 'X-Organization-ID': organizationId },
-  });
+  const query = lakeId ? `?lake_id=${encodeURIComponent(lakeId)}` : '';
+  const resources = await apiClient.get<LibraryResource[]>(
+    `library/resources${query}`,
+    {
+      signal,
+      headers: { 'X-Organization-ID': organizationId },
+    }
+  );
 
   if (!lakeId) {
     return resources;
@@ -144,10 +187,78 @@ export async function listLibraryResources(
   return resources.filter((resource) => resource.lake_id === lakeId);
 }
 
+export async function listLibraryResourceVersions(
+  resourceId: string,
+  signal?: AbortSignal
+): Promise<LibraryVersion[]> {
+  const organizationId = await getActiveOrganizationId(signal);
+  if (!organizationId) {
+    throw new Error('No se pudo determinar la organización activa.');
+  }
+  return apiClient.get<LibraryVersion[]>(
+    `library/resources/${encodeURIComponent(resourceId)}/versions`,
+    {
+      signal,
+      headers: { 'X-Organization-ID': organizationId },
+    }
+  );
+}
+
+export async function reviewLibraryVersion(
+  versionId: string,
+  input: LibraryReviewDecisionInput,
+  signal?: AbortSignal
+): Promise<LibraryVersionReviewResponse> {
+  const trimmedReason = input.reason.trim();
+  if (trimmedReason === '') {
+    throw new Error('Debes indicar un motivo para registrar la decisión.');
+  }
+  return apiClient.post<LibraryVersionReviewResponse>(
+    `library/versions/${encodeURIComponent(versionId)}/reviews`,
+    { decision: input.decision, reason: trimmedReason },
+    { signal }
+  );
+}
+
+export async function submitLibraryVersionForReview(
+  versionId: string,
+  signal?: AbortSignal
+): Promise<LibraryReviewRequest> {
+  const organizationId = await getActiveOrganizationId(signal);
+  if (!organizationId) {
+    throw new Error('No se pudo determinar la organización activa.');
+  }
+  return apiClient.post<LibraryReviewRequest>(
+    `library/versions/${encodeURIComponent(versionId)}/review-requests`,
+    undefined,
+    { signal, headers: { 'X-Organization-ID': organizationId } }
+  );
+}
+
 export async function getLibraryResource(
   resourceId: string,
   signal?: AbortSignal
 ): Promise<LibraryResource | null> {
   const resources = await listLibraryResources({ signal });
   return resources.find((resource) => resource.id === resourceId) ?? null;
+}
+
+export async function decideLibraryReviewRequest(
+  reviewRequestId: string,
+  input: LibraryReviewDecisionInput,
+  signal?: AbortSignal
+): Promise<LibraryReviewRequest> {
+  const trimmedReason = input.reason.trim();
+  if (trimmedReason === '') {
+    throw new Error('Debes indicar un motivo para registrar la decisión.');
+  }
+  const organizationId = await getActiveOrganizationId(signal);
+  if (!organizationId) {
+    throw new Error('No se pudo determinar la organización activa.');
+  }
+  return apiClient.post<LibraryReviewRequest>(
+    `library/review-requests/${encodeURIComponent(reviewRequestId)}/decision`,
+    { decision: input.decision, reason: trimmedReason },
+    { signal, headers: { 'X-Organization-ID': organizationId } }
+  );
 }

@@ -38,6 +38,10 @@ from apps.api.app.domains.internal.controller_internal import (
 from apps.api.app.domains.library.controller_library import (
     router as library_router,
 )
+from apps.api.app.domains.library.version_reviews_controller_library import (
+    router as library_version_reviews_router,
+)
+from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
@@ -63,13 +67,21 @@ tags_metadata = [
     {"name": "Dashboard", "description": "Resumen de métricas del dashboard."},
     {"name": "Imports", "description": "Importación idempotente de archivos."},
     {"name": "Ingestion", "description": "Registro de insumos preparados."},
+    {"name": "Library", "description": "Carga y gestión de archivos de biblioteca."},
     {"name": "Samples", "description": "Consulta de muestras limnológicas."},
     {"name": "Observations", "description": "Observaciones espectrales."},
     {"name": "Datasets", "description": "Versionado y manifiestos de datasets."},
     {"name": "Manifests", "description": "Trazabilidad y validación criptográfica."},
     {
         "name": "Library",
-        "description": "Módulo habilitable y versionado de recursos de biblioteca.",
+        "description": (
+            "Módulo habilitable y versionado de recursos de biblioteca, "
+            "revisión, publicación y auditoría."
+        ),
+    },
+    {
+        "name": "Reports",
+        "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
     },
 ]
 
@@ -159,10 +171,12 @@ app.include_router(executions_bridge_router)
 app.include_router(identity_router)
 app.include_router(catalog_router)
 app.include_router(ingestion_router)
-app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(library_router, responses=COMMON_RESPONSES)
+app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
+app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
+app.include_router(library_version_reviews_router, responses=COMMON_RESPONSES)
 
 app.add_middleware(
     CORSMiddleware,
