@@ -27,7 +27,10 @@ def get_supabase_client() -> Client | None:
 
         return create_client(supabase_url=url, supabase_key=clave_plana)
     except Exception as e:  # noqa: BLE001
-        logger.error(f"Fallo crítico al inicializar cliente Supabase: {e}")
+        logger.error(
+            "Fallo crítico al inicializar cliente Supabase | exception_type=%s",
+            type(e).__name__,
+        )
         return None
 
 
