@@ -9,18 +9,16 @@ from uuid import UUID
 from apps.api.app.core.config import Settings, settings
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_STORAGE_BUCKET,
+    LibraryFileNotFoundError,
     LibraryIntegrityError,
     LibraryPersistenceError,
     LibraryResourceNotFoundError,
+    LibraryStorageError,
     LibraryVersionConflictError,
     LibraryVersionNotFoundError,
 )
 
-LIBRARY_UPLOAD_BUCKET: str = "library"
-
-
-class LibraryStorageError(Exception):
-    """Error al interactuar con el almacenamiento de archivos de biblioteca."""
+LIBRARY_UPLOAD_BUCKET: str = LIBRARY_STORAGE_BUCKET
 
 
 def upload_library_file_to_storage(
@@ -81,14 +79,21 @@ def upload_library_version_file_to_storage(
     bucket: str = LIBRARY_STORAGE_BUCKET,
 ) -> str:
     """Guarda los bytes del archivo de biblioteca en el bucket de Storage."""
-    client.storage.from_(bucket).upload(
-        storage_path,
-        content,
-        file_options={
-            "content-type": content_type or "application/octet-stream",
-            "upsert": "false",
-        },
-    )
+    try:
+        client.storage.from_(bucket).upload(
+            storage_path,
+            content,
+            file_options={
+                "content-type": content_type or "application/octet-stream",
+                "upsert": "false",
+            },
+        )
+    except FileExistsError:
+        raise
+    except Exception as exc:
+        raise LibraryStorageError(
+            "No fue posible almacenar el archivo en el servicio de Storage."
+        ) from exc
     return storage_path
 
 
@@ -98,7 +103,12 @@ def remove_library_file_from_storage(
     bucket: str = LIBRARY_STORAGE_BUCKET,
 ) -> None:
     """Elimina el objeto de Storage cuando no se pudieron guardar sus metadatos."""
-    client.storage.from_(bucket).remove([storage_path])
+    try:
+        client.storage.from_(bucket).remove([storage_path])
+    except Exception as exc:
+        raise LibraryStorageError(
+            "No fue posible eliminar el archivo del servicio de Storage."
+        ) from exc
 
 
 def insert_library_file_metadata(
@@ -106,15 +116,22 @@ def insert_library_file_metadata(
     metadata: dict[str, Any],
 ) -> dict[str, Any]:
     """Persiste la referencia y el checksum del archivo en la biblioteca."""
-    response = (
-        client.schema("library")
-        .table(LIBRARY_VERSION_FILES_TABLE)
-        .insert(metadata)
-        .execute()
-    )
-    if not response.data or not isinstance(response.data[0], dict):
-        raise RuntimeError("La base de datos no devolvió los metadatos del archivo.")
-    return response.data[0]
+    try:
+        response = (
+            client.schema("library")
+            .table(LIBRARY_VERSION_FILES_TABLE)
+            .insert(metadata)
+            .execute()
+        )
+    except APIError as exc:
+        translate_library_database_error(exc)
+
+    rows = getattr(response, "data", None) or []
+    if not rows or not isinstance(rows[0], dict):
+        raise LibraryPersistenceError(
+            "La base de datos no devolvió los metadatos del archivo."
+        )
+    return rows[0]
 
 
 def get_library_file_metadata(
@@ -123,18 +140,52 @@ def get_library_file_metadata(
     bucket: str = LIBRARY_STORAGE_BUCKET,
 ) -> dict[str, Any]:
     """Recupera los metadatos persistidos para un objeto de Storage."""
-    response = (
-        client.schema("library")
-        .table(LIBRARY_VERSION_FILES_TABLE)
-        .select("*")
-        .eq("bucket", bucket)
-        .eq("storage_path", storage_path)
-        .limit(1)
-        .execute()
-    )
-    if not response.data or not isinstance(response.data[0], dict):
-        raise LookupError("No existen metadatos para el archivo de biblioteca.")
-    return response.data[0]
+    try:
+        response = (
+            client.schema("library")
+            .table(LIBRARY_VERSION_FILES_TABLE)
+            .select("*")
+            .eq("bucket", bucket)
+            .eq("storage_path", storage_path)
+            .limit(1)
+            .execute()
+        )
+    except APIError as exc:
+        translate_library_database_error(exc)
+
+    rows = getattr(response, "data", None) or []
+    if not rows or not isinstance(rows[0], dict):
+        raise LibraryFileNotFoundError(
+            "No existen metadatos para el archivo de biblioteca."
+        )
+    return rows[0]
+
+
+def get_library_file_metadata_by_version_id(
+    client: Any,
+    resource_version_id: UUID | str,
+) -> dict[str, Any]:
+    """Recupera los metadatos más recientes asociados a una versión de recurso."""
+    normalized_version_id = str(UUID(str(resource_version_id)))
+    try:
+        response = (
+            client.schema("library")
+            .table(LIBRARY_VERSION_FILES_TABLE)
+            .select("*")
+            .eq("resource_version_id", normalized_version_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+    except APIError as exc:
+        translate_library_database_error(exc)
+
+    rows = getattr(response, "data", None) or []
+    if not rows or not isinstance(rows[0], dict):
+        raise LibraryFileNotFoundError(
+            "No existen metadatos registrados para la versión de biblioteca."
+        )
+    return rows[0]
 
 
 def download_library_file_from_storage(
@@ -143,9 +194,16 @@ def download_library_file_from_storage(
     bucket: str = LIBRARY_STORAGE_BUCKET,
 ) -> bytes:
     """Descarga los bytes del archivo de biblioteca desde Storage."""
-    downloaded = client.storage.from_(bucket).download(storage_path)
+    try:
+        downloaded = client.storage.from_(bucket).download(storage_path)
+    except Exception as exc:
+        raise LibraryStorageError(
+            "No fue posible descargar el archivo desde el servicio de Storage."
+        ) from exc
     if not isinstance(downloaded, bytes):
-        raise TypeError("El archivo descargado desde Storage no contiene bytes.")
+        raise LibraryIntegrityError(
+            "El archivo descargado desde Storage no contiene bytes."
+        )
     return downloaded
 
 

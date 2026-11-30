@@ -20,26 +20,4 @@ ALTER TABLE library.version_files ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE library.version_files FROM PUBLIC;
 
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        REVOKE ALL ON TABLE library.version_files FROM anon;
-        ALTER DEFAULT PRIVILEGES IN SCHEMA library
-            REVOKE ALL ON TABLES FROM anon;
-    END IF;
-
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-        REVOKE ALL ON TABLE library.version_files FROM authenticated;
-        ALTER DEFAULT PRIVILEGES IN SCHEMA library
-            REVOKE ALL ON TABLES FROM authenticated;
-    END IF;
-
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
-        GRANT SELECT, INSERT, UPDATE, DELETE
-            ON TABLE library.version_files TO service_role;
-    END IF;
-
-    ALTER DEFAULT PRIVILEGES IN SCHEMA library
-        REVOKE ALL ON TABLES FROM PUBLIC;
-END;
-$$;
+DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON TABLE library.version_files FROM anon; END IF;      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON TABLE library.version_files FROM authenticated; END IF;      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE library.version_files TO service_role; END IF; END; $$;

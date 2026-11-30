@@ -19,7 +19,11 @@ ALLOWED_LIBRARY_EXTENSIONS: dict[str, set[str]] = {
 }
 
 
-class LibraryFileValidationError(Exception):
+class LibraryDomainError(Exception):
+    """Error base del dominio de biblioteca independiente del transporte HTTP."""
+
+
+class LibraryFileValidationError(LibraryDomainError):
     """Error de validación de archivo para la biblioteca."""
 
     def __init__(self, status_code: int, message: str) -> None:
@@ -96,7 +100,7 @@ def validate_library_upload(
 
 ALLOWED_VERSION_CREATOR_ROLES = frozenset({"author", "org_admin"})
 
-LIBRARY_STORAGE_BUCKET = "library_files"
+LIBRARY_STORAGE_BUCKET = "library"
 SHA256_HEX_LENGTH = 64
 HEX_CHARS = frozenset("0123456789abcdef")
 
@@ -108,10 +112,6 @@ LIBRARY_ROUTE_PREFIX = "/api/v1/library"
 LIBRARY_STATUS_ROUTE = f"{LIBRARY_ROUTE_PREFIX}/status"
 LIBRARY_READ_PERMISSION = CATALOG_ACTIONS["READ"]
 LIBRARY_AUTH_PROVIDER = "core_supabase_jwt_rbac"
-
-
-class LibraryDomainError(Exception):
-    """Error base del dominio de biblioteca independiente del transporte HTTP."""
 
 
 class LibraryResourceNotFoundError(LibraryDomainError):
@@ -136,6 +136,14 @@ class LibraryIntegrityError(LibraryDomainError):
 
 class LibraryPersistenceError(LibraryDomainError):
     """Error inesperado al persistir o recuperar datos de biblioteca."""
+
+
+class LibraryFileNotFoundError(LibraryDomainError):
+    """No existen metadatos o archivo registrado para la consulta solicitada."""
+
+
+class LibraryStorageError(LibraryDomainError):
+    """Error al interactuar con el almacenamiento de archivos de biblioteca."""
 
 
 class SelfReviewForbiddenError(ValueError):

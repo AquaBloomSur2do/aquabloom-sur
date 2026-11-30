@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import logging
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from apps.api.app.domains.library.domain_library import (
     REVIEW_ROLES,
     LibraryAccessDeniedError,
     LibraryFileValidationError,
+    LibraryIntegrityError,
     LibraryResourceNotFoundError,
     LibraryVersionNotFoundError,
     SelfReviewForbiddenError,
@@ -38,7 +40,6 @@ from apps.api.app.domains.library.domain_library import (
 )
 from apps.api.app.domains.library.model_library import (
     LIBRARY_STORAGE_BUCKET,
-    LIBRARY_UPLOAD_BUCKET,
     LibraryStorageError,
     download_library_file_from_storage,
     fetch_active_memberships,
@@ -49,6 +50,7 @@ from apps.api.app.domains.library.model_library import (
     fetch_library_version,
     get_library_environment_snapshot,
     get_library_file_metadata,
+    get_library_file_metadata_by_version_id,
     insert_library_file_metadata,
     insert_library_publication_event,
     insert_library_resource_version,
@@ -109,7 +111,7 @@ def upload_library_file_service(
             storage_path=storage_path,
             content=content,
             content_type=resolved_mime,
-            bucket=LIBRARY_UPLOAD_BUCKET,
+            bucket=LIBRARY_STORAGE_BUCKET,
         )
     except LibraryStorageError as exc:
         raise HTTPException(
@@ -684,35 +686,52 @@ def store_library_file_with_checksum(
     version_id: UUID | str,
     filename: str,
     content: bytes,
-    content_type: str = "text/csv",
+    content_type: str | None = "text/csv",
     expected_checksum: str | None = None,
     bucket: str = LIBRARY_STORAGE_BUCKET,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """Calcula/valida el SHA-256, sube el archivo a Storage y devuelve su referencia."""
+    """Valida, calcula SHA-256, sube el archivo a Storage y persiste metadatos."""
+    normalized_resource_id = UUID(str(resource_id))
+    normalized_version_id = UUID(str(version_id))
+    storage_path = build_library_storage_path(
+        normalized_resource_id,
+        normalized_version_id,
+        filename,
+    )
+    effective_max_bytes = (
+        domain_library.MAX_LIBRARY_FILE_BYTES if max_bytes is None else max_bytes
+    )
+    safe_name, _extension, resolved_mime = validate_library_upload(
+        filename=filename,
+        content_type=content_type,
+        size_bytes=len(content),
+        max_bytes=effective_max_bytes,
+    )
+
     checksum = compute_library_file_checksum(content)
     if expected_checksum is not None:
         normalized_expected = validate_library_checksum(expected_checksum)
-        if checksum != normalized_expected:
+        if not hmac.compare_digest(checksum, normalized_expected):
             raise ValueError(
                 "El checksum SHA-256 calculado no coincide con el checksum esperado."
             )
 
-    storage_path = build_library_storage_path(resource_id, version_id, filename)
     upload_library_version_file_to_storage(
         client,
         storage_path,
         content,
-        content_type=content_type,
+        content_type=resolved_mime,
         bucket=bucket,
     )
     metadata = {
         "bucket": bucket,
         "storage_path": storage_path,
-        "filename": filename.strip(),
-        "content_type": content_type,
+        "filename": safe_name,
+        "content_type": resolved_mime,
         "size_bytes": len(content),
         "checksum": checksum,
-        "resource_version_id": str(version_id),
+        "resource_version_id": str(normalized_version_id),
     }
     try:
         return insert_library_file_metadata(client, metadata)
@@ -720,30 +739,45 @@ def store_library_file_with_checksum(
         try:
             remove_library_file_from_storage(client, storage_path, bucket=bucket)
         except Exception as cleanup_error:
-            raise RuntimeError(
+            logger.error(
+                "No se pudo eliminar el archivo huérfano en Storage tras fallar "
+                "la persistencia de metadatos | bucket=%s | storage_path=%s",
+                bucket,
+                storage_path,
+            )
+            raise LibraryStorageError(
                 "No se pudieron guardar los metadatos ni limpiar el archivo de Storage."
             ) from cleanup_error
         raise
 
 
-def retrieve_and_verify_library_file(
+def _verify_and_download_from_metadata(
     client: Any,
+    metadata: dict[str, Any],
     *,
-    storage_path: str,
     expected_checksum: str | None = None,
-    bucket: str = LIBRARY_STORAGE_BUCKET,
 ) -> bytes:
-    """Recupera los bytes desde Storage y verifica que coincidan con el checksum."""
-    metadata = get_library_file_metadata(client, storage_path, bucket=bucket)
     stored_checksum = metadata.get("checksum")
     if not isinstance(stored_checksum, str):
-        raise TypeError("El checksum persistido del archivo no es válido.")
+        raise LibraryIntegrityError("El checksum persistido del archivo no es válido.")
     normalized_expected = validate_library_checksum(stored_checksum)
-    if (
-        expected_checksum is not None
-        and validate_library_checksum(expected_checksum) != normalized_expected
+    if expected_checksum is not None and not hmac.compare_digest(
+        validate_library_checksum(expected_checksum),
+        normalized_expected,
     ):
         raise ValueError("El checksum esperado no coincide con los metadatos guardados.")
+
+    storage_path = metadata.get("storage_path")
+    if not isinstance(storage_path, str) or not storage_path.strip():
+        raise LibraryIntegrityError(
+            "Los metadatos del archivo no contienen una ruta de Storage válida."
+        )
+    bucket = metadata.get("bucket") or LIBRARY_STORAGE_BUCKET
+    if not isinstance(bucket, str) or not bucket.strip():
+        raise LibraryIntegrityError(
+            "Los metadatos del archivo no contienen un bucket válido."
+        )
+
     recovered_bytes = download_library_file_from_storage(
         client,
         storage_path,
@@ -754,6 +788,37 @@ def retrieve_and_verify_library_file(
             "Los bytes recuperados de Storage no coinciden con el checksum registrado."
         )
     return recovered_bytes
+
+
+def retrieve_and_verify_library_file(
+    client: Any,
+    *,
+    storage_path: str,
+    expected_checksum: str | None = None,
+    bucket: str = LIBRARY_STORAGE_BUCKET,
+) -> bytes:
+    """Recupera los bytes desde Storage por ruta y verifica su checksum."""
+    metadata = get_library_file_metadata(client, storage_path, bucket=bucket)
+    return _verify_and_download_from_metadata(
+        client,
+        metadata,
+        expected_checksum=expected_checksum,
+    )
+
+
+def retrieve_and_verify_library_file_by_version_id(
+    client: Any,
+    *,
+    version_id: UUID | str,
+    expected_checksum: str | None = None,
+) -> bytes:
+    """Recupera los bytes desde Storage por version_id y verifica su checksum."""
+    metadata = get_library_file_metadata_by_version_id(client, version_id)
+    return _verify_and_download_from_metadata(
+        client,
+        metadata,
+        expected_checksum=expected_checksum,
+    )
 
 
 def publish_library_version_service(
