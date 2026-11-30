@@ -292,7 +292,15 @@ def get_library_resource_version(
 def publish_library_version(
     version_id: UUID,
     payload: Annotated[dict, Depends(verify_supabase_jwt)],
+    x_organization_id: Annotated[
+        UUID | None, Header(alias="X-Organization-ID")
+    ] = None,
 ) -> LibraryPublicationResponse:
     user_id = _extract_user_id(payload)
     client = _require_database()
-    return publish_library_version_service(client, version_id, user_id)
+    return publish_library_version_service(
+        client,
+        version_id,
+        user_id,
+        organization_id=x_organization_id,
+    )
