@@ -127,6 +127,23 @@ class FakeQuery:
         if self.inserted is not None and self.database.database_error is not None:
             raise self.database.database_error
 
+        if self.schema_name == "library":
+            rows = self.database.library_rows.get(self.table_name, [])
+            if self.updated is not None:
+                updated_rows = []
+                for row in rows:
+                    match = all(str(row.get(f)) == v for f, v in self.filters.items())
+                    if match:
+                        row.update(self.updated)
+                        updated_rows.append(row.copy())
+                return SimpleNamespace(data=updated_rows)
+
+            for field, value in self.filters.items():
+                rows = [row for row in rows if str(row.get(field)) == value]
+            if self._limit is not None:
+                rows = rows[: self._limit]
+            return SimpleNamespace(data=rows)
+
         if self.schema_name != "dataset":
             external_rows = self.database.external_rows.get(
                 (self.schema_name, self.table_name)
@@ -239,11 +256,18 @@ class FakeSupabase:
         self.track_dataset_accesses = False
         self.external_rows = {}
         self.library_version_id = str(uuid4())
+        self.library_resource_id = str(uuid4())
         self.library_rows = {
+            "resources": [
+                {
+                    "id": self.library_resource_id,
+                    "owner_organization_id": self.organization_id,
+                }
+            ],
             "resource_versions": [
                 {
                     "id": self.library_version_id,
-                    "resource_id": str(uuid4()),
+                    "resource_id": self.library_resource_id,
                     "version": "1.0.0",
                     "status": "approved",
                     "author": {"status": "known", "name": "Equipo científico"},
