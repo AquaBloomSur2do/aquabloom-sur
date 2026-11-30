@@ -1409,7 +1409,7 @@ export function ScientificJobDetail({
                 {typeof pilotReport.results?.prediction_value === 'number' && (
                   <div className="detail">
                     <span>Predicción del informe</span>
-                    <b>{formatMetric(pilotReport.results.prediction_value)}</b>
+                    <b>{formatResultMeasurement(pilotReport.results.prediction_value).label}</b>
                   </div>
                 )}
                 {normalizeLimitations(pilotReport.limitations).length > 0 && (
