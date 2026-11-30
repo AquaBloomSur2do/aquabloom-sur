@@ -35,6 +35,7 @@ from apps.api.app.domains.library.schemas_library import (
     LibraryResourceListItem,
     LibraryResourceVersionCreate,
     LibraryResourceVersionDetails,
+    LibraryResourceVersionUpdate,
     LibraryStartupStatus,
     LibraryVersionCreate,
     LibraryVersionResponse,
@@ -53,6 +54,7 @@ from apps.api.app.domains.library.service_library import (
     list_library_resource_versions_service,
     list_library_resources_service,
     publish_library_version_service,
+    update_library_resource_version_service,
     upload_library_file_service,
 )
 
@@ -323,4 +325,25 @@ def publish_library_version(
         version_id,
         user_id,
         organization_id=x_organization_id,
+    )
+
+
+@router.patch(
+    "/versions/{version_id}",
+    response_model=LibraryResourceVersionDetails,
+)
+def update_library_resource_version(
+    version_id: UUID,
+    version_update: LibraryResourceVersionUpdate,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    client = _require_database()
+    user_id = _extract_user_id(payload)
+    return update_library_resource_version_service(
+        client,
+        str(user_id),
+        organization_id,
+        version_id,
+        version_update,
     )
