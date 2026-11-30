@@ -33,4 +33,34 @@ describe('PageState', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Acceso denegado');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
+
+  it('deshabilita el reintento y lo anuncia mientras está en curso', () => {
+    render(
+      <PageState
+        variant="error"
+        message="La API no respondió."
+        onRetry={vi.fn()}
+        isRetrying
+      />
+    );
+
+    const retryButton = screen.getByRole('button', {
+      name: 'Reintentando...',
+    });
+    expect(retryButton).toBeDisabled();
+    expect(retryButton).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('alert')).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('muestra la referencia de correlación del error', () => {
+    render(
+      <PageState
+        variant="error"
+        message="Servicio no disponible."
+        correlationId="corr-503"
+      />
+    );
+
+    expect(screen.getByText('corr-503')).toBeInTheDocument();
+  });
 });
