@@ -38,6 +38,8 @@ class LibraryPublicationResponse(BaseModel):
     version_id: UUID
     actor: UUID
     event_date: datetime
+    published_by: UUID
+    published_at: datetime
     version: str
     operation: Literal["publish"]
     status: Literal["published"]
@@ -271,6 +273,29 @@ class LibraryResourceVersionCreate(BaseModel):
     author: ResourceAuthor
     license: ResourceLicense | None
     source: ResourceSource
+
+
+class LibraryResourceVersionUpdate(BaseModel):
+    version: SemVer | None = None
+    author: ResourceAuthor | None = None
+    license: ResourceLicense | None = None
+    source: ResourceSource | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def validate_non_empty_update(self) -> "LibraryResourceVersionUpdate":
+        if not self.model_fields_set:
+            raise ValueError(
+                "Debe enviarse al menos un campo para actualizar."
+            )
+        if "version" in self.model_fields_set and self.version is None:
+            raise ValueError("La versión no puede ser nula.")
+        if "author" in self.model_fields_set and self.author is None:
+            raise ValueError("El autor no puede ser nulo.")
+        if "source" in self.model_fields_set and self.source is None:
+            raise ValueError("La fuente no puede ser nula.")
+        return self
 
 
 class LibraryResourceVersionCreated(BaseModel):

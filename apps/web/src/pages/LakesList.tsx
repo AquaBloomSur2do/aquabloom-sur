@@ -24,7 +24,14 @@ const normalizeLakesResponse = (payload: unknown): LakeSummary[] => {
   return [];
 };
 
-const getStationCount = (lake: LakeSummary): number => {
+// GET /api/v1/lakes devuelve `stations_count`; `station_count` se mantiene por compatibilidad.
+type LakeListItem = LakeSummary & { stations_count?: number };
+
+const getStationCount = (lake: LakeListItem): number => {
+  if (typeof lake.stations_count === 'number') {
+    return lake.stations_count;
+  }
+
   if (typeof lake.station_count === 'number') {
     return lake.station_count;
   }

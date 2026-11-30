@@ -7,7 +7,7 @@ import { getActiveOrganizationId } from '../services/executions';
 import type {
   LibraryResource,
   LibraryReviewDecision,
-  LibraryReviewRequest,
+  LibraryVersionReviewResponse,
 } from '../services/library';
 import { LibraryResourceDetail } from './Library';
 
@@ -45,6 +45,7 @@ function createInitialResource(): LibraryResource {
       status: 'draft',
       author: { status: 'known', name: 'Autora principal' },
       license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
+      source: { name: 'Repositorio científico', url: null },
       created_at: '2026-11-29T00:00:00Z',
       review_request: null,
     },
@@ -64,11 +65,11 @@ function renderDetail() {
   );
 }
 
-describe('S3-72 recorrido web de revisión', () => {
+describe('S3-72 decisiones web de revisión', () => {
   let persistedResource: LibraryResource;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     persistedResource = createInitialResource();
     vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
 
@@ -76,64 +77,42 @@ describe('S3-72 recorrido web de revisión', () => {
       if (path === 'library/resources') {
         return [structuredClone(persistedResource)];
       }
+      if (path === 'library/resources/resource-1/versions') {
+        return persistedResource.version
+          ? [structuredClone(persistedResource.version)]
+          : [];
+      }
       throw new Error(`Ruta GET inesperada: ${path}`);
     });
 
     vi.mocked(apiClient.post).mockImplementation(async (path, body) => {
-      if (path === 'library/versions/version-1/review-requests') {
-        const request: LibraryReviewRequest = {
-          id: 'review-1',
-          resource_version_id: 'version-1',
-          organization_id: 'org-1',
-          author_id: 'author-1',
-          status: 'submitted',
-          decision: null,
-          reason: null,
-          submitted_at: '2026-11-29T12:00:00Z',
-          decided_by: null,
-          decided_at: null,
-        };
-        if (persistedResource.version) {
-          persistedResource = {
-            ...persistedResource,
-            version: {
-              ...persistedResource.version,
-              status: 'submitted',
-              review_request: request,
-            },
-          };
-        }
-        return structuredClone(request);
-      }
-
-      if (path === 'library/review-requests/review-1/decision') {
+      if (path === 'library/versions/version-1/reviews') {
         const payload = body as {
           decision: LibraryReviewDecision;
           reason: string;
         };
-        const decidedRequest: LibraryReviewRequest = {
-          id: 'review-1',
-          resource_version_id: 'version-1',
-          organization_id: 'org-1',
-          author_id: 'author-1',
-          status: payload.decision,
+        const response: LibraryVersionReviewResponse = {
+          review_id: 'review-1',
+          version_id: 'version-1',
+          reviewer_id: 'reviewer-2',
           decision: payload.decision,
           reason: payload.reason,
-          submitted_at: '2026-11-29T12:00:00Z',
-          decided_by: 'reviewer-2',
-          decided_at: '2026-11-29T12:30:00Z',
+          previous_status: 'submitted',
+          resulting_status:
+            payload.decision === 'approved' ? 'approved' : 'draft',
+          reviewed_at: '2026-11-29T12:30:00Z',
         };
         if (persistedResource.version) {
           persistedResource = {
             ...persistedResource,
             version: {
               ...persistedResource.version,
-              status: payload.decision,
-              review_request: decidedRequest,
+              status: response.resulting_status,
+              review_request: null,
             },
           };
         }
-        return structuredClone(decidedRequest);
+        return structuredClone(response);
       }
 
       throw new Error(`Ruta POST inesperada: ${path}`);
@@ -142,7 +121,13 @@ describe('S3-72 recorrido web de revisión', () => {
 
   afterEach(cleanup);
 
-  it('envía a revisión, aprueba y conserva el estado al desmontar y volver a montar', async () => {
+  it('aprueba una versión enviada y conserva el estado tras volver a montar', async () => {
+    if (persistedResource.version) {
+      persistedResource = {
+        ...persistedResource,
+        version: { ...persistedResource.version, status: 'submitted' },
+      };
+    }
     const firstVisit = renderDetail();
 
     expect(
@@ -150,74 +135,48 @@ describe('S3-72 recorrido web de revisión', () => {
         name: 'Protocolo de monitoreo limnológico',
       })
     ).toBeInTheDocument();
-    expect(screen.getAllByText('Borrador').length).toBeGreaterThan(0);
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Enviar versión a revisión' })
-    );
-
-    expect(
-      await screen.findByLabelText('Decisión de revisión')
-    ).toBeInTheDocument();
     expect(screen.getAllByText('En revisión').length).toBeGreaterThan(0);
 
-    fireEvent.change(screen.getByLabelText('Decisión de revisión'), {
+    fireEvent.change(await screen.findByLabelText('Decisión de revisión'), {
       target: { value: 'approved' },
     });
     fireEvent.change(screen.getByLabelText('Motivo de la decisión'), {
       target: { value: 'Criterios técnicos verificados.' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
-    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
 
-    expect(
-      await screen.findByText('Criterios técnicos verificados.')
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('Aprobada').length).toBeGreaterThan(0);
+    expect(await screen.findAllByText('Aprobada')).not.toHaveLength(0);
 
     firstVisit.unmount();
     renderDetail();
 
-    expect(
-      await screen.findByText('Criterios técnicos verificados.')
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('Aprobada').length).toBeGreaterThan(0);
-    expect(
-      screen.queryByRole('button', { name: 'Enviar versión a revisión' })
-    ).not.toBeInTheDocument();
+    expect(await screen.findAllByText('Aprobada')).not.toHaveLength(0);
     expect(
       screen.queryByRole('button', { name: 'Registrar decisión' })
     ).not.toBeInTheDocument();
   });
 
-  it('conserva los cambios solicitados y el motivo al recargar la página', async () => {
-    const firstVisit = renderDetail();
+  it('devuelve a borrador la versión cuando se solicitan cambios', async () => {
+    if (persistedResource.version) {
+      persistedResource = {
+        ...persistedResource,
+        version: { ...persistedResource.version, status: 'submitted' },
+      };
+    }
+    renderDetail();
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Enviar versión a revisión' })
-    );
-
-    fireEvent.change(
-      await screen.findByLabelText('Decisión de revisión'),
-      { target: { value: 'changes_requested' } }
-    );
+    fireEvent.change(await screen.findByLabelText('Decisión de revisión'), {
+      target: { value: 'changes_requested' },
+    });
     fireEvent.change(screen.getByLabelText('Motivo de la decisión'), {
       target: { value: 'Falta adjuntar anexo metodológico.' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
-    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
-
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
+    expect(await screen.findAllByText('Borrador')).not.toHaveLength(0);
     expect(
-      await screen.findByText('Falta adjuntar anexo metodológico.')
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('Cambios solicitados').length).toBeGreaterThan(0);
-
-    firstVisit.unmount();
-    renderDetail();
-
-    expect(
-      await screen.findByText('Falta adjuntar anexo metodológico.')
-    ).toBeInTheDocument();
-    expect(screen.getAllByText('Cambios solicitados').length).toBeGreaterThan(0);
+      screen.queryByRole('button', { name: 'Registrar decisión' })
+    ).not.toBeInTheDocument();
   });
 });

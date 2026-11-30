@@ -194,12 +194,16 @@ def test_publish_records_required_audit_fields_without_private_content(
     result = response.json()
     assert result["actor"] == database.actor_id
     assert result["version"] == "1.2.3-beta.1"
+    assert result["published_by"] == database.actor_id
+    assert result["published_at"] == result["event_date"]
     assert result["operation"] == "publish"
     assert result["status"] == "published"
     assert set(result) == {
         "version_id",
         "actor",
         "event_date",
+        "published_by",
+        "published_at",
         "version",
         "operation",
         "status",
@@ -219,9 +223,14 @@ def test_publish_records_required_audit_fields_without_private_content(
     assert datetime.fromisoformat(event["event_date"]) == datetime.fromisoformat(
         result["event_date"]
     )
+    published_version = database.library_tables["resource_versions"][0]
+    assert published_version["published_by"] == database.actor_id
+    assert datetime.fromisoformat(published_version["published_at"]) == (
+        datetime.fromisoformat(result["published_at"])
+    )
     assert "SYNTHETIC_PRIVATE" not in repr(event)
     assert "SYNTHETIC_PRIVATE" not in response.text
-    assert database.library_tables["resource_versions"][0]["status"] == "published"
+    assert published_version["status"] == "published"
 
 
 def test_publish_rejects_non_admin_and_unapproved_versions(monkeypatch):
