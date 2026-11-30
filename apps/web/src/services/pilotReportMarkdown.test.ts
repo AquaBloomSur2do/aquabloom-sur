@@ -181,4 +181,54 @@ describe('pilotReportMarkdown', () => {
     expect(md).toContain('Muestra 1: Valor inválido');
     expect(md).toContain('Muestra 2: No informado por la API');
   });
+
+  it('usa la precisión del contrato para que el .md coincida con la ficha', () => {
+    const base = makeBaseJob();
+    const job = makeBaseJob({ result: { ...base.result, precision: 2 } });
+
+    const md = buildPilotReportMarkdown(job);
+
+    expect(md).toContain('**Valor de predicción:** 14.50 ug/L');
+    expect(md).toContain('**MAE:** 1.25 ug/L');
+    expect(md).toContain('**RMSE:** 2.10 ug/L');
+    expect(md).toContain('Muestra 1: 14.50 ug/L');
+    expect(md).toContain('**Muestras de entrenamiento:** 8');
+  });
+
+  it('no escribe null ni NaN cuando los conteos de muestras faltan o son inválidos', () => {
+    const base = makeBaseJob();
+    const report = base.result!.pilot_report!;
+    const withCounts = (train: unknown, validation: unknown) =>
+      buildPilotReportMarkdown(
+        makeBaseJob({
+          result: {
+            ...base.result,
+            pilot_report: {
+              ...report,
+              results: {
+                ...report.results,
+                train_sample_count: train as number,
+                validation_sample_count: validation as number,
+              },
+            },
+          },
+        })
+      );
+
+    const missing = withCounts(null, undefined);
+    expect(missing).toContain('**Muestras de entrenamiento:** No informado por la API');
+    expect(missing).toContain('**Muestras de validación:** No informado por la API');
+
+    const invalid = withCounts(Number.NaN, 2.5);
+    expect(invalid).toContain('**Muestras de entrenamiento:** Valor inválido');
+    expect(invalid).toContain('**Muestras de validación:** Valor inválido');
+
+    const zero = withCounts(0, 3);
+    expect(zero).toContain('**Muestras de entrenamiento:** 0');
+    expect(zero).toContain('**Muestras de validación:** 3');
+
+    for (const md of [missing, invalid, zero]) {
+      expect(md).not.toMatch(/Muestras de (entrenamiento|validación):\*\* (null|undefined|NaN)/);
+    }
+  });
 });

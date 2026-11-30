@@ -351,3 +351,4 @@ class ModelArtifactAccess(BaseModel):
     expires_in: int = Field(gt=0)
     checksum: str | None = None
     size_bytes: int | None = Field(default=None, ge=0)
+    

@@ -1,4 +1,4 @@
-import { apiClient } from './apiClient';
+import { ApiError, apiClient } from './apiClient';
 
 const ACTIVE_ORG_STORAGE_KEY = 'aquabloom:active_organization_id';
 
@@ -56,16 +56,31 @@ export interface DatasetProvenance {
 
 export interface PointPredictionItem {
   point_id?: string;
+  station_id?: string | null;
   station_name?: string | null;
   station_code?: string | null;
+  label?: string | null;
+  quality?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   predicted_value?: number | null;
+  prediction_value?: number | null;
   value?: number | null;
   unit?: string | null;
   precision?: number | null;
   warning?: string | null;
   warnings?: string[];
+}
+
+export interface EstimationUncertaintyPayload {
+  calibrated?: boolean;
+  lower?: number | null;
+  lower_bound?: number | null;
+  upper?: number | null;
+  upper_bound?: number | null;
+  value?: number | null;
+  unit?: string | null;
+  [key: string]: unknown;
 }
 
 export interface PilotReportMethod {
@@ -120,7 +135,12 @@ export interface TrainingJobResult {
   } | null;
   baseline?: BaselineInfo;
   prediction_value?: number;
+  estimated_value?: number;
+  value?: number;
+  chlorophyll_a?: number;
+  clorofila_a?: number;
   predictions?: number[] | PointPredictionItem[];
+  points?: PointPredictionItem[];
   metrics?: TrainingMetrics;
   reproducibility?: ReproducibilityMetadata | null;
   version?: string | null;
@@ -128,14 +148,21 @@ export interface TrainingJobResult {
   model_version_id?: string | null;
   unit?: string | null;
   precision?: number | null;
+  unidad?: string | null;
+  uncertainty?: number | EstimationUncertaintyPayload | null;
+  uncertainty_calibrated?: boolean;
+  usage_limits?: string[];
+  warnings?: string[];
+  status?: 'queued' | 'running' | 'completed' | 'failed' | string;
   point_count?: number;
   model_id?: string;
   artifact_checksum?: string;
+  message?: string;
+  acquisition_date?: string | null;
+  scene_identifier?: string | null;
   provenance?: DatasetProvenance | null;
   limitations?: string[];
   pilot_report?: PilotReport | null;
-  status?: 'queued' | 'running' | 'completed' | 'failed' | string;
-  warnings?: string[];
   [key: string]: unknown;
 }
 
@@ -189,7 +216,20 @@ export async function getActiveOrganizationId(
       setActiveOrganizationId(firstId);
     }
     return firstId;
-  } catch {
+  } catch (error) {
+    const errorName =
+      error && typeof error === 'object' && 'name' in error
+        ? (error as { name?: unknown }).name
+        : null;
+
+    if (
+      (error instanceof ApiError &&
+        (error.isCancelled || error.status === 401)) ||
+      errorName === 'AbortError'
+    ) {
+      throw error;
+    }
+
     return null;
   }
 }
