@@ -54,8 +54,9 @@ BEGIN
           AND version_id = test_version_id
           AND author_id = test_author_id
           AND status = 'submitted'
+          AND created_at IS NOT NULL
     ) THEN
-        RAISE EXCEPTION 'No se persistió la solicitud de revisión en library.resource_review_requests.';
+        RAISE EXCEPTION 'No se persistieron los datos iniciales de la solicitud de revisión.';
     END IF;
 
     BEGIN
