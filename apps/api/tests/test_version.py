@@ -5,14 +5,19 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import ExitStack
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from apps.api.app import main as api_main
 from apps.api.app.core.config import Settings
 from apps.api.app.core.system import get_system_settings
 from apps.api.app.core.system import router as system_router
+from apps.api.app.gateway.health_gateway import (
+    get_database_health_checker,
+    get_health_http_client_factory,
+    get_health_settings,
+)
 from apps.api.app.main import app as core_app
 
 FORBIDDEN_CONFIG_KEYS = {
@@ -155,10 +160,30 @@ def test_version_and_health_do_not_leak_internal_configuration(
     monkeypatch: pytest.MonkeyPatch,
 ):
     test_settings = _build_settings(git_sha="deadbeef")
-    monkeypatch.setattr(
-        api_main,
-        "check_supabase_connection",
-        lambda: {"status": "ok"},
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "ok"})
+
+    def http_client_factory(timeout_seconds: float) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=timeout_seconds,
+            transport=httpx.MockTransport(handler),
+        )
+
+    monkeypatch.setitem(
+        core_app.dependency_overrides,
+        get_health_settings,
+        lambda: test_settings,
+    )
+    monkeypatch.setitem(
+        core_app.dependency_overrides,
+        get_database_health_checker,
+        lambda: lambda: {"status": "ok"},
+    )
+    monkeypatch.setitem(
+        core_app.dependency_overrides,
+        get_health_http_client_factory,
+        lambda: http_client_factory,
     )
     client = core_app_client(test_settings)
 
