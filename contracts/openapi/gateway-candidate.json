@@ -4278,6 +4278,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
+      "commit": "4a00f45",
       "commit": "c046b89",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
