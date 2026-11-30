@@ -29,6 +29,13 @@ from apps.scientific.app.domains.execution.service_execution import (
 
 router = APIRouter(prefix="/api/v1/executions", tags=["Gateway"])
 
+WEB_EXECUTION_ERROR_RESPONSES = {
+    401: {"description": "No autenticado o token inválido."},
+    404: {"description": "No se encontró la versión del dataset."},
+    409: {"description": "La versión del dataset no está publicada."},
+    503: {"description": "Servicio de base de datos no disponible."},
+}
+
 
 class WebExecutionJobCreate(BaseModel):
     dataset_version_id: UUID | None = None
@@ -43,6 +50,20 @@ def _require_database():
             detail="Servicio de base de datos no disponible.",
         )
     return supabase
+
+
+def _invalid_config_detail(prefix: str, exc: ValueError) -> str:
+    """Mensaje 422 seguro: nombra los campos, sin texto interno ni URLs de Pydantic."""
+    errors = getattr(exc, "errors", None)
+    fields = (
+        sorted({".".join(str(part) for part in error.get("loc", ())) for error in errors()})
+        if callable(errors)
+        else []
+    )
+    fields = [field for field in fields if field]
+    if fields:
+        return f"{prefix}: revisa {', '.join(fields)}."
+    return f"{prefix}."
 
 
 def _extract_user_id(user: dict[str, Any]) -> UUID:
@@ -75,30 +96,44 @@ def _build_training_job_create(
             detail="El identificador de versión del dataset no es un UUID válido.",
         ) from exc
 
-    raw_dataset_id = payload.config.get("dataset_id")
-    if raw_dataset_id is None:
-        version_record = get_dataset_version_for_training(
-            client, version_id, organization_id
+    # La versión se valida siempre (organización y estado PUBLISHED), también
+    # cuando el cliente envía config.dataset_id: ese valor no evita la consulta.
+    version_record = get_dataset_version_for_training(
+        client, version_id, organization_id
+    )
+    if not version_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró la versión del dataset.",
         )
-        if not version_record:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No se encontró la versión del dataset.",
-            )
-        if str(version_record.get("state", "")).upper() != "PUBLISHED":
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Solo se pueden entrenar versiones publicadas.",
-            )
-        raw_dataset_id = version_record.get("dataset_id")
+    if str(version_record.get("state", "")).upper() != "PUBLISHED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Solo se pueden entrenar versiones publicadas.",
+        )
 
     try:
-        dataset_id = UUID(str(raw_dataset_id))
+        dataset_id = UUID(str(version_record.get("dataset_id")))
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="El identificador del dataset no es un UUID válido.",
         ) from exc
+
+    raw_dataset_id = payload.config.get("dataset_id")
+    if raw_dataset_id is not None:
+        try:
+            requested_dataset_id = UUID(str(raw_dataset_id))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="El identificador del dataset no es un UUID válido.",
+            ) from exc
+        if requested_dataset_id != dataset_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="La versión no pertenece al dataset indicado.",
+            )
 
     training_kwargs: dict[str, Any] = {
         "dataset_id": dataset_id,
@@ -114,7 +149,7 @@ def _build_training_job_create(
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Configuración de entrenamiento inválida: {exc}",
+            detail=_invalid_config_detail("Configuración de entrenamiento inválida", exc),
         ) from exc
 
     return JobCreate(job_type="training", config=training_config)
@@ -182,7 +217,7 @@ def _build_estimation_job_create(payload: WebExecutionJobCreate) -> JobCreate:
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Configuración de estimación inválida: {exc}",
+            detail=_invalid_config_detail("Configuración de estimación inválida", exc),
         ) from exc
 
     return JobCreate(
@@ -195,6 +230,7 @@ def _build_estimation_job_create(payload: WebExecutionJobCreate) -> JobCreate:
     "/jobs",
     response_model=JobResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses=WEB_EXECUTION_ERROR_RESPONSES,
 )
 def submit_web_execution_job(
     payload: WebExecutionJobCreate,
@@ -209,7 +245,10 @@ def submit_web_execution_job(
     client = _require_database()
     user_id = _extract_user_id(user)
 
-    idempotency_key = x_idempotency_key.strip() if x_idempotency_key else None
+    # `is not None`: "" y "   " se rechazan igual; solo la ausencia equivale a None.
+    idempotency_key = (
+        x_idempotency_key.strip() if x_idempotency_key is not None else None
+    )
     if idempotency_key == "":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
