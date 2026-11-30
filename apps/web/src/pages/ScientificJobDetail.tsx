@@ -133,6 +133,13 @@ function displayValue(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
+function formatPilotReportMetric(value: number): string {
+  if (!Number.isFinite(value)) {
+    return 'No disponible';
+  }
+  return Number.isInteger(value) ? String(value) : value.toFixed(4);
+}
+
 function MeasurementValue({
   measurement,
   showUnit = true,
@@ -1414,6 +1421,11 @@ export function ScientificJobDetail({
                         pilotReport.results.prediction_value
                       )}
                     />
+                    <b>
+                      {formatPilotReportMetric(
+                        pilotReport.results.prediction_value
+                      )}
+                    </b>
                   </div>
                 )}
                 {normalizeLimitations(pilotReport.limitations).length > 0 && (
