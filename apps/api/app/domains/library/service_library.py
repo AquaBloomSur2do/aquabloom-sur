@@ -1,13 +1,15 @@
+import hashlib
 import logging
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
 from postgrest.exceptions import APIError
 
 from apps.api.app.core.config import Settings
+from apps.api.app.domains.library import domain_library
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_AUTH_PROVIDER,
     LIBRARY_MODULE_NAME,
@@ -16,16 +18,38 @@ from apps.api.app.domains.library.domain_library import (
     LIBRARY_STATUS_ROUTE,
     RESOURCE_CREATE_ROLES,
     REVIEW_ROLES,
+    LibraryAccessDeniedError,
+    LibraryFileValidationError,
+    LibraryResourceNotFoundError,
+    LibraryVersionNotFoundError,
     SelfReviewForbiddenError,
+    build_library_version_record,
+    can_create_library_version,
+    can_read_library_version,
     ensure_not_self_review,
     extract_authenticated_subject,
     is_library_route_registered,
+    reconstruct_library_version_response,
+    validate_library_upload,
 )
 from apps.api.app.domains.library.model_library import (
+    LIBRARY_STORAGE_BUCKET,
+    LibraryStorageError,
+    fetch_active_memberships,
+    fetch_active_organization_membership,
+    fetch_library_resource,
+    fetch_library_resource_by_id,
+    fetch_library_resource_version_by_id,
+    fetch_library_version,
     get_library_environment_snapshot,
+    insert_library_publication_event,
+    insert_library_resource_version,
+    publish_approved_library_version,
+    upload_library_file_to_storage,
 )
 from apps.api.app.domains.library.schemas_library import (
     LibraryAuthorizationInfo,
+    LibraryFileUploadResponse,
     LibraryResourceCreate,
     LibraryResourceCreated,
     LibraryResourceListItem,
@@ -33,10 +57,65 @@ from apps.api.app.domains.library.schemas_library import (
     LibraryResourceVersionDetails,
     LibraryResourceVersionUpdate,
     LibraryStartupStatus,
+    LibraryVersionCreate,
     ReviewDecisionInput,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def upload_library_file_service(
+    client: Any,
+    *,
+    raw_filename: str | None,
+    content_type: str | None,
+    content: bytes,
+    uploaded_by: str,
+    max_bytes: int | None = None,
+) -> LibraryFileUploadResponse:
+    """Valida el archivo antes de subirlo y coordina el envío a Storage."""
+    effective_max_bytes = (
+        domain_library.MAX_LIBRARY_FILE_BYTES if max_bytes is None else max_bytes
+    )
+    try:
+        safe_name, extension, resolved_mime = validate_library_upload(
+            filename=raw_filename,
+            content_type=content_type,
+            size_bytes=len(content),
+            max_bytes=effective_max_bytes,
+        )
+    except LibraryFileValidationError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message,
+        ) from exc
+
+    digest = hashlib.sha256(content).hexdigest()[:16]
+    storage_path = f"{uploaded_by}/{uuid4()}-{digest}{extension}"
+
+    try:
+        stored = upload_library_file_to_storage(
+            client,
+            storage_path=storage_path,
+            content=content,
+            content_type=resolved_mime,
+            bucket=LIBRARY_STORAGE_BUCKET,
+        )
+    except LibraryStorageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    return LibraryFileUploadResponse(
+        filename=safe_name,
+        extension=extension,
+        content_type=resolved_mime,
+        size_bytes=len(content),
+        bucket=stored["bucket"],
+        storage_path=stored["storage_path"],
+        uploaded_by=uploaded_by,
+    )
 
 
 def collect_application_route_paths(
@@ -146,6 +225,67 @@ def verify_library_module_startup(
         startup_status.environment,
     )
     return startup_status
+
+
+def create_library_version_service(
+    client: Any,
+    payload: LibraryVersionCreate,
+    user_id: UUID,
+) -> dict[str, Any]:
+    resource = fetch_library_resource_by_id(client, payload.resource_id)
+    if resource is None:
+        raise LibraryResourceNotFoundError(
+            "No se encontró el recurso de biblioteca."
+        )
+
+    owner_org_id = str(resource.get("owner_organization_id") or "")
+    membership = fetch_active_organization_membership(client, owner_org_id, user_id)
+    if membership is None:
+        # Oculta existencia de recursos de otras organizaciones para evitar enumeración.
+        raise LibraryResourceNotFoundError(
+            "No se encontró el recurso de biblioteca."
+        )
+
+    if not can_create_library_version(membership.get("role")):
+        raise LibraryAccessDeniedError(
+            "No tienes permisos para crear versiones en este recurso de biblioteca."
+        )
+
+    record = build_library_version_record(payload, user_id)
+    inserted = insert_library_resource_version(client, record)
+    return reconstruct_library_version_response(inserted)
+
+
+def get_library_version_service(
+    client: Any,
+    version_id: UUID,
+    user_id: UUID,
+) -> dict[str, Any]:
+    row = fetch_library_resource_version_by_id(client, version_id)
+    if row is None:
+        raise LibraryVersionNotFoundError(
+            "Versión de biblioteca no encontrada."
+        )
+
+    resource_id = UUID(str(row["resource_id"]))
+    resource = fetch_library_resource_by_id(client, resource_id)
+    if resource is None:
+        raise LibraryVersionNotFoundError(
+            "Versión de biblioteca no encontrada."
+        )
+
+    owner_org_id = str(resource.get("owner_organization_id") or "")
+    membership = fetch_active_organization_membership(client, owner_org_id, user_id)
+    if not can_read_library_version(
+        resource_visibility=resource.get("visibility"),
+        version_status=row.get("status"),
+        has_active_membership=membership is not None,
+    ):
+        raise LibraryVersionNotFoundError(
+            "Versión de biblioteca no encontrada."
+        )
+
+    return reconstruct_library_version_response(row)
 
 
 def _validate_membership(
@@ -437,8 +577,6 @@ def get_library_resource_version_service(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La base de datos devolvió una versión con formato inválido.",
         ) from exc
-
-
 def list_library_resources_service(
     client,
     user_id: str,
