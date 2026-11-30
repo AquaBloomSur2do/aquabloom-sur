@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from './apiClient';
 import { getActiveOrganizationId } from './executions';
 import {
+  fetchActiveLibraryLakes,
   getLibraryResource,
   listLibraryResources,
   type LibraryResource,
@@ -19,13 +20,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function resource(id: string): LibraryResource {
+function buildResource(
+  id: string,
+  lakeId: string | null = null
+): LibraryResource {
   return {
     id,
     owner_organization_id: 'org-1',
     title: `Resource ${id}`,
     resource_type: 'document',
-    lake_id: null,
+    lake_id: lakeId,
     visibility: 'private',
     created_at: '2026-11-29T00:00:00Z',
     version: null,
@@ -45,6 +49,62 @@ describe('library service', () => {
     });
   });
 
+  it('envía lake_id y filtra recursos por lake_id', async () => {
+    const controller = new AbortController();
+    const r1 = buildResource('resource-1', 'lake-panguipulli');
+    const r2 = buildResource('resource-2', 'lake-villarrica');
+
+    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
+    vi.mocked(apiClient.get).mockResolvedValue([r1, r2]);
+
+    const filtered = await listLibraryResources({
+      lakeId: 'lake-panguipulli',
+      signal: controller.signal,
+    });
+
+    expect(apiClient.get).toHaveBeenCalledWith(
+      'library/resources?lake_id=lake-panguipulli',
+      {
+        headers: { 'X-Organization-ID': 'org-1' },
+        signal: controller.signal,
+      }
+    );
+    expect(filtered).toEqual([r1]);
+  });
+
+  it('carga páginas de /lakes filtrando activos y propagando AbortSignal', async () => {
+    const controller = new AbortController();
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce({
+        items: [
+          { id: 'lake-1', name: 'Lago Panguipulli', status: 'active' },
+          { id: 'lake-2', name: 'Lago Inactivo', status: 'inactive' },
+        ],
+        page: 1,
+        page_size: 2,
+        total: 3,
+      })
+      .mockResolvedValueOnce({
+        items: [{ id: 'lake-3', name: 'Lago Villarrica', status: 'active' }],
+        page: 2,
+        page_size: 2,
+        total: 3,
+      });
+
+    const lakes = await fetchActiveLibraryLakes(controller.signal);
+
+    expect(apiClient.get).toHaveBeenNthCalledWith(1, 'lakes?page=1&limit=100', {
+      signal: controller.signal,
+    });
+    expect(apiClient.get).toHaveBeenNthCalledWith(2, 'lakes?page=2&limit=100', {
+      signal: controller.signal,
+    });
+    expect(lakes).toEqual([
+      { id: 'lake-1', name: 'Lago Panguipulli' },
+      { id: 'lake-3', name: 'Lago Villarrica' },
+    ]);
+  });
+
   it('falla explícitamente si no hay organización activa', async () => {
     vi.mocked(getActiveOrganizationId).mockResolvedValue(null);
 
@@ -57,12 +117,12 @@ describe('library service', () => {
   it('busca el recurso visible solicitado en el listado', async () => {
     vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
     vi.mocked(apiClient.get).mockResolvedValue([
-      resource('resource-1'),
-      resource('resource-2'),
+      buildResource('resource-1'),
+      buildResource('resource-2'),
     ]);
 
     await expect(getLibraryResource('resource-2')).resolves.toEqual(
-      resource('resource-2'),
+      buildResource('resource-2')
     );
     await expect(getLibraryResource('hidden')).resolves.toBeNull();
   });

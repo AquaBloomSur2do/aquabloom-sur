@@ -88,44 +88,57 @@ export function LibraryPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    fetchActiveLibraryLakes()
+    const controller = new AbortController();
+    fetchActiveLibraryLakes(controller.signal)
       .then((activeLakes) => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setLakesError(null);
           setLakes(activeLakes);
         }
       })
       .catch((loadError) => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setLakesError(getErrorMessage(loadError));
         }
       });
 
     return () => {
-      active = false;
+      controller.abort();
     };
   }, []);
 
-  const loadResources = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      setResources(
-        await listLibraryResources({
+  const loadResources = useCallback(
+    async (signal?: AbortSignal) => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const items = await listLibraryResources({
           lakeId: selectedLakeId || undefined,
-        })
-      );
-    } catch (loadError) {
-      setError(loadError);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [selectedLakeId]);
+          signal,
+        });
+        if (!signal?.aborted) {
+          setResources(items);
+        }
+      } catch (loadError) {
+        if (!signal?.aborted) {
+          setError(loadError);
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [selectedLakeId]
+  );
 
   useEffect(() => {
+    const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadResources();
+    void loadResources(controller.signal);
+    return () => {
+      controller.abort();
+    };
   }, [loadResources, reloadKey]);
 
   const handleLakeChange = (nextLakeId: string) => {

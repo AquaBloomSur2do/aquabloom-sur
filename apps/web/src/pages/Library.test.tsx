@@ -163,4 +163,37 @@ describe('Library pages', () => {
       await screen.findByRole('link', { name: 'Monitoreo del Lago Llanquihue' })
     ).toBeInTheDocument();
   });
+
+  it('muestra aviso no bloqueante si falla la carga de lagos pero mantiene los recursos', async () => {
+    vi.mocked(fetchActiveLibraryLakes).mockRejectedValueOnce(
+      new Error('Error al cargar lagos')
+    );
+    vi.mocked(listLibraryResources).mockResolvedValueOnce([villarricaResource]);
+
+    renderLibraryApp('/library');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Error al cargar lagos'
+    );
+    expect(
+      screen.getByRole('link', { name: 'Guía del Lago Villarrica' })
+    ).toBeInTheDocument();
+  });
+
+  it('muestra mensaje vacío contextual cuando no hay recursos para el lago seleccionado', async () => {
+    vi.mocked(listLibraryResources).mockImplementation(async (options) => {
+      const lakeId =
+        options && !(options instanceof AbortSignal) ? options.lakeId : undefined;
+      if (lakeId === 'lake-2') {
+        return [];
+      }
+      return [villarricaResource, llanquihueResource];
+    });
+
+    renderLibraryApp('/library?lake_id=lake-2');
+
+    expect(
+      await screen.findByText('No hay recursos visibles para el lago seleccionado.')
+    ).toBeInTheDocument();
+  });
 });
