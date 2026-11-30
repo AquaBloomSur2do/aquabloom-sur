@@ -125,6 +125,13 @@ function displayValue(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
+function formatPilotReportMetric(value: number): string {
+  if (!Number.isFinite(value)) {
+    return 'No disponible';
+  }
+  return Number.isInteger(value) ? String(value) : value.toFixed(4);
+}
+
 function formatMetric(value: number | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return 'No disponible';
@@ -1371,7 +1378,11 @@ export function ScientificJobDetail({
                 {typeof pilotReport.results?.prediction_value === 'number' && (
                   <div className="detail">
                     <span>Predicción del informe</span>
-                    <b>{formatMetric(pilotReport.results.prediction_value)}</b>
+                    <b>
+                      {formatPilotReportMetric(
+                        pilotReport.results.prediction_value
+                      )}
+                    </b>
                   </div>
                 )}
                 {normalizeLimitations(pilotReport.limitations).length > 0 && (
