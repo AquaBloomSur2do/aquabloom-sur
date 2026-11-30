@@ -3,17 +3,21 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
+  decideLibraryReviewRequest,
   fetchActiveLibraryLakes,
   getLibraryResource,
   listLibraryResources,
+  submitLibraryVersionForReview,
   type LibraryResource,
 } from '../services/library';
 import { LibraryPage, LibraryResourceDetail } from './Library';
 
 vi.mock('../services/library', () => ({
+  decideLibraryReviewRequest: vi.fn(),
   fetchActiveLibraryLakes: vi.fn(),
   getLibraryResource: vi.fn(),
   listLibraryResources: vi.fn(),
+  submitLibraryVersionForReview: vi.fn(),
 }));
 
 const villarricaResource: LibraryResource = {
@@ -195,5 +199,88 @@ describe('Library pages', () => {
     expect(
       await screen.findByText('No hay recursos visibles para el lago seleccionado.')
     ).toBeInTheDocument();
+  });
+
+  it('permite enviar una versión borrador a revisión y registrar decisión', async () => {
+    const draftResource: LibraryResource = {
+      ...villarricaResource,
+      version: {
+        id: 'version-1',
+        resource_id: 'resource-1',
+        version: '1.0.0',
+        status: 'draft',
+        author: { status: 'known', name: 'Equipo científico' },
+        license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
+        created_at: '2026-11-29T00:00:00Z',
+        review_request: null,
+      },
+    };
+    const submittedResource: LibraryResource = {
+      ...draftResource,
+      version: {
+        id: 'version-1',
+        resource_id: 'resource-1',
+        version: '1.0.0',
+        status: 'submitted',
+        author: { status: 'known', name: 'Equipo científico' },
+        license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
+        created_at: '2026-11-29T00:00:00Z',
+        review_request: {
+          id: 'rev-1',
+          resource_version_id: 'version-1',
+          organization_id: 'org-1',
+          author_id: 'user-1',
+          status: 'submitted',
+          decision: null,
+          reason: null,
+          submitted_at: '2026-11-29T01:00:00Z',
+          decided_by: null,
+          decided_at: null,
+        },
+      },
+    };
+
+    vi.mocked(getLibraryResource)
+      .mockResolvedValueOnce(draftResource)
+      .mockResolvedValueOnce(submittedResource);
+    vi.mocked(submitLibraryVersionForReview).mockResolvedValueOnce({
+      id: 'rev-1',
+      resource_version_id: 'version-1',
+      organization_id: 'org-1',
+      author_id: 'user-1',
+      status: 'submitted',
+      decision: null,
+      reason: null,
+      submitted_at: '2026-11-29T01:00:00Z',
+      decided_by: null,
+      decided_at: null,
+    });
+    vi.mocked(decideLibraryReviewRequest).mockResolvedValueOnce({
+      id: 'rev-1',
+      resource_version_id: 'version-1',
+      organization_id: 'org-1',
+      author_id: 'user-1',
+      status: 'approved',
+      decision: 'approved',
+      reason: 'Aprobado tras revisión técnica',
+      submitted_at: '2026-11-29T01:00:00Z',
+      decided_by: 'reviewer-1',
+      decided_at: '2026-11-29T02:00:00Z',
+    });
+
+    renderLibraryApp('/library/resource-1');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Enviar versión a revisión' }));
+    expect(submitLibraryVersionForReview).toHaveBeenCalledWith('version-1');
+
+    fireEvent.change(await screen.findByLabelText('Motivo de la decisión'), {
+      target: { value: 'Aprobado tras revisión técnica' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
+
+    expect(decideLibraryReviewRequest).toHaveBeenCalledWith('rev-1', {
+      decision: 'approved',
+      reason: 'Aprobado tras revisión técnica',
+    });
   });
 });
