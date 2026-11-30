@@ -2,8 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
-import { ApiError } from '../services/apiClient';
+import { PilotReportPanel } from '../components/PilotReportPanel';
 import { executionsService } from '../services/executions';
+import {
+  pilotReportsService,
+  resolvePilotReportId,
+} from '../services/pilotReports';
+import type { SavedPilotReport } from '../services/pilotReports';
+import { ApiError } from '../services/apiClient';
 import {
   buildPilotReportFilename,
   buildPilotReportMarkdown,
@@ -100,6 +106,8 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'limitations',
   'reproducibility',
   'pilot_report',
+  'pilot_report_id',
+  'report_id',
 ]);
 
 const datasetOriginLabels = {
@@ -432,6 +440,12 @@ export function ScientificJobDetail({
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reportPanelOpen, setReportPanelOpen] = useState(false);
+  const [savedPilotReport, setSavedPilotReport] =
+    useState<SavedPilotReport | null>(null);
+  const [pilotReportLoading, setPilotReportLoading] = useState(false);
+  const [pilotReportError, setPilotReportError] = useState<string | null>(null);
+  const [pilotReportReloadTick, setPilotReportReloadTick] = useState(0);
   const [errorCorrelationId, setErrorCorrelationId] = useState<string | null>(
     null
   );
@@ -453,6 +467,10 @@ export function ScientificJobDetail({
         setError(null);
         setErrorCorrelationId(null);
         setJob(null);
+        setReportPanelOpen(false);
+        setSavedPilotReport(null);
+        setPilotReportLoading(false);
+        setPilotReportError(null);
       }
 
       activeController = new AbortController();
@@ -511,6 +529,48 @@ export function ScientificJobDetail({
     [job]
   );
   const resolvedDatasetVersionId = job ? resolveDatasetVersionId(job) : null;
+  const resolvedPilotReportId = job ? resolvePilotReportId(job) : null;
+
+  useEffect(() => {
+    if (!reportPanelOpen || !job || !resolvedPilotReportId) return;
+
+    let active = true;
+    const controller = new AbortController();
+
+    const loadPilotReport = async () => {
+      setPilotReportLoading(true);
+      setPilotReportError(null);
+
+      try {
+        const loadedReport = await pilotReportsService.getPilotReportById(
+          resolvedPilotReportId,
+          controller.signal,
+        );
+        if (!active) return;
+        setSavedPilotReport(loadedReport);
+      } catch (reportLoadError) {
+        if (active && !controller.signal.aborted) {
+          setSavedPilotReport(null);
+          setPilotReportError(
+            reportLoadError instanceof Error
+              ? reportLoadError.message
+              : 'No se pudo cargar el informe piloto.',
+          );
+        }
+      } finally {
+        if (active) {
+          setPilotReportLoading(false);
+        }
+      }
+    };
+
+    void loadPilotReport();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [reportPanelOpen, job, resolvedPilotReportId, pilotReportReloadTick]);
   const processingRevision =
     job?.result?.reproducibility?.processing_revision?.trim() || null;
 
@@ -937,6 +997,51 @@ export function ScientificJobDetail({
               </div>
             </div>
           </section>
+
+          {(resolvedPilotReportId || job.status === 'completed') && (
+            <section className="card">
+              <div className="card-head">
+                <h2>Informe piloto</h2>
+                {resolvedPilotReportId ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setReportPanelOpen((prev) => !prev)}
+                  >
+                    {reportPanelOpen
+                      ? 'Ocultar informe piloto'
+                      : 'Abrir informe piloto'}
+                  </button>
+                ) : (
+                  <span className="card-note">No informado</span>
+                )}
+              </div>
+              <div className="card-body grid">
+                <div className="detail">
+                  <span>Identificador del informe</span>
+                  {resolvedPilotReportId ? (
+                    <span className="code-pill">{resolvedPilotReportId}</span>
+                  ) : (
+                    <b>No informado</b>
+                  )}
+                </div>
+                <div className="detail">
+                  <span>Disponibilidad</span>
+                  <b>{resolvedPilotReportId ? 'Disponible' : 'No informado'}</b>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {reportPanelOpen && (
+            <PilotReportPanel
+              report={savedPilotReport}
+              loading={pilotReportLoading}
+              error={pilotReportError}
+              onRetry={() => setPilotReportReloadTick((tick) => tick + 1)}
+              onClose={() => setReportPanelOpen(false)}
+            />
+          )}
 
           {job.result && (
             <section className="card" aria-labelledby="job-result-heading">

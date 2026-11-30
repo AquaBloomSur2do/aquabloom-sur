@@ -160,6 +160,8 @@ export interface TrainingJobResult {
   scene_identifier?: string | null;
   provenance?: DatasetProvenance | null;
   limitations?: string[];
+  pilot_report_id?: string | null;
+  report_id?: string | null;
   pilot_report?: PilotReport | null;
   [key: string]: unknown;
 }
@@ -174,6 +176,8 @@ export interface JobStatusResponse {
   dataset_version_id: string | null;
   model_version_id: string | null;
   scene_id?: string | null;
+  pilot_report_id?: string | null;
+  report_id?: string | null;
   requested_by: string | null;
   error_message: string | null;
   created_at: string;
@@ -231,6 +235,8 @@ export async function getActiveOrganizationId(
     return null;
   }
 }
+
+export const resolveOrganizationId = getActiveOrganizationId;
 
 export const executionsService = {
   /**
