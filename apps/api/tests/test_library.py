@@ -33,12 +33,17 @@ class FakeQuery:
         self.filters = {}
         self.neq_filters = {}
         self.updated = None
+        self.inserted = None
 
     def select(self, *_args, **_kwargs):
         return self
 
     def update(self, payload):
         self.updated = payload
+        return self
+
+    def insert(self, payload):
+        self.inserted = payload
         return self
 
     def eq(self, field, value):
@@ -53,6 +58,11 @@ class FakeQuery:
         return self
 
     def execute(self):
+        if self.inserted is not None:
+            inserted_row = self.inserted.copy()
+            self.rows.append(inserted_row)
+            return SimpleNamespace(data=[inserted_row.copy()])
+
         matching = [
             row
             for row in self.rows
@@ -215,6 +225,12 @@ class FakeLibraryListDatabase(FakeDatabase):
 class FakePublicationDatabase(FakeDatabase):
     def __init__(self, memberships, current_status="approved"):
         super().__init__(memberships)
+        self.resources = [
+            {
+                "id": str(RESOURCE_ID),
+                "owner_organization_id": str(ORGANIZATION_ID),
+            }
+        ]
         self.version = {
             "id": str(VERSION_ID),
             "resource_id": str(RESOURCE_ID),
@@ -224,35 +240,18 @@ class FakePublicationDatabase(FakeDatabase):
             "license": {"spdx_id": "CC-BY-4.0", "url": None},
             "source": {"name": "Repositorio científico", "url": None},
             "created_at": datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
-            "published_by": None,
-            "published_at": None,
         }
-        self.rpc_called = False
+        self.versions = [self.version]
+        self.audit_events = []
 
-    def rpc(self, function_name, params):
-        assert function_name == "publish_library_version"
-        self.rpc_called = True
-        if params["p_version_id"] != str(VERSION_ID) or params[
-            "p_owner_organization_id"
-        ] != str(ORGANIZATION_ID):
-            raise APIError(
-                {"code": "P0002", "message": "Version not found in organization"}
-            )
-        if self.version["status"] != "approved":
-            raise APIError(
-                {
-                    "code": "P0001",
-                    "message": "Only approved versions can be published",
-                    "details": self.version["status"],
-                }
-            )
-
-        self.version.update(
-            status="published",
-            published_by=params["p_published_by"],
-            published_at=datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
-        )
-        return FakeDataRpc(self.version)
+    def rows_for(self, schema_name, table_name):
+        if schema_name == "library" and table_name == "resource_versions":
+            return self.versions
+        if schema_name == "library" and table_name == "resources":
+            return self.resources
+        if schema_name == "public" and table_name == "audit_events":
+            return self.audit_events
+        return super().rows_for(schema_name, table_name)
 
 
 def valid_resource_payload():
@@ -586,13 +585,15 @@ def test_org_admin_publishes_approved_version_and_records_actor_and_date(
     )
 
     assert response.status_code == 200
-    assert response.json()["id"] == str(VERSION_ID)
+    assert response.json()["version_id"] == str(VERSION_ID)
     assert response.json()["version"] == "1.0.0"
     assert response.json()["status"] == "published"
-    assert response.json()["published_by"] == str(user_id)
-    assert response.json()["published_at"] is not None
-    assert database.version["published_by"] == str(user_id)
-    assert database.version["published_at"] is not None
+    assert response.json()["actor"] == str(user_id)
+    assert response.json()["event_date"] is not None
+    assert database.version["status"] == "published"
+    assert len(database.audit_events) == 1
+    assert database.audit_events[0]["actor"] == str(user_id)
+    assert database.audit_events[0]["event_date"] is not None
 
 
 @pytest.mark.parametrize("role", ["author", "reviewer"])
@@ -614,7 +615,8 @@ def test_non_admin_cannot_publish_library_version(client, monkeypatch, role):
     )
 
     assert response.status_code == 403
-    assert not database.rpc_called
+    assert database.version["status"] == "approved"
+    assert not database.audit_events
 
 
 @pytest.mark.parametrize(
@@ -644,6 +646,7 @@ def test_only_approved_library_versions_can_be_published(
 
     assert response.status_code == 409
     assert database.version["status"] == current_status
+    assert not database.audit_events
 @pytest.mark.parametrize("role", ["org_admin", "reviewer"])
 def test_author_cannot_approve_own_version_with_review_role(client, monkeypatch, role):
     author_id = uuid4()
