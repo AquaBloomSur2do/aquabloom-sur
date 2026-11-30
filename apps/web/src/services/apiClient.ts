@@ -120,7 +120,9 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
   const url = path.startsWith('http') ? path : `${BASE_URL}/${path.replace(/^\/+/, '')}`;
 
   const providedCorrelationId =
-    headers['X-Correlation-ID'] ?? headers['x-correlation-id'];
+    headers['X-Correlation-ID'] ??
+    headers['x-correlation-id'] ??
+    headers['X-Request-ID'];
   const correlationId =
     typeof providedCorrelationId === 'string' &&
     providedCorrelationId.trim().length > 0
@@ -228,9 +230,12 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
   }
 
   if (!res.ok) {
+    let parsedErrorBody: unknown;
+
     if (isJsonResponse && responseText) {
       try {
         const data = JSON.parse(responseText) as Record<string, unknown>;
+        parsedErrorBody = data;
         const apiErrorPayload = data as {
           code?: unknown;
           message?: unknown;
@@ -275,7 +280,7 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
     throw createApiError(`HTTP_ERROR_${res.status}`, 'Error inesperado al consultar la API', res.status, {
       correlationId: responseCorrelationId,
       details: isJsonResponse
-        ? 'La respuesta de error no es un JSON válido'
+        ? (parsedErrorBody ?? 'La respuesta de error no es un JSON válido')
         : responseText || res.statusText,
     });
   }
