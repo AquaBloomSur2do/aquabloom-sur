@@ -1,3 +1,17 @@
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class LibraryFileUploadResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1)
+    extension: str = Field(min_length=2)
+    content_type: str = Field(min_length=1)
+    size_bytes: int = Field(gt=0)
+    bucket: str = Field(min_length=1)
+    storage_path: str = Field(min_length=1)
+    uploaded_by: str = Field(min_length=1)
+
 import re
 from datetime import datetime
 from typing import Annotated, Literal
@@ -24,6 +38,8 @@ class LibraryPublicationResponse(BaseModel):
     version_id: UUID
     actor: UUID
     event_date: datetime
+    published_by: UUID
+    published_at: datetime
     version: str
     operation: Literal["publish"]
     status: Literal["published"]
@@ -281,12 +297,6 @@ class LibraryResourceVersionDetails(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class LibraryResourceVersionPublished(LibraryResourceVersionDetails):
-    status: Literal["published"]
-    published_by: UUID
-    published_at: datetime
-
-
 class LibraryResourceListItem(BaseModel):
     id: UUID
     owner_organization_id: UUID
@@ -311,4 +321,3 @@ class LibraryResourceCreated(BaseModel):
     initial_version: LibraryResourceVersionCreated
 
     model_config = ConfigDict(from_attributes=True)
-    

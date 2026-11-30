@@ -41,12 +41,20 @@ Define el ciclo de vida, los roles autorizados y las transiciones válidas e inv
 ### Publicación y auditoría (`S3-53`)
 
 `POST /api/v1/library/versions/{version_id}/publish` solo permite publicar
-una versión cuyo estado actual sea `approved` y cuyo recurso pertenezca a la
-organización indicada por `X-Organization-ID`. Requiere una membresía activa
-`org_admin`; los roles `author` y `reviewer` reciben `403 Forbidden`. Los
-estados distintos de `approved` producen `409 Conflict`. La publicación
-registra el UUID del actor autenticado en `published_by` y la hora de la base
-de datos en `published_at`, junto con la transición a `published`.
+una versión cuyo estado actual sea `approved` y requiere una membresía activa
+`org_admin` en la organización propietaria. `X-Organization-ID` es opcional;
+si se envía y no coincide con la organización propietaria, responde `404` con
+el mensaje genérico de versión inexistente. La precedencia es `404` para
+versión/recurso inexistente, discrepancia de organización o falta de membresía
+activa; luego `403` para un miembro sin rol `org_admin`; y finalmente `409`
+para una versión no aprobada o una actualización condicional que perdió una
+carrera concurrente.
+
+La transición condicional a `published` persiste `published_by` y
+`published_at` en `library.resource_versions` (migración `034`), con el UUID
+del actor autenticado y la misma fecha UTC que `event_date` en
+`public.audit_events`. El evento registra únicamente metadatos de auditoría,
+incluido el número de versión, y no copia contenido privado.
 
 ### Efecto de las decisiones de revisión (`S3-11`)
 

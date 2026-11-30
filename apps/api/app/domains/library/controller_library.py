@@ -1,12 +1,22 @@
 from typing import Annotated, Any, NoReturn
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
 
 from apps.api.app.core.auth import verify_supabase_jwt
 from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.database import supabase
 from apps.api.app.core.dependencies import require_permission
+from apps.api.app.domains.library import domain_library
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_READ_PERMISSION,
     LIBRARY_ROUTE_PREFIX,
@@ -18,6 +28,8 @@ from apps.api.app.domains.library.domain_library import (
     LibraryVersionNotFoundError,
 )
 from apps.api.app.domains.library.schemas_library import (
+    LibraryFileUploadResponse,
+    LibraryPublicationResponse,
     LibraryResourceCreate,
     LibraryResourceCreated,
     LibraryResourceListItem,
@@ -39,8 +51,8 @@ from apps.api.app.domains.library.service_library import (
     get_library_startup_status,
     get_library_version_service,
     list_library_resources_service,
-    publish_library_resource_version_service,
     publish_library_version_service,
+    upload_library_file_service,
 )
 
 router = APIRouter(prefix=LIBRARY_ROUTE_PREFIX, tags=["Library"])
@@ -81,6 +93,28 @@ def _extract_user_id(payload: dict) -> UUID:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Identificador de usuario inválido en el token.",
         ) from exc
+
+
+@router.post(
+    "/files",
+    response_model=LibraryFileUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_library_file(
+    file: Annotated[UploadFile, File(...)],
+    current_user: Annotated[dict, Depends(verify_supabase_jwt)],
+) -> LibraryFileUploadResponse:
+    """Carga un archivo a la biblioteca previa validación de tipo y tamaño."""
+    client = _require_database()
+    actor_id = str(_extract_user_id(current_user))
+    content = file.file.read(domain_library.MAX_LIBRARY_FILE_BYTES + 1)
+    return upload_library_file_service(
+        client,
+        raw_filename=file.filename,
+        content_type=file.content_type,
+        content=content,
+        uploaded_by=actor_id,
+    )
 
 
 def _raise_http_from_domain_error(exc: LibraryDomainError) -> NoReturn:
@@ -251,39 +285,22 @@ def get_library_resource_version(
     )
 
 
-@router.post("/versions/{version_id}/publish")
-def publish_library_resource_version(
+@router.post(
+    "/versions/{version_id}/publish",
+    response_model=LibraryPublicationResponse,
+)
+def publish_library_version(
     version_id: UUID,
     payload: Annotated[dict, Depends(verify_supabase_jwt)],
-    organization_id: Annotated[UUID | None, Header(alias="X-Organization-ID")] = None,
-):
-    if supabase is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Servicio de base de datos no disponible.",
-        )
-
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token sin identificador de usuario.",
-        )
-
-    if organization_id is not None:
-        return publish_library_resource_version_service(
-            supabase,
-            str(user_id),
-            organization_id,
-            version_id,
-        )
-
-    try:
-        actor_uuid = UUID(str(user_id))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Identificador de usuario inválido en el token.",
-        ) from exc
-
-    return publish_library_version_service(supabase, version_id, actor_uuid)
+    x_organization_id: Annotated[
+        UUID | None, Header(alias="X-Organization-ID")
+    ] = None,
+) -> LibraryPublicationResponse:
+    user_id = _extract_user_id(payload)
+    client = _require_database()
+    return publish_library_version_service(
+        client,
+        version_id,
+        user_id,
+        organization_id=x_organization_id,
+    )
