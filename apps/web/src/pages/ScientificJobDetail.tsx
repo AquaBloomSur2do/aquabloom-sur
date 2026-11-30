@@ -15,7 +15,6 @@ import {
   resolvePilotReportId,
 } from '../services/pilotReports';
 import type { SavedPilotReport } from '../services/pilotReports';
-import { ApiError } from '../services/apiClient';
 import {
   buildPilotReportFilename,
   buildPilotReportMarkdown,
@@ -469,16 +468,12 @@ export function ScientificJobDetail({
     token: number;
   } | null>(null);
   const handledRetryTokenRef = useRef(0);
-  const [error, setError] = useState<string | null>(null);
   const [reportPanelOpen, setReportPanelOpen] = useState(false);
   const [savedPilotReport, setSavedPilotReport] =
     useState<SavedPilotReport | null>(null);
   const [pilotReportLoading, setPilotReportLoading] = useState(false);
   const [pilotReportError, setPilotReportError] = useState<string | null>(null);
   const [pilotReportReloadTick, setPilotReportReloadTick] = useState(0);
-  const [errorCorrelationId, setErrorCorrelationId] = useState<string | null>(
-    null
-  );
 
   useEffect(() => {
     if (!jobId) return;
@@ -504,15 +499,11 @@ export function ScientificJobDetail({
           setLoading(true);
           setError(null);
           setJob(null);
+          setReportPanelOpen(false);
+          setSavedPilotReport(null);
+          setPilotReportLoading(false);
+          setPilotReportError(null);
         }
-        setLoading(true);
-        setError(null);
-        setErrorCorrelationId(null);
-        setJob(null);
-        setReportPanelOpen(false);
-        setSavedPilotReport(null);
-        setPilotReportLoading(false);
-        setPilotReportError(null);
       }
 
       activeController = new AbortController();
@@ -573,7 +564,7 @@ export function ScientificJobDetail({
         window.clearTimeout(pollTimer);
       }
     };
-  }, [jobId, pollIntervalMs, isEstimationRoute, retryRequest]);
+  }, [jobId, pollIntervalMs, isEstimationRoute, retryRequest, setError]);
 
   const handleRetry = () => {
     if (!jobId || isRetrying) return;
