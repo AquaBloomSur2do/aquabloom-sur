@@ -34,6 +34,7 @@ from apps.scientific.app.domains.execution.domain_execution import (
     resolve_job_timeout,
     split_training_validation,
     validate_and_normalize_inference_points,
+    validate_fixture_version_reference,
     verify_and_deserialize_model_artifact,
 )
 from apps.scientific.app.domains.execution.model_artifacts import (
@@ -95,6 +96,12 @@ async def _resolve_and_validate_training_provenance(
     ):
         raise ValueError(
             "La procedencia recibida no corresponde a la versión de dataset utilizada."
+        )
+    if provenance_model.pilot_fixture is not None:
+        validate_fixture_version_reference(
+            version_id,
+            provenance_model.pilot_fixture,
+            requested_version_number=provenance_model.version_number,
         )
     return provenance_model.model_dump(mode="json")
 
@@ -418,10 +425,12 @@ async def run_scientific_algorithm(
         limitations=list(result["limitations"]),
         dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,
         dataset_version_id=str(version_id),
+        requested_version_number=provenance.get("version_number"),
         model_version_id=str(model_version_id) if model_version_id else None,
         processing_revision=processing_revision,
         manifest_checksum=str(provenance["manifest_checksum"]),
         sources=sources_list,
+        pilot_fixture=provenance.get("pilot_fixture"),
     )
     return result
 

@@ -116,14 +116,6 @@ export const PrivateLayout = () => {
             </NavLink>
           ))}
           <NavLink
-            to="/library"
-            className={({ isActive }) =>
-              `app-nav-link${isActive ? ' is-active' : ''}`
-            }
-          >
-            Biblioteca
-          </NavLink>
-          <NavLink
             to="/profile"
             className={({ isActive }) =>
               `app-nav-link${isActive ? ' is-active' : ''}`
