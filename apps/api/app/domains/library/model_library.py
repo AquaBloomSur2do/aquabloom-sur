@@ -114,11 +114,19 @@ def fetch_active_memberships(
     return response.data or []
 
 
-def publish_approved_library_version(client, version_id: str) -> list[dict]:
+def publish_approved_library_version(
+    client, version_id: str, published_by: str, published_at: str
+) -> list[dict]:
     response = (
         client.schema("library")
         .table("resource_versions")
-        .update({"status": "published"})
+        .update(
+            {
+                "status": "published",
+                "published_by": published_by,
+                "published_at": published_at,
+            }
+        )
         .eq("id", version_id)
         .eq("status", "approved")
         .execute()
