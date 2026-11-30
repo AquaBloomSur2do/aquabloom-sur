@@ -294,24 +294,15 @@ def update_library_resource_version(
     version_update: LibraryResourceVersionUpdate,
     organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
     payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    if supabase is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Servicio de base de datos no disponible.",
-        )
-
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token sin identificador de usuario.",
-        )
-
-    return update_library_resource_version_service(
-        supabase,
-        str(user_id),
-        organization_id,
+    x_organization_id: Annotated[
+        UUID | None, Header(alias="X-Organization-ID")
+    ] = None,
+) -> LibraryPublicationResponse:
+    user_id = _extract_user_id(payload)
+    client = _require_database()
+    return publish_library_version_service(
+        client,
         version_id,
-        version_update,
+        user_id,
+        organization_id=x_organization_id,
     )

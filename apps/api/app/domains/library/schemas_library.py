@@ -38,6 +38,8 @@ class LibraryPublicationResponse(BaseModel):
     version_id: UUID
     actor: UUID
     event_date: datetime
+    published_by: UUID
+    published_at: datetime
     version: str
     operation: Literal["publish"]
     status: Literal["published"]
