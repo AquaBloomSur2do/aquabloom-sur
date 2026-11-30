@@ -84,6 +84,10 @@ def fetch_rows(query) -> list[dict]:
     return response.data or []
 
 
+def insert_review_audit_event(client, event: dict) -> None:
+    client.table("audit_events").insert(event).execute()
+
+
 def fetch_page_rows(query, page_size: int) -> tuple[list[dict], bool]:
     rows = fetch_rows(query)
     return rows[:page_size], len(rows) > page_size

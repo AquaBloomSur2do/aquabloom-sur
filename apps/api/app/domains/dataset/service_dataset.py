@@ -26,6 +26,7 @@ from apps.api.app.domains.dataset.model_dataset import (
     fetch_page_rows,
     fetch_pilot_satellite_metadata,
     fetch_rows,
+    insert_review_audit_event,
     raise_publication_database_error,
 )
 from apps.api.app.domains.dataset.schemas_dataset import (
@@ -335,6 +336,7 @@ def create_membership_decision_service(
     membership_id: UUID,
     decision_input: DatasetDecisionInput,
     user_id: str,
+    correlation_id: str,
 ) -> dict:
     dataset_client = client.schema("dataset")
 
@@ -352,7 +354,7 @@ def create_membership_decision_service(
 
     version_rows = fetch_rows(
         dataset_client.table("versions")
-        .select("id, dataset_id, state, status")
+        .select("id, dataset_id, version_number, state, status")
         .eq("id", membership_rows[0]["version_id"])
         .limit(1)
     )
@@ -418,6 +420,33 @@ def create_membership_decision_service(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se devolvió la decisión guardada.",
         )
+
+    audit_event = {
+        "actor": user_id,
+        "action": "REVIEW_DECISION",
+        "resource_type": "dataset",
+        "resource_id": str(dataset_rows[0]["id"]),
+        "organization_id": str(organization_id),
+        "metadata": {
+            "decision_id": str(inserted[0]["id"]),
+            "membership_id": str(membership_id),
+            "version_id": str(version_data["id"]),
+            "version_number": version_data["version_number"],
+            "decision": decision_input.decision,
+            "correlation_id": correlation_id,
+        },
+    }
+    try:
+        insert_review_audit_event(client, audit_event)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=(
+                "La decisión se guardó, pero no se pudo registrar su evento "
+                "de auditoría."
+            ),
+        ) from exc
+
     return inserted[0]
 
 

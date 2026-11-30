@@ -1,4 +1,4 @@
-import { apiClient } from './apiClient';
+import { ApiError, apiClient } from './apiClient';
 
 const ACTIVE_ORG_STORAGE_KEY = 'aquabloom:active_organization_id';
 
@@ -18,6 +18,10 @@ export interface JobResponse {
 export interface TrainingMetrics {
   mae: number;
   rmse: number;
+}
+
+export interface ReproducibilityMetadata {
+  processing_revision?: string | null;
 }
 
 export interface BaselineInfo {
@@ -52,15 +56,70 @@ export interface DatasetProvenance {
 
 export interface PointPredictionItem {
   point_id?: string;
+  station_id?: string | null;
   station_name?: string | null;
   station_code?: string | null;
+  label?: string | null;
+  quality?: string | null;
   latitude?: number | null;
   longitude?: number | null;
   predicted_value?: number | null;
+  prediction_value?: number | null;
   value?: number | null;
   unit?: string | null;
   warning?: string | null;
   warnings?: string[];
+}
+
+export interface EstimationUncertaintyPayload {
+  calibrated?: boolean;
+  lower?: number | null;
+  lower_bound?: number | null;
+  upper?: number | null;
+  upper_bound?: number | null;
+  value?: number | null;
+  unit?: string | null;
+  [key: string]: unknown;
+}
+
+export interface PilotReportMethod {
+  model: string;
+  strategy: string;
+  target_variable: string;
+  split_strategy: string;
+  split_ratio: number;
+  configuration: Record<string, unknown>;
+  code_version: string;
+  environment: string;
+}
+
+export interface PilotReportResults {
+  prediction_value: number;
+  predictions: number[];
+  unit: string;
+  metrics: TrainingMetrics;
+  train_sample_count: number;
+  validation_sample_count: number;
+}
+
+export interface PilotReportManifestLink {
+  manifest_checksum: string;
+  storage_path?: string | null;
+  sources: string[];
+}
+
+export interface PilotReportProvenance {
+  dataset_id?: string | null;
+  dataset_version_id: string;
+  model_version_id?: string | null;
+  manifest: PilotReportManifestLink;
+}
+
+export interface PilotReport {
+  method: PilotReportMethod;
+  results: PilotReportResults;
+  limitations: string[];
+  provenance: PilotReportProvenance;
 }
 
 export interface TrainingJobResult {
@@ -75,22 +134,35 @@ export interface TrainingJobResult {
   } | null;
   baseline?: BaselineInfo;
   prediction_value?: number;
+  estimated_value?: number;
+  value?: number;
+  chlorophyll_a?: number;
+  clorofila_a?: number;
   predictions?: number[] | PointPredictionItem[];
+  points?: PointPredictionItem[];
   metrics?: TrainingMetrics;
+  reproducibility?: ReproducibilityMetadata | null;
   version?: string | null;
   dataset_version_id?: string | null;
   model_version_id?: string | null;
   unit?: string | null;
+  unidad?: string | null;
+  uncertainty?: number | EstimationUncertaintyPayload | null;
+  uncertainty_calibrated?: boolean;
+  usage_limits?: string[];
+  warnings?: string[];
+  status?: 'queued' | 'running' | 'completed' | 'failed' | string;
   point_count?: number;
   model_id?: string;
   artifact_checksum?: string;
+  message?: string;
+  acquisition_date?: string | null;
+  scene_identifier?: string | null;
   provenance?: DatasetProvenance | null;
   limitations?: string[];
   pilot_report_id?: string | null;
   report_id?: string | null;
-  pilot_report?: Record<string, unknown> | null;
-  status?: 'queued' | 'running' | 'completed' | 'failed' | string;
-  warnings?: string[];
+  pilot_report?: PilotReport | null;
   [key: string]: unknown;
 }
 
@@ -124,8 +196,8 @@ export function setActiveOrganizationId(organizationId: string): void {
   }
 }
 
-export async function resolveOrganizationId(
-  signal?: AbortSignal,
+export async function getActiveOrganizationId(
+  signal?: AbortSignal
 ): Promise<string | null> {
   try {
     const cached = window.sessionStorage.getItem(ACTIVE_ORG_STORAGE_KEY);
@@ -137,7 +209,7 @@ export async function resolveOrganizationId(
   try {
     const organizations = await apiClient.get<Array<{ id: string }>>(
       'organizations/',
-      { signal },
+      { signal }
     );
     const firstId = Array.isArray(organizations)
       ? (organizations[0]?.id ?? null)
@@ -146,17 +218,32 @@ export async function resolveOrganizationId(
       setActiveOrganizationId(firstId);
     }
     return firstId;
-  } catch {
+  } catch (error) {
+    const errorName =
+      error && typeof error === 'object' && 'name' in error
+        ? (error as { name?: unknown }).name
+        : null;
+
+    if (
+      (error instanceof ApiError &&
+        (error.isCancelled || error.status === 401)) ||
+      errorName === 'AbortError'
+    ) {
+      throw error;
+    }
+
     return null;
   }
 }
+
+export const resolveOrganizationId = getActiveOrganizationId;
 
 export const executionsService = {
   /**
    * Envía la solicitud para iniciar un trabajo asíncrono científico (S2-163 / S2-168 / S2-175).
    */
   async createJob(payload: JobCreatePayload): Promise<JobResponse> {
-    const organizationId = await resolveOrganizationId();
+    const organizationId = await getActiveOrganizationId();
     const headers = organizationId
       ? { 'X-Organization-ID': organizationId }
       : undefined;
@@ -168,9 +255,9 @@ export const executionsService = {
    */
   async getJobStatus(
     jobId: string,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<JobStatusResponse> {
-    const organizationId = await resolveOrganizationId(signal);
+    const organizationId = await getActiveOrganizationId(signal);
     const headers = organizationId
       ? { 'X-Organization-ID': organizationId }
       : undefined;
