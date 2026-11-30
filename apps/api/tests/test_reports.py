@@ -405,8 +405,8 @@ def test_missing_database_client_returns_503(ctx, monkeypatch):
         response = get(ctx, path)
         assert response.status_code == 503
         assert response.json() == {
-            "error": "HTTP Error",
-            "message": "Servicio de base de datos no disponible.",
+            "error": "InternalServerError",
+            "message": "Error interno del servidor.",
         }
 
 
