@@ -1,8 +1,17 @@
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { executionsService } from '../services/executions';
+import * as pilotReportsModule from '../services/pilotReports';
+import { ApiError } from '../services/apiClient';
 import BaseMap from '../components/Map/BaseMap';
 import { ScientificJobDetail } from './ScientificJobDetail';
 
@@ -11,6 +20,19 @@ vi.mock('../services/executions', () => ({
     getJobStatus: vi.fn(),
   },
 }));
+
+vi.mock('../services/pilotReports', async (importOriginal) => {
+  const actual = await importOriginal<typeof pilotReportsModule>();
+  return {
+    ...actual,
+    pilotReportsService: {
+      ...actual.pilotReportsService,
+      getPilotReportById: vi.fn(),
+    },
+  };
+});
+
+const { pilotReportsService } = pilotReportsModule;
 
 vi.mock('../components/Map/BaseMap', () => ({
   default: vi.fn(() => <div data-testid="base-map" />),
@@ -313,19 +335,321 @@ describe('ScientificJobDetail', () => {
     expect(
       await screen.findByText('Métricas frente al baseline')
     ).toBeInTheDocument();
-    expect(screen.getAllByText('No disponible').length).toBeGreaterThanOrEqual(
+    expect(screen.getAllByText('Valor inválido').length).toBeGreaterThanOrEqual(
       4
+    );
+    expect(screen.getByText('MAE').closest('.detail')).toHaveTextContent(
+      'Valor inválido'
+    );
+    expect(screen.getByText('RMSE').closest('.detail')).toHaveTextContent(
+      'Valor inválido'
     );
 
     const trainingDetail = screen
       .getByText('Tamaño de entrenamiento')
       .closest('.detail');
-    expect(trainingDetail).toHaveTextContent('No disponible');
+    expect(trainingDetail).toHaveTextContent('Valor inválido');
 
     const evaluationDetail = screen
       .getByText('Tamaño de evaluación')
       .closest('.detail');
-    expect(evaluationDetail).toHaveTextContent('No disponible');
+    expect(evaluationDetail).toHaveTextContent('Valor inválido');
+  });
+
+  it('muestra métricas en cero como medición válida con la unidad y precisión del contrato', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-train-zero',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        unit: 'ug/L',
+        precision: 2,
+        baseline: {
+          strategy: 'mean_clorofila_a',
+          target_variable: 'clorofila_a',
+          prediction_value: 0,
+          train_sample_count: 0,
+          validation_sample_count: 3,
+        },
+        metrics: {
+          mae: 0,
+          rmse: 1.23456,
+        },
+        status: 'completed',
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-23T12:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-train-zero']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByText('Métricas frente al baseline')
+    ).toBeInTheDocument();
+    const maeDetail = screen.getByText('MAE').closest('.detail');
+    expect(maeDetail).toHaveTextContent('0.00');
+    expect(maeDetail).toHaveTextContent('ug/L');
+    expect(maeDetail?.querySelector('[data-measurement-status]')).toHaveAttribute(
+      'data-measurement-status',
+      'zero'
+    );
+    const rmseDetail = screen.getByText('RMSE').closest('.detail');
+    expect(rmseDetail).toHaveTextContent('1.23');
+    expect(rmseDetail).toHaveTextContent('ug/L');
+    expect(
+      screen.getByText('Predicción baseline').closest('.detail')
+    ).toHaveTextContent('0.00 ug/L');
+    expect(
+      screen.getByText('Tamaño de entrenamiento').closest('.detail')
+    ).toHaveTextContent('0');
+    expect(screen.queryByText('Valor inválido')).not.toBeInTheDocument();
+    expect(screen.queryByText('precision')).not.toBeInTheDocument();
+  });
+
+  it('toma la unidad de result.pilot_report.results.unit cuando result.unit no viene informado', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-train-pilot-unit',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        precision: 2,
+        baseline: {
+          strategy: 'mean_clorofila_a',
+          target_variable: 'clorofila_a',
+          prediction_value: 14.5,
+          train_sample_count: 8,
+          validation_sample_count: 2,
+        },
+        metrics: { mae: 1.25, rmse: 2.1 },
+        pilot_report: {
+          method: {
+            model: 'baseline',
+            strategy: 'mean_clorofila_a',
+            target_variable: 'clorofila_a',
+            split_strategy: 'sequential',
+            split_ratio: 0.8,
+            configuration: {},
+            code_version: 'abc1234',
+            environment: 'staging',
+          },
+          results: {
+            prediction_value: 14.5,
+            predictions: [14.5],
+            unit: 'ug/L',
+            metrics: { mae: 1.25, rmse: 2.1 },
+            train_sample_count: 8,
+            validation_sample_count: 2,
+          },
+          limitations: [],
+          provenance: {
+            dataset_version_id: 'ver-1',
+            manifest: { manifest_checksum: 'a'.repeat(64), sources: [] },
+          },
+        },
+        status: 'completed',
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-23T12:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-train-pilot-unit']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByText('Métricas frente al baseline')
+    ).toBeInTheDocument();
+    expect(screen.getByText('MAE').closest('.detail')).toHaveTextContent('1.25 ug/L');
+    expect(screen.getByText('RMSE').closest('.detail')).toHaveTextContent('2.10 ug/L');
+    expect(
+      screen.getByText('Predicción baseline').closest('.detail')
+    ).toHaveTextContent('14.50 ug/L');
+    expect(screen.queryByText('Unidad no informada por la API')).not.toBeInTheDocument();
+  });
+
+  it('muestra la predicción baseline como no informada cuando prediction_value es null', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-train-null-baseline',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        unit: 'ug/L',
+        baseline: {
+          strategy: 'mean_clorofila_a',
+          target_variable: 'clorofila_a',
+          prediction_value: null as unknown as number,
+          train_sample_count: 4,
+          validation_sample_count: 1,
+        },
+        metrics: { mae: 1, rmse: 2 },
+        status: 'completed',
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-23T12:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-train-null-baseline']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByText('Métricas frente al baseline')
+    ).toBeInTheDocument();
+    const baselineDetail = screen.getByText('Predicción baseline').closest('.detail');
+    expect(baselineDetail).toHaveTextContent('No informado por la API');
+    expect(baselineDetail).not.toHaveTextContent('ug/L');
+    expect(baselineDetail?.querySelector('[data-measurement-status]')).toHaveAttribute(
+      'data-measurement-status',
+      'missing'
+    );
+  });
+
+  it('distingue valor cero, dato ausente y valor inválido en la tabla de puntos sin inventar unidades', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-est-s338',
+      job_type: 'estimation',
+      status: 'completed',
+      config: { model_id: 'model-1', scene_id: 'scene-1' },
+      result: {
+        model_id: 'model-1',
+        precision: 2,
+        predictions: [
+          { point_id: 'p-cero', predicted_value: 0, unit: 'ug/L' },
+          { point_id: 'p-cero-negativo', predicted_value: -0, unit: 'ug/L' },
+          { point_id: 'p-ausente', predicted_value: null, unit: 'ug/L' },
+          { point_id: 'p-omitido' },
+          { point_id: 'p-nan', predicted_value: Number.NaN, unit: 'ug/L' },
+          {
+            point_id: 'p-infinito',
+            predicted_value: Number.POSITIVE_INFINITY,
+          },
+          {
+            point_id: 'p-texto',
+            predicted_value: 'abc' as unknown as number,
+          },
+          { point_id: 'p-sin-unidad', predicted_value: 7.456 },
+          {
+            point_id: 'p-precision-propia',
+            predicted_value: 7.456,
+            unit: 'mg/m3',
+            precision: 1,
+          },
+        ],
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-24T12:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-est-s338']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Resultados por punto' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Advertencia: la estimación de clorofila-a no confirma toxicidad ni constituye una alerta sanitaria.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('table')).toHaveAccessibleDescription(
+      /«0» es una medición válida en cero/
+    );
+
+    const cellsFor = (pointId: string) => {
+      const row = screen.getByText(pointId).closest('tr');
+      expect(row).not.toBeNull();
+      return within(row as HTMLElement).getAllByRole('cell');
+    };
+
+    for (const pointId of ['p-cero', 'p-cero-negativo']) {
+      const [, value, unit] = cellsFor(pointId);
+      expect(value).toHaveTextContent(/^0\.00$/);
+      expect(value).toHaveAttribute('data-measurement-status', 'zero');
+      expect(unit).toHaveTextContent('ug/L');
+    }
+
+    for (const pointId of ['p-ausente', 'p-omitido']) {
+      const [, value] = cellsFor(pointId);
+      expect(value).toHaveTextContent('No informado por la API');
+      expect(value).toHaveAttribute('data-measurement-status', 'missing');
+    }
+
+    for (const pointId of ['p-nan', 'p-infinito', 'p-texto']) {
+      const [, value] = cellsFor(pointId);
+      expect(value).toHaveTextContent('Valor inválido');
+      expect(value).toHaveAttribute('data-measurement-status', 'invalid');
+    }
+
+    const [, noUnitValue, noUnit] = cellsFor('p-sin-unidad');
+    expect(noUnitValue).toHaveTextContent('7.46');
+    expect(noUnit).toHaveTextContent('Unidad no informada por la API');
+
+    const [, ownPrecisionValue, ownUnit] = cellsFor('p-precision-propia');
+    expect(ownPrecisionValue).toHaveTextContent(/^7\.5$/);
+    expect(ownUnit).toHaveTextContent('mg/m3');
+
+    expect(screen.queryByText('Sin unidad')).not.toBeInTheDocument();
   });
 
   it('muestra la trazabilidad disponible y mantiene deshabilitados los enlaces incompletos', async () => {
@@ -366,14 +690,20 @@ describe('ScientificJobDetail', () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findAllByText('config-version-1')).not.toHaveLength(0);
-    expect(screen.getByText('model-version-1')).toBeInTheDocument();
-    expect(screen.getByText('model-1')).toBeInTheDocument();
-    expect(screen.getAllByText('config-dataset-1').length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText('config-version-1')).length
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText('model-version-1').length
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('model-1').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText('config-dataset-1').length
+    ).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByRole('link', { name: 'Ver entrenamiento config-training-1' })
     ).toHaveAttribute('href', '/scientific/jobs/config-training-1');
-    expect(screen.getByText('scene-1')).toBeInTheDocument();
+    expect(screen.getAllByText('scene-1').length).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByRole('button', { name: 'Abrir manifiesto' })
     ).toBeDisabled();
@@ -415,7 +745,7 @@ describe('ScientificJobDetail', () => {
     );
 
     expect(await screen.findAllByText('No informada por la API')).toHaveLength(
-      2
+      5
     );
     expect(
       screen.queryByRole('button', { name: 'Abrir manifiesto' })
@@ -653,6 +983,303 @@ describe('ScientificJobDetail', () => {
     expect(BaseMap).not.toHaveBeenCalled();
   });
 
+  it('muestra el resumen de la estimación con valor, unidad, incertidumbre y RN-10', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-est-summary',
+      job_type: 'estimation',
+      status: 'completed',
+      config: { model_id: 'model-ndci', scene_id: 'scene-s2' },
+      result: {
+        estimated_value: 7.89,
+        unit: 'ug/L',
+        model: 'NDCI',
+        acquisition_date: '2026-11-20T00:00:00Z',
+        uncertainty: {
+          lower: 6.5,
+          upper: 9.2,
+          calibrated: true,
+          unit: 'ug/L',
+        },
+        usage_limits: ['No usar como alerta sanitaria.'],
+        warnings: ['Escena con nubosidad parcial.'],
+      },
+      dataset_version_id: null,
+      model_version_id: 'model-version-ndci',
+      scene_id: 'scene-s2',
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-25T12:00:00Z',
+      started_at: '2026-11-25T12:00:01Z',
+      completed_at: '2026-11-25T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-est-summary']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Resumen de la estimación' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('7.89 ug/L')).toBeInTheDocument();
+    expect(screen.getByText('ug/L')).toBeInTheDocument();
+    const dateDetail = screen
+      .getByText('Fecha de estimación')
+      .closest('.detail');
+    expect(dateDetail).not.toBeNull();
+    expect(dateDetail).not.toHaveTextContent('No disponible');
+    expect(
+      screen.getByText('Estado').closest('.detail')
+    ).toHaveTextContent('Completado');
+    expect(
+      screen.getByText('Intervalo 6.5 – 9.2 ug/L (calibrada)')
+    ).toBeInTheDocument();
+    expect(screen.getByText('NDCI')).toBeInTheDocument();
+    expect(
+      screen.getAllByText('model-version-ndci').length
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('scene-s2').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText('Escena con nubosidad parcial.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('No usar como alerta sanitaria.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'La clorofila-a es un indicador de biomasa fitoplanctónica y no confirma toxicidad ni constituye una alerta sanitaria.'
+      )
+    ).toBeInTheDocument();
+    expect(executionsService.getJobStatus).toHaveBeenCalledWith(
+      'job-est-summary',
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('no inventa un valor global ni una unidad en estimaciones multipunto', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-est-multipoint',
+      job_type: 'estimation',
+      status: 'completed',
+      config: {},
+      result: {
+        model_name: 'random_forest',
+        scene_identifier: 'escena-sintetica-42',
+        points: [
+          { point_id: 'p1', predicted_value: 4.2 },
+          { point_id: 'p2', predicted_value: 5.7 },
+        ],
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-25T12:00:00Z',
+      started_at: null,
+      completed_at: '2026-11-25T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-est-multipoint']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Resumen de la estimación' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('Valor estimado').closest('.detail')).toHaveTextContent(
+      'No disponible'
+    );
+    expect(
+      screen.getByText('Unidad', { selector: 'span' }).closest('.detail')
+    ).toHaveTextContent('No informada por la API');
+    expect(
+      screen.getByText('Identificador de escena').closest('.detail')
+    ).toHaveTextContent('escena-sintetica-42');
+    expect(
+      screen.getByText('Límites de uso').closest('.detail')
+    ).toHaveTextContent('No informados por la API');
+    expect(
+      screen.getAllByText('random_forest').length
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('4.2000').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('5.7000').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText('No informada por la API').length
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it('muestra un error amigable y la correlación cuando falla la consulta', async () => {
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Not found',
+        status: 404,
+        correlationId: 'corr-est-404',
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-missing']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se encontró la estimación solicitada o no pertenece a tu organización.'
+    );
+    expect(screen.getByText('Referencia de correlación: corr-est-404')).toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      status: 401,
+      message: 'Unauthorized',
+      expected:
+        'Tu sesión expiró o no es válida. Inicia sesión nuevamente.',
+      correlationId: 'corr-est-401',
+    },
+    {
+      status: 403,
+      message: 'Forbidden',
+      expected: 'No tienes permisos para consultar esta estimación.',
+      correlationId: 'corr-est-403',
+    },
+    {
+      status: 503,
+      message: 'Service unavailable',
+      expected:
+        'El servicio de estimaciones no está disponible. Intenta nuevamente en unos segundos.',
+      correlationId: 'corr-est-503',
+    },
+  ])(
+    'traduce el error $status a un mensaje accionable con correlación',
+    async ({ status, message, expected, correlationId }) => {
+      vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+        new ApiError({ message, status, correlationId })
+      );
+
+      render(
+        <MemoryRouter initialEntries={['/estimations/job-error-status']}>
+          <Routes>
+            <Route
+              path="/estimations/:jobId"
+              element={<ScientificJobDetail />}
+            />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(expected);
+      expect(
+        screen.getByText(`Referencia de correlación: ${correlationId}`)
+      ).toBeInTheDocument();
+    }
+  );
+
+  it('distingue un 422 por falta de X-Organization-ID de una validación del identificador', async () => {
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Unprocessable Entity',
+        status: 422,
+        details: {
+          detail: [
+            {
+              loc: ['header', 'X-Organization-ID'],
+              msg: 'Field required',
+            },
+          ],
+        },
+      })
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/estimations/job-missing-org']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo identificar tu organización. Inicia sesión nuevamente o selecciona una organización activa.'
+    );
+    unmount();
+
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Unprocessable Entity',
+        status: 422,
+        details: { detail: [{ loc: ['path', 'job_id'], msg: 'Invalid UUID' }] },
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-invalid-id']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'El identificador de la estimación no es válido.'
+    );
+  });
+
+  it('muestra un mensaje de red cuando la API no está disponible', async () => {
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Error de red o servidor no disponible',
+        status: 0,
+        isNetworkError: true,
+        correlationId: 'corr-est-network',
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/estimations/job-network']}>
+        <Routes>
+          <Route
+            path="/estimations/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo conectar con la API. Revisa tu conexión e inténtalo nuevamente.'
+    );
+    expect(
+      screen.getByText('Referencia de correlación: corr-est-network')
+    ).toBeInTheDocument();
+  });
+
   it('muestra errores de carga y el mensaje de error del trabajo fallido', async () => {
     vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
       new Error('No se pudo consultar el trabajo.')
@@ -704,7 +1331,7 @@ describe('ScientificJobDetail', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Falló el procesamiento de la escena.'
     );
-    expect(screen.getByText('Fallido')).toBeInTheDocument();
+    expect(screen.getAllByText('Fallido').length).toBeGreaterThanOrEqual(1);
   });
 
   it('muestra fallos durante el sondeo sin ocultar el último estado recibido', async () => {
@@ -890,7 +1517,218 @@ describe('ScientificJobDetail', () => {
     expect(requestSignal?.aborted).toBe(true);
   });
 
-  it('ofrece descarga Markdown cuando hay informe piloto y la omite si no existe', async () => {
+  it('abre el informe piloto asociado por identificador y muestra «No informado» en vínculos ausentes sin enlaces rotos', async () => {
+    const reportId = '77777777-7777-4777-8777-777777777777';
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-pilot-report-1',
+      job_type: 'training',
+      status: 'completed',
+      config: {
+        dataset_id: 'dataset-panguipulli',
+        version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      },
+      result: {
+        model: 'baseline',
+        pilot_report_id: reportId,
+        status: 'completed',
+      },
+      pilot_report_id: reportId,
+      dataset_version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      model_version_id: null,
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-28T12:00:00Z',
+      started_at: '2026-11-28T12:00:01Z',
+      completed_at: '2026-11-28T12:00:02Z',
+      updated_at: null,
+    });
+
+    vi.mocked(pilotReportsService.getPilotReportById).mockResolvedValue({
+      report_id: reportId,
+      job_id: 'job-pilot-report-1',
+      organization_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      dataset_version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      model_version_id: null,
+      title: 'Informe Piloto Panguipulli #1',
+      created_by: 'user-1',
+      created_at: '2026-11-28T12:05:00Z',
+      updated_at: null,
+      report: {
+        job_type: 'training',
+        status: 'completed',
+        generated_at: '2026-11-28T12:05:00Z',
+        method: {
+          model: 'baseline',
+          strategy: 'mean_clorofila_a',
+          target_variable: 'clorofila_a',
+          split_strategy: 'sequential',
+          split_ratio: 0.8,
+          code_version: '0.3.0',
+          environment: 'staging',
+        },
+        results: {
+          prediction_value: 11.5,
+          unit: 'ug/L',
+          predictions: [11.5],
+          metrics: {
+            mae: 1.5,
+            rmse: 2.0,
+          },
+          train_sample_count: 10,
+          validation_sample_count: 3,
+        },
+        limitations: [
+          'Modelo baseline experimental; no reemplaza muestreo limnológico in situ.',
+        ],
+        provenance: {
+          dataset_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          dataset_version_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          scene_id: null,
+          scene_identifier: 'No informado',
+          model_version_id: null,
+          execution_job_id: 'job-pilot-report-1',
+          manifest: {
+            manifest_checksum: 'd'.repeat(64),
+            storage_path: 'No informado',
+            sources: 'No informado',
+          },
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-pilot-report-1']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const openButton = await screen.findByRole('button', {
+      name: 'Abrir informe piloto',
+    });
+    expect(screen.getByText(reportId)).toBeInTheDocument();
+
+    fireEvent.click(openButton);
+
+    const reportRegion = await screen.findByRole('region', {
+      name: 'Informe Piloto Panguipulli #1',
+    });
+    expect(pilotReportsService.getPilotReportById).toHaveBeenCalledWith(
+      reportId,
+      expect.any(AbortSignal),
+    );
+    expect(within(reportRegion).getByText('11.5000 ug/L')).toBeInTheDocument();
+
+    const sceneField = within(reportRegion)
+      .getByText('Escena (scene_id)')
+      .closest('.detail');
+    expect(sceneField).toHaveTextContent('No informado');
+
+    const modelField = within(reportRegion)
+      .getByText('Versión del modelo (model_version_id)')
+      .closest('.detail');
+    expect(modelField).toHaveTextContent('No informado');
+
+    expect(reportRegion.querySelectorAll('a')).toHaveLength(0);
+  });
+
+  it('muestra el error si falla la descarga del informe piloto asociado', async () => {
+    const reportId = '88888888-8888-4888-8888-888888888888';
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-pilot-report-err',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        pilot_report_id: reportId,
+      },
+      pilot_report_id: reportId,
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-28T12:00:00Z',
+      started_at: null,
+      completed_at: '2026-11-28T12:00:02Z',
+      updated_at: null,
+    });
+
+    vi.mocked(pilotReportsService.getPilotReportById).mockRejectedValueOnce(
+      new Error('No tienes permisos para ver este informe piloto.'),
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-pilot-report-err']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Abrir informe piloto' }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No tienes permisos para ver este informe piloto.',
+    );
+  });
+
+  it('no inventa una consulta por trabajo cuando la API no informa el ID del informe', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-pilot-report-no-id',
+      job_type: 'training',
+      status: 'completed',
+      config: {},
+      result: {
+        model: 'baseline',
+        status: 'completed',
+      },
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-28T12:00:00Z',
+      started_at: null,
+      completed_at: '2026-11-28T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter
+        initialEntries={['/scientific/jobs/job-pilot-report-no-id']}
+      >
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Identificador del informe')).toBeInTheDocument();
+    expect(
+      screen.getByText('Identificador del informe').closest('.detail'),
+    ).toHaveTextContent('No informado');
+    expect(
+      screen.queryByRole('button', { name: 'Abrir informe piloto' }),
+    ).not.toBeInTheDocument();
+    expect(pilotReportsService.getPilotReportById).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole('button', { name: 'Descargar informe (.md)' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('descarga el informe piloto embebido en Markdown', async () => {
     const createObjectUrlSpy = vi.fn(() => 'blob:http://localhost/pilot-report');
     const revokeObjectUrlSpy = vi.fn();
     const clickSpy = vi.fn();
@@ -906,23 +1744,20 @@ describe('ScientificJobDetail', () => {
     const createElementSpy = vi
       .spyOn(document, 'createElement')
       .mockImplementation(((tagName: string) => {
-        const el = originalCreateElement(tagName);
+        const element = originalCreateElement(tagName);
         if (tagName.toLowerCase() === 'a') {
-          el.click = clickSpy;
+          element.click = clickSpy;
         }
-        return el;
+        return element;
       }) as typeof document.createElement);
 
-    vi.mocked(executionsService.getJobStatus).mockResolvedValueOnce({
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
       job_id: 'job-with-report',
       job_type: 'training',
       status: 'completed',
       config: {},
       result: {
         model: 'baseline',
-        prediction_value: 11.5,
-        predictions: [11.5],
-        metrics: { mae: 1.0, rmse: 1.5 },
         pilot_report: {
           method: {
             model: 'baseline',
@@ -965,7 +1800,7 @@ describe('ScientificJobDetail', () => {
       updated_at: null,
     });
 
-    const { unmount } = render(
+    render(
       <MemoryRouter initialEntries={['/scientific/jobs/job-with-report']}>
         <Routes>
           <Route
@@ -973,43 +1808,105 @@ describe('ScientificJobDetail', () => {
             element={<ScientificJobDetail />}
           />
         </Routes>
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
-    const downloadBtn = await screen.findByRole('button', {
-      name: 'Descargar informe (.md)',
-    });
-    fireEvent.click(downloadBtn);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Descargar informe (.md)' }),
+    );
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1);
-
     createElementSpy.mockRestore();
-    unmount();
+  });
 
-    vi.mocked(executionsService.getJobStatus).mockResolvedValueOnce({
-      job_id: 'job-without-report',
+  it('muestra advertencias científicas explícitas en el informe piloto con datos sintéticos', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-report-s3-82',
       job_type: 'training',
       status: 'completed',
-      config: {},
+      config: {
+        dataset_id: 'dataset-panguipulli',
+        version_id: 'ver-2026-01',
+      },
       result: {
         model: 'baseline',
-        prediction_value: 9,
-        predictions: [9],
-        metrics: { mae: 0.5, rmse: 0.5 },
+        baseline: {
+          strategy: 'mean_clorofila_a',
+          target_variable: 'clorofila_a',
+          prediction_value: 11.4,
+          train_sample_count: 10,
+          validation_sample_count: 4,
+        },
+        prediction_value: 11.4,
+        predictions: [11.4],
+        metrics: {
+          mae: 1.12,
+          rmse: 1.48,
+        },
+        provenance: {
+          dataset_id: 'dataset-panguipulli',
+          version_id: 'ver-2026-01',
+          version_number: '1',
+          manifest_checksum: 'c'.repeat(64),
+          origin: 'synthetic',
+          sources: [
+            {
+              id: 'src-syn-1',
+              source_name: 'Muestra sintética Panguipulli',
+              checksum: 'd'.repeat(64),
+              is_synthetic: true,
+              is_experimental: true,
+            },
+          ],
+        },
+        pilot_report: {
+          method: {
+            model: 'baseline',
+            strategy: 'mean_clorofila_a',
+            target_variable: 'clorofila_a',
+            split_strategy: 'sequential',
+            split_ratio: 0.8,
+            configuration: {},
+            code_version: 's3-pilot',
+            environment: 'staging',
+          },
+          results: {
+            prediction_value: 11.4,
+            predictions: [11.4],
+            unit: 'ug/L',
+            metrics: {
+              mae: 1.12,
+              rmse: 1.48,
+            },
+            train_sample_count: 10,
+            validation_sample_count: 4,
+          },
+          limitations: ['Muestra piloto acotada al periodo de prueba.'],
+          provenance: {
+            dataset_id: 'dataset-panguipulli',
+            dataset_version_id: 'ver-2026-01',
+            model_version_id: 'model-ver-01',
+            manifest: {
+              manifest_checksum: 'c'.repeat(64),
+              storage_path: null,
+              sources: ['src-syn-1'],
+            },
+          },
+        },
       },
-      dataset_version_id: null,
-      model_version_id: null,
-      requested_by: null,
+      dataset_version_id: 'ver-2026-01',
+      model_version_id: 'model-ver-01',
+      requested_by: 'user-1',
       error_message: null,
-      created_at: '2026-11-29T00:00:00Z',
-      started_at: null,
-      completed_at: null,
+      created_at: '2026-11-29T12:00:00Z',
+      started_at: '2026-11-29T12:00:01Z',
+      completed_at: '2026-11-29T12:00:02Z',
       updated_at: null,
     });
 
     render(
-      <MemoryRouter initialEntries={['/scientific/jobs/job-without-report']}>
+      <MemoryRouter initialEntries={['/scientific/jobs/job-report-s3-82']}>
         <Routes>
           <Route
             path="/scientific/jobs/:jobId"
@@ -1019,9 +1916,107 @@ describe('ScientificJobDetail', () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText('Métricas frente al baseline')).toBeInTheDocument();
+    const reportSection = await screen.findByRole('region', {
+      name: 'Informe piloto',
+    });
+    const scopedReport = within(reportSection);
+
     expect(
-      screen.queryByRole('button', { name: 'Descargar informe (.md)' })
-    ).not.toBeInTheDocument();
+      scopedReport.getByText(
+        /Valores experimentales generados con datos sintéticos/i
+      )
+    ).toBeInTheDocument();
+    expect(
+      scopedReport.getByText(/no incluye incertidumbre calibrada/i)
+    ).toBeInTheDocument();
+    expect(
+      scopedReport.getByText(
+        /clorofila-a es un indicador de biomasa algal y no confirma toxicidad/i
+      )
+    ).toBeInTheDocument();
+
+    const resultSection = screen.getByRole('region', { name: 'Resultado' });
+    const scopedResult = within(resultSection);
+    expect(
+      scopedResult.getByText(/no incluye incertidumbre calibrada/i)
+    ).toBeInTheDocument();
+  });
+
+  it('distingue datos mixtos en resultados de estimación', async () => {
+    vi.mocked(executionsService.getJobStatus).mockResolvedValue({
+      job_id: 'job-est-s3-82',
+      job_type: 'estimation',
+      status: 'completed',
+      config: { model_id: 'model-1', scene_id: 'scene-1' },
+      result: {
+        model_name: 'random_forest',
+        model_id: 'model-1',
+        unit: 'ug/L',
+        provenance: {
+          dataset_id: 'dataset-panguipulli',
+          version_id: 'version-mixed',
+          version_number: '2',
+          manifest_checksum: 'e'.repeat(64),
+          origin: 'mixed',
+          sources: [
+            {
+              id: 'source-synthetic',
+              checksum: 'f'.repeat(64),
+              is_synthetic: true,
+              is_experimental: true,
+            },
+            {
+              id: 'source-observational',
+              checksum: 'a'.repeat(64),
+              is_synthetic: false,
+              is_experimental: true,
+            },
+          ],
+        },
+        predictions: [
+          {
+            point_id: 'p1',
+            predicted_value: 9.5,
+            unit: 'ug/L',
+          },
+        ],
+      },
+      dataset_version_id: null,
+      model_version_id: 'model-version-1',
+      requested_by: 'user-1',
+      error_message: null,
+      created_at: '2026-11-29T12:00:00Z',
+      started_at: '2026-11-29T12:00:01Z',
+      completed_at: '2026-11-29T12:00:02Z',
+      updated_at: null,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-est-s3-82']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const resultSection = await screen.findByRole('region', {
+      name: 'Resultado',
+    });
+    const scopedResult = within(resultSection);
+
+    expect(
+      scopedResult.getByText(/datos mixtos/i)
+    ).toBeInTheDocument();
+    expect(
+      scopedResult.getByText(/no incluye incertidumbre calibrada/i)
+    ).toBeInTheDocument();
+    expect(
+      scopedResult.getByText(
+        /clorofila-a es un indicador de biomasa algal y no confirma toxicidad/i
+      )
+    ).toBeInTheDocument();
   });
 });

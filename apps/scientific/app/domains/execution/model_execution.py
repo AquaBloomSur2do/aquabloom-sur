@@ -235,3 +235,95 @@ def update_scientific_job_in_db(
     client, job_id: str, update_payload: dict[str, Any]
 ) -> None:
     client.table("scientific_jobs").update(update_payload).eq("id", job_id).execute()
+
+
+def find_pilot_report_by_job_in_db(
+    client,
+    *,
+    organization_id: UUID | str,
+    job_id: UUID | str,
+) -> dict[str, Any] | None:
+    result = (
+        client.table("pilot_reports")
+        .select("*")
+        .eq("organization_id", str(organization_id))
+        .eq("job_id", str(job_id))
+        .limit(1)
+        .execute()
+    )
+    return result.data[0] if getattr(result, "data", None) else None
+
+
+def find_pilot_report_by_id_in_db(
+    client,
+    *,
+    organization_id: UUID | str,
+    report_id: UUID | str,
+) -> dict[str, Any] | None:
+    result = (
+        client.table("pilot_reports")
+        .select("*")
+        .eq("organization_id", str(organization_id))
+        .eq("id", str(report_id))
+        .limit(1)
+        .execute()
+    )
+    return result.data[0] if getattr(result, "data", None) else None
+
+
+def list_pilot_reports_in_db(
+    client,
+    *,
+    organization_id: UUID | str,
+    job_id: UUID | str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    query = (
+        client.table("pilot_reports")
+        .select("*")
+        .eq("organization_id", str(organization_id))
+    )
+    if job_id is not None:
+        query = query.eq("job_id", str(job_id))
+    result = query.limit(limit).execute()
+    return list(getattr(result, "data", None) or [])
+
+
+def upsert_pilot_report_in_db(
+    client,
+    *,
+    organization_id: UUID | str,
+    job_id: UUID | str,
+    db_payload: dict[str, Any],
+    updated_at_iso: str,
+) -> tuple[dict[str, Any] | None, bool]:
+    existing = find_pilot_report_by_job_in_db(
+        client,
+        organization_id=organization_id,
+        job_id=job_id,
+    )
+    if existing is not None:
+        update_fields = {
+            "dataset_version_id": db_payload.get("dataset_version_id"),
+            "model_version_id": db_payload.get("model_version_id"),
+            "title": db_payload.get("title"),
+            "report": db_payload["report"],
+            "updated_at": updated_at_iso,
+        }
+        updated = (
+            client.table("pilot_reports")
+            .update(update_fields)
+            .eq("id", str(existing["id"]))
+            .eq("organization_id", str(organization_id))
+            .execute()
+        )
+        rows = getattr(updated, "data", None) or []
+        return (rows[0] if rows else {**existing, **update_fields}), False
+
+    inserted = (
+        client.table("pilot_reports")
+        .insert({**db_payload, "updated_at": updated_at_iso})
+        .execute()
+    )
+    rows = getattr(inserted, "data", None) or []
+    return (rows[0] if rows else None), True
