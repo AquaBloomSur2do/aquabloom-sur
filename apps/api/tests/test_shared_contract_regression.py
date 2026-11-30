@@ -23,11 +23,13 @@ from apps.satellite.app.core.auth import (
     verify_supabase_jwt as satellite_verify_jwt,
 )
 from apps.satellite.app.domains.scenes import controller_scenes
+from apps.satellite.app.main import app as satellite_app
 from apps.scientific.app.core.dependencies import require_authenticated_user
 from apps.scientific.app.domains.execution import controller_execution
 from apps.scientific.app.main import app as scientific_app
 
 api_client = TestClient(api_app)
+satellite_client = TestClient(satellite_app)
 
 CONTRACTS_DIR = Path(__file__).resolve().parents[3] / "contracts" / "openapi"
 
@@ -139,7 +141,7 @@ def test_gateway_openapi_covers_catalog_estimation_and_jobs():
         "/api/v1/lakes": {"get", "post"},
         "/api/v1/lakes/{lake_id}": {"get", "patch", "delete"},
         "/api/v1/lakes/{lake_id}/stations": {"get", "post"},
-        "/api/v1/scenes": {"get"},
+        "/api/v1/lakes/{lake_id}/scenes": {"get"},
         "/api/v1/executions/jobs": {"post"},
         "/api/v1/executions/": {"post"},
         "/api/v1/executions/{job_id}": {"get"},
@@ -286,7 +288,7 @@ def test_catalog_responses_match_gateway_openapi(monkeypatch):
     )
 
 
-def test_scene_response_matches_gateway_openapi(monkeypatch):
+def test_scene_response_matches_satellite_openapi(monkeypatch):
     monkeypatch.setattr(controller_scenes, "supabase", object())
     monkeypatch.setattr(
         controller_scenes,
@@ -307,12 +309,12 @@ def test_scene_response_matches_gateway_openapi(monkeypatch):
         },
     )
     monkeypatch.setitem(
-        api_app.dependency_overrides,
+        satellite_app.dependency_overrides,
         satellite_verify_jwt,
         lambda: {"sub": USER_ID},
     )
 
-    response = api_client.get(
+    response = satellite_client.get(
         "/api/v1/scenes",
         params={
             "lake_id": LAKE_ID,
@@ -325,7 +327,7 @@ def test_scene_response_matches_gateway_openapi(monkeypatch):
 
     assert response.status_code == 200
     assert_response_matches_openapi(
-        api_client, "/api/v1/scenes", "get", 200, response.json()
+        satellite_client, "/api/v1/scenes", "get", 200, response.json()
     )
 
 
