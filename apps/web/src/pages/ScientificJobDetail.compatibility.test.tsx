@@ -30,7 +30,7 @@ const BASE_FIXTURE = fixtureJson as unknown as JobStatusResponse;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Texto que la vista web muestra cuando no hay unidad ("Sin unidad"; S3-39 lo
 // cambia a "No informada por la API"). Ambos indican ausencia, no una unidad.
-const MISSING_UNIT_TEXT = /^(Sin unidad|No informada por la API)$/;
+const MISSING_UNIT_TEXT = /^(Sin unidad|No informada por la API|Unidad no informada por la API)$/;
 // Vocabulario visible del badge de estado, solo para localizarlo en el DOM.
 const STATUS_BADGE_LABELS: Record<JobStatusResponse['status'], string> = {
   completed: 'Completado',
