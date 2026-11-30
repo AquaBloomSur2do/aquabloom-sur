@@ -359,6 +359,70 @@ function getExperimentalCondition(result: TrainingJobResult): string {
     : 'Resultado piloto preliminar.';
 }
 
+interface PilotReportData {
+  method?: {
+    model?: string;
+    strategy?: string;
+    target_variable?: string;
+    code_version?: string;
+    environment?: string;
+  };
+  results?: {
+    prediction_value?: number;
+    metrics?: {
+      mae?: number;
+      rmse?: number;
+    };
+  };
+  limitations?: string[];
+  provenance?: {
+    dataset_id?: string | null;
+    dataset_version_id?: string;
+    model_version_id?: string | null;
+    manifest?: {
+      manifest_checksum?: string;
+    };
+  };
+}
+
+function parsePilotReport(raw: unknown): PilotReportData | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  return raw as PilotReportData;
+}
+
+function getScientificWarningsList(
+  result: TrainingJobResult
+): Array<{ label: string; text: string }> {
+  const hasSyntheticSource =
+    result.provenance?.origin === 'synthetic' ||
+    (Array.isArray(result.provenance?.sources) &&
+      result.provenance.sources.some((source) => source.is_synthetic));
+  const hasMixedSource = result.provenance?.origin === 'mixed';
+
+  const experimentalText = hasMixedSource
+    ? 'Valores experimentales obtenidos con datos mixtos (sintéticos y observacionales preliminares).'
+    : hasSyntheticSource
+      ? 'Valores experimentales generados con datos sintéticos de demostración; no corresponden a mediciones de terreno validadas.'
+      : 'Valores experimentales de carácter preliminar; requieren validación antes de su uso operativo.';
+
+  return [
+    {
+      label: 'Carácter experimental',
+      text: experimentalText,
+    },
+    {
+      label: 'Ausencia de incertidumbre',
+      text: 'Este resultado no incluye incertidumbre calibrada ni intervalos de confianza.',
+    },
+    {
+      label: 'Límites de interpretación de clorofila-a',
+      text: 'La clorofila-a es un indicador de biomasa algal y no confirma toxicidad del agua ni reemplaza análisis sanitarios.',
+    },
+  ];
+}
+
 export function ScientificJobDetail({
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 }: ScientificJobDetailProps) {
@@ -456,6 +520,12 @@ export function ScientificJobDetail({
       )
     : [];
   const normalizedWarnings = normalizeWarnings(job?.result?.warnings);
+  const scientificWarnings = job?.result
+    ? getScientificWarningsList(job.result)
+    : [];
+  const pilotReport = job?.result
+    ? parsePilotReport(job.result.pilot_report)
+    : null;
   const baselinePrediction =
     job?.result?.baseline?.prediction_value ?? job?.result?.prediction_value;
   const pointPredictionSource =
@@ -869,9 +939,9 @@ export function ScientificJobDetail({
           </section>
 
           {job.result && (
-            <section className="card">
+            <section className="card" aria-labelledby="job-result-heading">
               <div className="card-head">
-                <h2>Resultado</h2>
+                <h2 id="job-result-heading">Resultado</h2>
               </div>
               <div className="card-body grid">
                 {job.job_type === 'estimation' && (
@@ -1139,12 +1209,94 @@ export function ScientificJobDetail({
                     </>
                   )}
 
+                <div
+                  className="detail detail-full"
+                  role="region"
+                  aria-labelledby="result-scientific-warnings-heading"
+                >
+                  <h3 id="result-scientific-warnings-heading">
+                    Advertencias científicas
+                  </h3>
+                  <ul className="traceability-list">
+                    {scientificWarnings.map((item) => (
+                      <li key={item.label}>
+                        <strong>{item.label}:</strong> {item.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
                 {extraResultEntries.map(([key, value]) => (
                   <div className="detail" key={key}>
                     <span>{key}</span>
                     <b>{displayValue(value)}</b>
                   </div>
                 ))}
+              </div>
+            </section>
+          )}
+          {pilotReport && (
+            <section className="card" aria-labelledby="pilot-report-heading">
+              <div className="card-head">
+                <h2 id="pilot-report-heading">Informe piloto</h2>
+              </div>
+              <div className="card-body grid">
+                <div className="detail">
+                  <span>Modelo del informe</span>
+                  <b>{pilotReport.method?.model ?? 'No informado'}</b>
+                </div>
+                <div className="detail">
+                  <span>Variable objetivo</span>
+                  <b>{pilotReport.method?.target_variable ?? 'No informada'}</b>
+                </div>
+                <div className="detail">
+                  <span>Versión de dataset</span>
+                  <b>
+                    {pilotReport.provenance?.dataset_version_id ??
+                      'No informada'}
+                  </b>
+                </div>
+                <div className="detail">
+                  <span>Versión de modelo</span>
+                  <b>
+                    {pilotReport.provenance?.model_version_id ??
+                      'No informada'}
+                  </b>
+                </div>
+                {typeof pilotReport.results?.prediction_value === 'number' && (
+                  <div className="detail">
+                    <span>Predicción del informe</span>
+                    <b>{formatMetric(pilotReport.results.prediction_value)}</b>
+                  </div>
+                )}
+                {normalizeLimitations(pilotReport.limitations).length > 0 && (
+                  <div className="detail detail-full">
+                    <span>Limitaciones del informe</span>
+                    <ul className="traceability-list">
+                      {normalizeLimitations(pilotReport.limitations).map(
+                        (limitation) => (
+                          <li key={limitation}>{limitation}</li>
+                        )
+                      )}
+                    </ul>
+                  </div>
+                )}
+                <div
+                  className="detail detail-full"
+                  role="region"
+                  aria-labelledby="pilot-report-warnings-heading"
+                >
+                  <h3 id="pilot-report-warnings-heading">
+                    Advertencias científicas del informe
+                  </h3>
+                  <ul className="traceability-list">
+                    {scientificWarnings.map((item) => (
+                      <li key={item.label}>
+                        <strong>{item.label}:</strong> {item.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
             </section>
           )}

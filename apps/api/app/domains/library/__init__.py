@@ -1,1 +1,1 @@
-"""Versiones, atribución, almacenamiento e integridad de archivos de biblioteca."""
+"""Dominio de biblioteca, sus recursos, versiones y archivos."""
