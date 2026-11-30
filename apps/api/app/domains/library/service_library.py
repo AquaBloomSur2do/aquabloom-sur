@@ -637,6 +637,162 @@ def publish_library_version_service(
             "No se pudo consultar la versión de biblioteca | version_id=%s",
             version_id,
         )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo consultar la versión de biblioteca.",
+        ) from exc
+
+    if version is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
+
+    try:
+        resource = fetch_library_resource(client, version["resource_id"])
+    except Exception as exc:
+        logger.exception(
+            "No se pudo consultar el recurso de biblioteca | version_id=%s",
+            version_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo consultar el recurso de biblioteca.",
+        ) from exc
+
+    if resource is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
+
+    owner_organization_id = str(resource["owner_organization_id"])
+    if (
+        organization_id is not None
+        and str(organization_id) != owner_organization_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
+
+    try:
+        memberships = fetch_active_memberships(
+            client, str(actor_id), owner_organization_id
+        )
+    except Exception as exc:
+        logger.exception(
+            "No se pudo comprobar la membresía de biblioteca | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            owner_organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo comprobar la membresía de biblioteca.",
+        ) from exc
+
+    if not memberships:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
+
+    if not any(
+        str(membership.get("role", "")).strip().lower() == "org_admin"
+        for membership in memberships
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permisos para publicar esta versión.",
+        )
+
+    if version.get("status") != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Solo se pueden publicar versiones aprobadas.",
+        )
+
+    event_date = datetime.now(UTC)
+    published_at = event_date.isoformat()
+    try:
+        updated_versions = publish_approved_library_version(
+            client,
+            str(version_id),
+            str(actor_id),
+            published_at,
+        )
+    except Exception as exc:
+        logger.exception(
+            "No se pudo publicar la versión de biblioteca | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            owner_organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo publicar la versión de biblioteca.",
+        ) from exc
+
+    if not updated_versions:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="La versión cambió antes de poder publicarse.",
+        )
+
+    event = {
+        "actor": str(actor_id),
+        "action": "publish",
+        "resource_type": "library_resource_version",
+        "resource_id": str(version_id),
+        "event_date": published_at,
+        "organization_id": owner_organization_id,
+        "metadata": {"version": version["version"]},
+    }
+
+    try:
+        insert_library_publication_event(client, event)
+    except Exception as exc:
+        logger.exception(
+            "No se pudo registrar la auditoría de publicación | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            owner_organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La versión se publicó, pero no se pudo registrar su auditoría.",
+        ) from exc
+
+    return {
+        "version_id": version_id,
+        "actor": actor_id,
+        "event_date": event_date,
+        "published_by": actor_id,
+        "published_at": event_date,
+        "version": version["version"],
+        "operation": "publish",
+        "status": "published",
+    }
+
+
+def _serialize_version_updates(
+    version_update: LibraryResourceVersionUpdate,
+) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    if "version" in version_update.model_fields_set:
+        updates["version"] = version_update.version
+    if (
+        "author" in version_update.model_fields_set
+        and version_update.author is not None
+    ):
+        updates["author"] = version_update.author.model_dump(mode="json")
+    if "license" in version_update.model_fields_set:
+        updates["license"] = (
+            version_update.license.model_dump(mode="json")
+            if version_update.license is not None
+            else None
+        )
     if (
         "source" in version_update.model_fields_set
         and version_update.source is not None
@@ -671,33 +827,14 @@ def update_library_resource_version_service(
             detail="No se encontró la versión del recurso.",
         )
 
-    owner_organization_id = str(resource["owner_organization_id"])
-    if (
-        organization_id is not None
-        and str(organization_id) != owner_organization_id
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="La versión de biblioteca no existe.",
-        )
-
-    try:
-        memberships = fetch_active_memberships(
-            client, str(actor_id), owner_organization_id
-        )
-    except Exception as exc:
-        logger.exception(
-            "No se pudo comprobar la membresía de biblioteca | "
-            "version_id=%s organization_id=%s",
-            version_id,
-            owner_organization_id,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="No se pudo comprobar la membresía de biblioteca.",
-        ) from exc
-
-    if not memberships:
+    version_row = version_rows[0]
+    resource_rows = _fetch_rows(
+        library_client.table("resources")
+        .select("id, owner_organization_id")
+        .eq("id", str(version_row.get("resource_id")))
+        .limit(1)
+    )
+    if not resource_rows:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No se encontró el recurso asociado a la versión.",
@@ -718,21 +855,13 @@ def update_library_resource_version_service(
             headers={"X-Error-Code": "LIBRARY_VERSION_NOT_DRAFT"},
         )
 
-    event_date = datetime.now(UTC)
-    published_at = event_date.isoformat()
+    updates = _serialize_version_updates(version_update)
     try:
-        updated_versions = publish_approved_library_version(
-            client,
-            str(version_id),
-            str(actor_id),
-            published_at,
-        )
-    except Exception as exc:
-        logger.exception(
-            "No se pudo publicar la versión de biblioteca | "
-            "version_id=%s organization_id=%s",
-            version_id,
-            owner_organization_id,
+        updated_rows = _fetch_rows(
+            library_client.table("resource_versions")
+            .update(updates)
+            .eq("id", str(version_id))
+            .eq("status", "draft")
         )
     except APIError as exc:
         if str(getattr(exc, "code", "")) == "23505":
@@ -749,37 +878,10 @@ def update_library_resource_version_service(
             headers={"X-Error-Code": "LIBRARY_VERSION_NOT_DRAFT"},
         )
 
-    event = {
-        "actor": str(actor_id),
-        "action": "publish",
-        "resource_type": "library_resource_version",
-        "resource_id": str(version_id),
-        "event_date": published_at,
-        "organization_id": owner_organization_id,
-        "metadata": {"version": version["version"]},
-    }
-
     try:
-        insert_library_publication_event(client, event)
-    except Exception as exc:
-        logger.exception(
-            "No se pudo registrar la auditoría de publicación | "
-            "version_id=%s organization_id=%s",
-            version_id,
-            owner_organization_id,
-        )
+        return LibraryResourceVersionDetails.model_validate(updated_rows[0])
+    except (TypeError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La base de datos devolvió una versión con formato inválido.",
         ) from exc
-
-    return {
-        "version_id": version_id,
-        "actor": actor_id,
-        "event_date": event_date,
-        "published_by": actor_id,
-        "published_at": event_date,
-        "version": version["version"],
-        "operation": "publish",
-        "status": "published",
-    }
