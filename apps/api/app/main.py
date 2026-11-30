@@ -15,8 +15,10 @@ from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.dependencies import require_permission
 from apps.api.app.core.handlers import (
+    INTERNAL_ERROR_MESSAGE,
     auth_exception_handler,
     global_exception_handler,
+    resolve_request_correlation_id,
 )
 from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 from apps.api.app.core.system import router as system_router
@@ -38,9 +40,13 @@ from apps.api.app.domains.internal.controller_internal import (
 from apps.api.app.domains.library.controller_library import (
     router as library_router,
 )
+from apps.api.app.domains.library.review_requests_controller_library import (
+    router as library_review_requests_router,
+)
 from apps.api.app.domains.library.version_reviews_controller_library import (
     router as library_version_reviews_router,
 )
+from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
@@ -77,6 +83,10 @@ tags_metadata = [
             "Módulo habilitable y versionado de recursos de biblioteca, "
             "revisión, publicación y auditoría."
         ),
+    },
+    {
+        "name": "Reports",
+        "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
     },
 ]
 
@@ -130,6 +140,27 @@ COMMON_RESPONSES = {
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
+    if exc.status_code >= 500:
+        correlation_id = resolve_request_correlation_id(request)
+        logger.error(
+            "Error HTTP interno | correlation_id=%s | status_code=%s | method=%s | path=%s",
+            correlation_id,
+            exc.status_code,
+            request.method,
+            request.url.path,
+            extra={
+                "correlation_id": correlation_id,
+                "status_code": exc.status_code,
+            },
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": "InternalServerError",
+                "message": INTERNAL_ERROR_MESSAGE,
+            },
+            headers={"X-Correlation-ID": correlation_id},
+        )
     content = {
         "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
         "message": str(exc.detail),
@@ -169,7 +200,9 @@ app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
+app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
+app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
 app.include_router(library_version_reviews_router, responses=COMMON_RESPONSES)
 
 app.add_middleware(
@@ -252,4 +285,3 @@ async def health_check(
 )
 def test_permission_route() -> dict:
     return {"message": "Acceso permitido. Tienes el rol correcto."}
-  

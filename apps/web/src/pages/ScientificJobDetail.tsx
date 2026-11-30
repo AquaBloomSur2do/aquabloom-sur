@@ -1,7 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
+import { PageState } from '../components/PageState';
+import {
+  ApiError,
+  getApiErrorCorrelationId,
+  isRetryableQueryError,
+} from '../services/apiClient';
 import { PilotReportPanel } from '../components/PilotReportPanel';
 import { executionsService } from '../services/executions';
 import {
@@ -9,7 +15,6 @@ import {
   resolvePilotReportId,
 } from '../services/pilotReports';
 import type { SavedPilotReport } from '../services/pilotReports';
-import { ApiError } from '../services/apiClient';
 import {
   buildPilotReportFilename,
   buildPilotReportMarkdown,
@@ -18,6 +23,13 @@ import {
   buildPilotReferenceIndexFromJob,
   downloadPilotReferenceIndex,
 } from '../services/pilotReferenceIndex';
+import {
+  formatCount,
+  formatScientificMeasurement,
+  resolvePrecision,
+  resolveUnit,
+} from '../services/scientificMeasurement';
+import type { FormattedMeasurement } from '../services/scientificMeasurement';
 import type {
   JobStatusResponse,
   PointPredictionItem,
@@ -44,6 +56,12 @@ const statusPresentation: Record<
 
 interface ScientificJobDetailProps {
   pollIntervalMs?: number;
+}
+
+interface JobLoadError {
+  message: string;
+  correlationId: string | null;
+  retryable: boolean;
 }
 
 function isInProgressStatus(status: JobStatusResponse['status']): boolean {
@@ -88,6 +106,7 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'warnings',
   'usage_limits',
   'unit',
+  'precision',
   'unidad',
   'uncertainty',
   'uncertainty_calibrated',
@@ -129,17 +148,33 @@ function displayValue(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
-function formatMetric(value: number | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+function formatPilotReportMetric(value: number): string {
+  if (!Number.isFinite(value)) {
     return 'No disponible';
   }
   return Number.isInteger(value) ? String(value) : value.toFixed(4);
 }
 
-function formatSampleCount(value: number | undefined): string {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0
-    ? String(value)
-    : 'No disponible';
+function MeasurementValue({
+  measurement,
+  showUnit = true,
+}: {
+  measurement: FormattedMeasurement;
+  showUnit?: boolean;
+}) {
+  const hasNumber =
+    measurement.status === 'valid' || measurement.status === 'zero';
+  return (
+    <>
+      <b data-measurement-status={measurement.status}>{measurement.text}</b>
+      {showUnit && hasNumber && (
+        <>
+          {' '}
+          <span className="cell-sub">{measurement.unitText}</span>
+        </>
+      )}
+    </>
+  );
 }
 
 function normalizeWarnings(warnings: string[] | undefined): string[] {
@@ -160,13 +195,6 @@ function normalizeLimitations(
   return limitations
     .map((limitation) => limitation.trim())
     .filter((limitation) => limitation.length > 0);
-}
-
-function formatPointValue(value: number | null | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return 'No disponible';
-  }
-  return Number.isInteger(value) ? String(value) : value.toFixed(4);
 }
 
 function formatEstimationValue(value: number | null): string {
@@ -291,12 +319,6 @@ function resolveLoadErrorMessage(
     : isEstimation
       ? 'No se pudo cargar el detalle de la estimación.'
       : 'No se pudo cargar el detalle del trabajo.';
-}
-
-function resolveCorrelationId(error: unknown): string | null {
-  return error instanceof ApiError && error.correlationId
-    ? error.correlationId
-    : null;
 }
 
 function isPointPredictionList(
@@ -443,20 +465,28 @@ export function ScientificJobDetail({
   const isEstimationRoute = pathname.startsWith('/estimations');
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<JobLoadError | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [retryRequest, setRetryRequest] = useState<{
+    jobId: string;
+    token: number;
+  } | null>(null);
+  const handledRetryTokenRef = useRef(0);
   const [reportPanelOpen, setReportPanelOpen] = useState(false);
   const [savedPilotReport, setSavedPilotReport] =
     useState<SavedPilotReport | null>(null);
   const [pilotReportLoading, setPilotReportLoading] = useState(false);
   const [pilotReportError, setPilotReportError] = useState<string | null>(null);
   const [pilotReportReloadTick, setPilotReportReloadTick] = useState(0);
-  const [errorCorrelationId, setErrorCorrelationId] = useState<string | null>(
-    null
-  );
 
   useEffect(() => {
     if (!jobId) return;
 
+    const isManualRetry = Boolean(
+      retryRequest &&
+        retryRequest.jobId === jobId &&
+        retryRequest.token > handledRetryTokenRef.current
+    );
     let active = true;
     let activeController = new AbortController();
     let pollTimer: number | null = null;
@@ -467,14 +497,17 @@ export function ScientificJobDetail({
       pollAttempts += 1;
 
       if (isInitialLoad) {
-        setLoading(true);
-        setError(null);
-        setErrorCorrelationId(null);
-        setJob(null);
-        setReportPanelOpen(false);
-        setSavedPilotReport(null);
-        setPilotReportLoading(false);
-        setPilotReportError(null);
+        if (isManualRetry) {
+          setIsRetrying(true);
+        } else {
+          setLoading(true);
+          setError(null);
+          setJob(null);
+          setReportPanelOpen(false);
+          setSavedPilotReport(null);
+          setPilotReportLoading(false);
+          setPilotReportError(null);
+        }
       }
 
       activeController = new AbortController();
@@ -488,13 +521,15 @@ export function ScientificJobDetail({
 
         setJob(response);
         setError(null);
-        setErrorCorrelationId(null);
 
         if (isInProgressStatus(response.status)) {
           if (pollAttempts >= MAX_POLL_ATTEMPTS) {
-            setError(
-              'El sondeo automático se detuvo después de 40 consultas. Vuelve a cargar la vista para consultar el estado actualizado.'
-            );
+            setError({
+              message:
+                'El sondeo automático se detuvo después de 40 consultas. Vuelve a cargar la vista para consultar el estado actualizado.',
+              correlationId: null,
+              retryable: true,
+            });
             return;
           }
 
@@ -504,12 +539,22 @@ export function ScientificJobDetail({
         }
       } catch (loadError) {
         if (active && !activeController.signal.aborted) {
-          setError(resolveLoadErrorMessage(loadError, isEstimationRoute));
-          setErrorCorrelationId(resolveCorrelationId(loadError));
+          setError({
+            message: resolveLoadErrorMessage(loadError, isEstimationRoute),
+            correlationId: getApiErrorCorrelationId(loadError),
+            retryable: isRetryableQueryError(loadError),
+          });
         }
       } finally {
         if (active && isInitialLoad) {
+          // Se marca como atendido solo al completar la carga activa: en
+          // StrictMode el primer montaje se aborta y el segundo debe seguir
+          // reconociendo el mismo token como reintento manual.
+          if (isManualRetry && retryRequest) {
+            handledRetryTokenRef.current = retryRequest.token;
+          }
           setLoading(false);
+          setIsRetrying(false);
         }
       }
     };
@@ -523,7 +568,18 @@ export function ScientificJobDetail({
         window.clearTimeout(pollTimer);
       }
     };
-  }, [jobId, pollIntervalMs, isEstimationRoute]);
+  }, [jobId, pollIntervalMs, isEstimationRoute, retryRequest, setError]);
+
+  const handleRetry = () => {
+    if (!jobId || isRetrying) return;
+    setIsRetrying(true);
+    setRetryRequest((current) => ({
+      jobId,
+      // Monotónico entre trabajos: reiniciarlo por jobId haría `1 > 1` falso
+      // tras navegar y el reintento limpiaría la ficha (setJob(null)).
+      token: (current?.token ?? 0) + 1,
+    }));
+  };
 
   const isEstimationView = job
     ? job.job_type === 'estimation'
@@ -693,6 +749,19 @@ export function ScientificJobDetail({
     ? resolveEvidenceId(job.result?.dataset_id, job.config?.dataset_id)
     : null;
 
+  // Los entrenamientos reales suelen informar la unidad solo en el informe piloto.
+  const resultUnit = resolveUnit(
+    job?.result?.unit,
+    job?.result?.unidad,
+    job?.result?.pilot_report?.results?.unit
+  );
+  const resultPrecision = resolvePrecision(job?.result?.precision);
+  const formatResultMeasurement = (value: unknown) =>
+    formatScientificMeasurement(value, {
+      unit: resultUnit,
+      precision: resultPrecision,
+    });
+
   const resultStatusKey = job?.result?.status as
     JobStatusResponse['status'] | undefined;
   const resultStatusLabel =
@@ -768,23 +837,52 @@ export function ScientificJobDetail({
             : 'Cargando detalle del trabajo...'}
         </p>
       ) : error && !job ? (
-        <div className="status-banner danger" role="alert">
-          <span>{error}</span>
-          {errorCorrelationId && (
-            <span className="card-note">
-              Referencia de correlación: {errorCorrelationId}
-            </span>
-          )}
-        </div>
+        <PageState
+          variant="error"
+          title={
+            isEstimationView
+              ? 'No se pudo consultar la estimación'
+              : 'No se pudo consultar el trabajo'
+          }
+          message={error.message}
+          onRetry={error.retryable ? handleRetry : undefined}
+          isRetrying={isRetrying}
+          correlationId={error.correlationId}
+        />
       ) : job ? (
         <main className="grid">
           {error && (
-            <div className="status-banner danger detail-full" role="alert">
-              <span>{error}</span>
-              {errorCorrelationId && (
-                <span className="card-note">
-                  Referencia de correlación: {errorCorrelationId}
-                </span>
+            <div
+              className={`status-banner ${
+                error.retryable ? 'warning' : 'danger'
+              } detail-full`}
+              role="alert"
+              aria-busy={isRetrying || undefined}
+            >
+              <div>
+                <p>{error.message}</p>
+                {error.correlationId && (
+                  <p className="card-note">
+                    Referencia de correlación:{' '}
+                    <span className="code-pill">{error.correlationId}</span>
+                  </p>
+                )}
+                {!error.retryable && (
+                  <p className="card-note">
+                    Este error no admite reintento automático.
+                  </p>
+                )}
+              </div>
+              {error.retryable && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleRetry}
+                  disabled={isRetrying}
+                  aria-busy={isRetrying || undefined}
+                >
+                  {isRetrying ? 'Reintentando...' : 'Reintentar'}
+                </button>
               )}
             </div>
           )}
@@ -1170,37 +1268,52 @@ export function ScientificJobDetail({
 
                       <div className="detail">
                         <span>MAE</span>
-                        <b>{formatMetric(job.result.metrics?.mae)}</b>
+                        <MeasurementValue
+                          measurement={formatResultMeasurement(
+                            job.result.metrics?.mae
+                          )}
+                        />
                       </div>
 
                       <div className="detail">
                         <span>RMSE</span>
-                        <b>{formatMetric(job.result.metrics?.rmse)}</b>
+                        <MeasurementValue
+                          measurement={formatResultMeasurement(
+                            job.result.metrics?.rmse
+                          )}
+                        />
                       </div>
 
-                      {typeof baselinePrediction === 'number' && (
-                        <div className="detail">
-                          <span>Predicción baseline</span>
-                          <b>{formatMetric(baselinePrediction)}</b>
-                        </div>
-                      )}
+                      {(job.result.baseline ||
+                        job.result.prediction_value !== undefined) && (
+                          <div className="detail">
+                            <span>Predicción baseline</span>
+                            <MeasurementValue
+                              measurement={formatResultMeasurement(
+                                baselinePrediction
+                              )}
+                            />
+                          </div>
+                        )}
 
                       <div className="detail">
                         <span>Tamaño de entrenamiento</span>
-                        <b>
-                          {formatSampleCount(
+                        <MeasurementValue
+                          showUnit={false}
+                          measurement={formatCount(
                             job.result.baseline?.train_sample_count
                           )}
-                        </b>
+                        />
                       </div>
 
                       <div className="detail">
                         <span>Tamaño de evaluación</span>
-                        <b>
-                          {formatSampleCount(
+                        <MeasurementValue
+                          showUnit={false}
+                          measurement={formatCount(
                             job.result.baseline?.validation_sample_count
                           )}
-                        </b>
+                        />
                       </div>
 
                       <div className="detail detail-full">
@@ -1404,7 +1517,16 @@ export function ScientificJobDetail({
                 {typeof pilotReport.results?.prediction_value === 'number' && (
                   <div className="detail">
                     <span>Predicción del informe</span>
-                    <b>{formatMetric(pilotReport.results.prediction_value)}</b>
+                    <MeasurementValue
+                      measurement={formatResultMeasurement(
+                        pilotReport.results.prediction_value
+                      )}
+                    />
+                    <b>
+                      {formatPilotReportMetric(
+                        pilotReport.results.prediction_value
+                      )}
+                    </b>
                   </div>
                 )}
                 {normalizeLimitations(pilotReport.limitations).length > 0 && (
@@ -1444,6 +1566,10 @@ export function ScientificJobDetail({
                 <h2>Resultados por punto</h2>
               </div>
               <div className="card-body">
+                <p className="status-banner warning" role="note">
+                  Advertencia: la estimación de clorofila-a no confirma
+                  toxicidad ni constituye una alerta sanitaria.
+                </p>
                 {pointGeometries && mapCenter ? (
                   <>
                     <h3 id="estimation-map-heading">
@@ -1488,7 +1614,14 @@ export function ScientificJobDetail({
                   </p>
                 ) : (
                   <div className="table-wrap">
-                    <table>
+                    <p className="card-note" id="measurement-states-note">
+                      Cada valor se muestra con la unidad y precisión
+                      informadas por la API. «0» es una medición válida en
+                      cero, «No informado por la API» indica un dato ausente y
+                      «Valor inválido» indica un valor recibido no numérico o
+                      no finito.
+                    </p>
+                    <table aria-describedby="measurement-states-note">
                       <caption className="sr-only">
                         Estimaciones puntuales de la escena
                       </caption>
@@ -1515,11 +1648,16 @@ export function ScientificJobDetail({
                             item.predicted_value ??
                             item.prediction_value ??
                             item.value;
-                          const unit =
-                            item.unit?.trim() ||
-                            job.result?.unit?.trim() ||
-                            job.result?.unidad?.trim() ||
-                            'No informada por la API';
+                          const measurement = formatScientificMeasurement(
+                            rawValue,
+                            {
+                              unit: resolveUnit(item.unit, resultUnit),
+                              precision: resolvePrecision(
+                                item.precision,
+                                resultPrecision
+                              ),
+                            }
+                          );
                           const warning =
                             item.warning?.trim() ||
                             (item.warnings?.length
@@ -1535,7 +1673,6 @@ export function ScientificJobDetail({
                             item.station_name ??
                             `${item.latitude ?? 'na'}-${item.longitude ?? 'na'}-${index}`;
 
-
                           return (
                             <tr key={rowKey}>
                               <td>
@@ -1546,8 +1683,12 @@ export function ScientificJobDetail({
                                   </div>
                                 )}
                               </td>
-                              <td>{formatPointValue(rawValue)}</td>
-                              <td>{unit}</td>
+                              <td
+                                data-measurement-status={measurement.status}
+                              >
+                                {measurement.text}
+                              </td>
+                              <td>{measurement.unitText}</td>
                               <td>{warning}</td>
                             </tr>
                           );

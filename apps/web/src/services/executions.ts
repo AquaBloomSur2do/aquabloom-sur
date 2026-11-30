@@ -67,6 +67,7 @@ export interface PointPredictionItem {
   prediction_value?: number | null;
   value?: number | null;
   unit?: string | null;
+  precision?: number | null;
   warning?: string | null;
   warnings?: string[];
 }
@@ -146,6 +147,7 @@ export interface TrainingJobResult {
   dataset_version_id?: string | null;
   model_version_id?: string | null;
   unit?: string | null;
+  precision?: number | null;
   unidad?: string | null;
   uncertainty?: number | EstimationUncertaintyPayload | null;
   uncertainty_calibrated?: boolean;

@@ -46,6 +46,7 @@ const publishedResource: LibraryResource = {
     status: 'published',
     author: { status: 'known', name: 'Equipo de Limnología' },
     license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/cc-by-4' },
+    source: { name: 'Repositorio científico', url: null },
     created_at: '2026-11-29T10:00:00Z',
   },
 };
@@ -65,6 +66,7 @@ const otherResource: LibraryResource = {
     status: 'draft',
     author: { status: 'known', name: 'Laboratorio Sur' },
     license: null,
+    source: { name: 'Fuente interna', url: null },
     created_at: '2026-11-28T10:00:00Z',
   },
 };
@@ -87,7 +89,7 @@ function renderDirectUrl(path: string) {
 
 describe('S3-69 navegación directa a una ficha publicada', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     mockUseAuth.mockReturnValue({ user: { id: 'user-1' } });
     vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
   });
@@ -95,10 +97,11 @@ describe('S3-69 navegación directa a una ficha publicada', () => {
   afterEach(cleanup);
 
   it('abre la versión publicada correcta en la URL directa y la mantiene tras recargar', async () => {
-    vi.mocked(apiClient.get).mockResolvedValue([
-      otherResource,
-      publishedResource,
-    ]);
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce([otherResource, publishedResource])
+      .mockResolvedValueOnce([publishedResource.version])
+      .mockResolvedValueOnce([otherResource, publishedResource])
+      .mockResolvedValueOnce([publishedResource.version]);
 
     const firstLoad = renderDirectUrl('/library/resource-published');
 
@@ -107,8 +110,8 @@ describe('S3-69 navegación directa a una ficha publicada', () => {
         name: 'Guía publicada del Lago Villarrica',
       })
     ).toBeInTheDocument();
-    expect(screen.getByText('2.1.0')).toBeInTheDocument();
-    expect(screen.getByText('published')).toBeInTheDocument();
+    expect(await screen.findAllByText('2.1.0')).toHaveLength(2);
+    expect(screen.getAllByText('Publicada')).not.toHaveLength(0);
     expect(screen.getByText('Equipo de Limnología')).toBeInTheDocument();
 
     // Simula recarga completa del navegador sobre la misma URL
@@ -120,13 +123,16 @@ describe('S3-69 navegación directa a una ficha publicada', () => {
         name: 'Guía publicada del Lago Villarrica',
       })
     ).toBeInTheDocument();
-    expect(screen.getByText('2.1.0')).toBeInTheDocument();
-    expect(screen.getByText('published')).toBeInTheDocument();
-    expect(apiClient.get).toHaveBeenCalledTimes(2);
-    expect(apiClient.get).toHaveBeenLastCalledWith('library/resources', {
-      headers: { 'X-Organization-ID': 'org-1' },
-      signal: undefined,
-    });
+    expect(await screen.findAllByText('2.1.0')).toHaveLength(2);
+    expect(screen.getAllByText('Publicada')).not.toHaveLength(0);
+    expect(apiClient.get).toHaveBeenCalledTimes(4);
+    expect(apiClient.get).toHaveBeenLastCalledWith(
+      'library/resources/resource-published/versions',
+      {
+        signal: undefined,
+        headers: { 'X-Organization-ID': 'org-1' },
+      }
+    );
   });
 
   it('muestra estado de recurso no disponible si el recurso no es visible para la organización', async () => {
