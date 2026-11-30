@@ -20,6 +20,7 @@ from apps.satellite.app.core.auth import (
     verify_supabase_jwt as satellite_verify_jwt,
 )
 from apps.satellite.app.domains.scenes import controller_scenes
+from apps.satellite.app.main import app as satellite_app
 from apps.scientific.app.core.config import settings as scientific_settings
 from apps.scientific.app.core.dependencies import require_authenticated_user
 from apps.scientific.app.domains.execution import controller_execution
@@ -27,6 +28,7 @@ from apps.scientific.app.domains.prediction import controller_prediction
 from apps.scientific.app.main import app as scientific_app
 
 api_client = TestClient(api_app)
+satellite_client = TestClient(satellite_app)
 scientific_client = TestClient(scientific_app)
 
 USER_ID = "11111111-1111-4111-8111-111111111111"
@@ -236,7 +238,9 @@ def override_auth_and_internal_token(monkeypatch):
         SecretStr("test-secret-token"),
     )
     monkeypatch.setitem(api_app.dependency_overrides, api_verify_jwt, _fake_user)
-    monkeypatch.setitem(api_app.dependency_overrides, satellite_verify_jwt, _fake_user)
+    monkeypatch.setitem(
+        satellite_app.dependency_overrides, satellite_verify_jwt, _fake_user
+    )
     monkeypatch.setitem(
         api_app.dependency_overrides, require_authenticated_user, _fake_user
     )
@@ -267,7 +271,7 @@ def test_scene_endpoint_response_matches_openapi(monkeypatch):
         },
     )
 
-    response = api_client.get(
+    response = satellite_client.get(
         "/api/v1/scenes",
         params={
             "lake_id": LAKE_ID,
@@ -280,7 +284,7 @@ def test_scene_endpoint_response_matches_openapi(monkeypatch):
 
     assert response.status_code == 200
     assert_response_matches_openapi(
-        api_client, "/api/v1/scenes", "get", 200, response.json()
+        satellite_client, "/api/v1/scenes", "get", 200, response.json()
     )
 
 

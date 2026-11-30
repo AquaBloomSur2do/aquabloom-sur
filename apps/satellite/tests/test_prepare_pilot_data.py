@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import rasterio
-from scripts.prepare_pilot_data import generate_pilot_data
+
+from apps.satellite.scripts.prepare_pilot_data import generate_pilot_data
 
 
 def test_static_binary_hash_matches_metadata():
