@@ -402,6 +402,23 @@ class FakeVersionDatabase(FakeDatabase):
             self.versions.append(created_version)
             return FakeDataRpc(created_version)
 
+        if function_name == "list_authorized_library_resource_versions":
+            if (
+                params["p_resource_id"] != str(RESOURCE_ID)
+                or params["p_owner_organization_id"] != str(ORGANIZATION_ID)
+            ):
+                return FakeDataRpc(None)
+            return FakeDataRpc(
+                sorted(
+                    self.versions,
+                    key=lambda version: (
+                        version["created_at"],
+                        version["id"],
+                    ),
+                    reverse=True,
+                )
+            )
+
         assert function_name == "get_library_resource_version"
         version = next(
             (
@@ -704,6 +721,63 @@ def test_unknown_resource_version_returns_not_found(client, monkeypatch):
 
     response = client.get(
         f"/api/v1/library/resources/{RESOURCE_ID}/versions/{NEXT_VERSION_ID}",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 404
+
+
+def test_list_resource_versions_returns_authorized_version_history(
+    client, monkeypatch
+):
+    user_id = uuid4()
+    database = FakeVersionDatabase([authorized_membership(user_id)])
+    database.versions.append(
+        {
+            "id": str(NEXT_VERSION_ID),
+            "resource_id": str(RESOURCE_ID),
+            "version": "1.1.0",
+            "status": "published",
+            "author": {"status": "known", "name": "Equipo actualizado"},
+            "license": {"spdx_id": "CC-BY-4.0", "url": None},
+            "source": {"name": "Fuente actualizada", "url": None},
+            "created_at": datetime(2026, 11, 29, tzinfo=UTC).isoformat(),
+        }
+    )
+    monkeypatch.setattr(controller_library, "supabase", database)
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.get(
+        f"/api/v1/library/resources/{RESOURCE_ID}/versions",
+        headers={"X-Organization-ID": str(ORGANIZATION_ID)},
+    )
+
+    assert response.status_code == 200
+    assert [version["version"] for version in response.json()] == [
+        "1.1.0",
+        "1.0.0",
+    ]
+    assert response.json()[0]["source"]["name"] == "Fuente actualizada"
+
+
+def test_list_versions_returns_not_found_for_inaccessible_resource(
+    client, monkeypatch
+):
+    user_id = uuid4()
+    database = FakeVersionDatabase([authorized_membership(user_id)])
+    monkeypatch.setattr(controller_library, "supabase", database)
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.get(
+        f"/api/v1/library/resources/{uuid4()}/versions",
         headers={"X-Organization-ID": str(ORGANIZATION_ID)},
     )
 

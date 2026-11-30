@@ -4,9 +4,10 @@ import { ApiError } from '../services/apiClient';
 import {
   fetchActiveLibraryLakes,
   getLibraryResource,
+  listLibraryResourceVersions,
   listLibraryResources,
   decideLibraryReviewRequest,
-  submitLibraryVersionForReview,
+  reviewLibraryVersion,
   type LibraryLakeOption,
   type LibraryResource,
   type LibraryReviewDecision,
@@ -35,13 +36,18 @@ function getErrorMessage(error: unknown): string {
     : 'No se pudo cargar la biblioteca.';
 }
 
-function ResourceAttribution({ resource }: { resource: LibraryResource }) {
-  const author = resource.version?.author;
+function ResourceAttribution({
+  version,
+}: {
+  version: LibraryVersion | null | undefined;
+}) {
+  const author = version?.author;
   const authorName =
     author?.status === 'known' && author.name?.trim()
       ? author.name
       : 'Autor desconocido';
-  const license = resource.version?.license;
+  const license = version?.license;
+  const source = version?.source;
 
   return (
     <dl className="traceability-list">
@@ -65,17 +71,41 @@ function ResourceAttribution({ resource }: { resource: LibraryResource }) {
           )}
         </dd>
       </div>
+      {author?.orcid && (
+        <div>
+          <dt>ORCID</dt>
+          <dd>{author.orcid}</dd>
+        </div>
+      )}
+      <div>
+        <dt>Fuente</dt>
+        <dd>
+          {source?.url ? (
+            <a href={source.url} target="_blank" rel="noreferrer">
+              {source.name}
+            </a>
+          ) : (
+            source?.name ?? 'Sin fuente declarada'
+          )}
+        </dd>
+      </div>
     </dl>
   );
 }
 
-function ResourceFacts({ resource }: { resource: LibraryResource }) {
-  const effectiveStatus = resource.version ? resolveEffectiveVersionStatus(resource.version) : null;
+function ResourceFacts({
+  resource,
+  version,
+}: {
+  resource: LibraryResource;
+  version: LibraryVersion | null;
+}) {
+  const effectiveStatus = version ? resolveEffectiveVersionStatus(version) : null;
   return (
     <dl className="traceability-list">
       <div>
         <dt>Versión</dt>
-        <dd>{resource.version?.version ?? 'Sin versión disponible'}</dd>
+        <dd>{version?.version ?? 'Sin versión disponible'}</dd>
       </div>
       <div>
         <dt>Estado</dt>
@@ -107,31 +137,13 @@ function ReviewWorkflowSection({
 
   const reviewRequest = version.review_request ?? null;
   const effectiveStatus = resolveEffectiveVersionStatus(version);
-  const canSubmitForReview =
-    effectiveStatus === 'draft' || effectiveStatus === 'changes_requested';
   const canDecideReview =
-    reviewRequest?.status === 'submitted' && Boolean(reviewRequest.id);
-
-  async function handleSubmit() {
-    setIsSubmitting(true);
-    setActionError(null);
-    try {
-      await submitLibraryVersionForReview(version.id);
-      await onUpdated();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setActionError('El endpoint de envío a revisión no está disponible en el backend actual de main.');
-      } else {
-        setActionError(getErrorMessage(err));
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
+    version.status === 'submitted' ||
+    (reviewRequest?.status === 'submitted' && Boolean(reviewRequest.id));
 
   async function handleDecision(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!reviewRequest?.id) return;
+    if (!reviewRequest?.id && version.status !== 'submitted') return;
     if (reason.trim() === '') {
       setActionError('Debes ingresar un motivo para registrar la decisión.');
       return;
@@ -139,7 +151,11 @@ function ReviewWorkflowSection({
     setIsSubmitting(true);
     setActionError(null);
     try {
-      await decideLibraryReviewRequest(reviewRequest.id, { decision, reason });
+      if (reviewRequest?.id) {
+        await decideLibraryReviewRequest(reviewRequest.id, { decision, reason });
+      } else {
+        await reviewLibraryVersion(version.id, { decision, reason });
+      }
       setReason('');
       await onUpdated();
     } catch (err) {
@@ -157,11 +173,6 @@ function ReviewWorkflowSection({
         <p className="review-decision-reason">Motivo de decisión: <span>{reviewRequest.reason}</span></p>
       )}
       {actionError && <p className="field-error" role="alert">{actionError}</p>}
-      {canSubmitForReview && (
-        <button type="button" className="btn btn-primary" disabled={isSubmitting} onClick={() => void handleSubmit()}>
-          Enviar versión a revisión
-        </button>
-      )}
       {canDecideReview && (
         <form onSubmit={(e) => void handleDecision(e)}>
           <div>
@@ -348,7 +359,7 @@ export function LibraryPage() {
                   </Link>
                 </h2>
               </div>
-              <ResourceAttribution resource={resource} />
+              <ResourceAttribution version={resource.version} />
               <footer className="library-card__footer">
                 <span>
                   {resource.visibility === 'public' ? 'Público' : 'Privado'}
@@ -367,6 +378,8 @@ export function LibraryResourceDetail() {
   const { resourceId = '' } = useParams();
   const location = useLocation();
   const [resource, setResource] = useState<LibraryResource | null>(null);
+  const [versions, setVersions] = useState<LibraryVersion[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -374,8 +387,19 @@ export function LibraryResourceDetail() {
   const loadResource = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    setResource(null);
+    setVersions([]);
+    setSelectedVersionId('');
     try {
-      setResource(await getLibraryResource(resourceId));
+      const nextResource = await getLibraryResource(resourceId);
+      setResource(nextResource);
+      if (nextResource) {
+        const nextVersions = await listLibraryResourceVersions(resourceId);
+        setVersions(nextVersions);
+        setSelectedVersionId(
+          nextVersions[0]?.id ?? nextResource.version?.id ?? ''
+        );
+      }
     } catch (loadError) {
       setError(loadError);
     } finally {
@@ -389,6 +413,14 @@ export function LibraryResourceDetail() {
   }, [loadResource, reloadKey]);
 
   const isForbidden = error instanceof ApiError && error.status === 403;
+  const selectedVersion =
+    versions.find((version) => version.id === selectedVersionId) ??
+    resource?.version ??
+    null;
+  const versionForReview =
+    resource?.version && resource.version.id === selectedVersion?.id
+      ? resource.version
+      : selectedVersion;
 
   return (
     <main className="content-container library-page">
@@ -424,6 +456,9 @@ export function LibraryResourceDetail() {
             <div>
               <p className="eyebrow">{resource.resource_type}</p>
               <h1>{resource.title}</h1>
+              <p className="library-dataset-note">
+                Recurso de biblioteca · No pertenece al dataset oficial
+              </p>
             </div>
             <Link
               to={`/library${location.search}`}
@@ -432,9 +467,30 @@ export function LibraryResourceDetail() {
               Volver a la biblioteca
             </Link>
           </header>
-          <ResourceAttribution resource={resource} />
-          <ResourceFacts resource={resource} />
-          {resource.version ? <ReviewWorkflowSection version={resource.version} onUpdated={loadResource} /> : null}
+          {versions.length > 0 && (
+            <div className="library-version-selector">
+              <label htmlFor="library-version-select">Seleccionar versión</label>
+              <select
+                id="library-version-select"
+                value={selectedVersionId}
+                onChange={(event) => setSelectedVersionId(event.target.value)}
+              >
+                {versions.map((version) => (
+                  <option key={version.id} value={version.id}>
+                    {version.version}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <ResourceAttribution version={selectedVersion} />
+          <ResourceFacts resource={resource} version={selectedVersion} />
+          {versionForReview ? (
+            <ReviewWorkflowSection
+              version={versionForReview}
+              onUpdated={loadResource}
+            />
+          ) : null}
         </article>
       )}
     </main>

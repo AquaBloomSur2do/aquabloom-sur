@@ -50,6 +50,7 @@ from apps.api.app.domains.library.service_library import (
     get_library_resource_version_service,
     get_library_startup_status,
     get_library_version_service,
+    list_library_resource_versions_service,
     list_library_resources_service,
     publish_library_version_service,
     upload_library_file_service,
@@ -261,6 +262,25 @@ def create_library_resource_version(
         organization_id,
         resource_id,
         version_input,
+    )
+
+
+@router.get(
+    "/resources/{resource_id}/versions",
+    response_model=list[LibraryResourceVersionDetails],
+)
+def list_library_resource_versions(
+    resource_id: UUID,
+    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
+    payload: Annotated[dict, Depends(verify_supabase_jwt)],
+):
+    client = _require_database()
+    user_id = _extract_user_id(payload)
+    return list_library_resource_versions_service(
+        client,
+        str(user_id),
+        organization_id,
+        resource_id,
     )
 
 

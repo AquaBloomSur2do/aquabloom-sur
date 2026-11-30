@@ -1416,6 +1416,11 @@ export function ScientificJobDetail({
                 {typeof pilotReport.results?.prediction_value === 'number' && (
                   <div className="detail">
                     <span>Predicción del informe</span>
+                    <MeasurementValue
+                      measurement={formatResultMeasurement(
+                        pilotReport.results.prediction_value
+                      )}
+                    />
                     <b>
                       {formatPilotReportMetric(
                         pilotReport.results.prediction_value

@@ -6,6 +6,7 @@ import {
   fetchActiveLibraryLakes,
   getLibraryResource,
   listLibraryResources,
+  reviewLibraryVersion,
   submitLibraryVersionForReview,
   type LibraryResource,
 } from './library';
@@ -146,6 +147,24 @@ describe('library service', () => {
         signal: undefined,
       }
     );
+  });
+
+  it('registra una decisión de revisión con el contrato actual de la API', async () => {
+    const reviewResponse = { review_id: 'review-1' };
+    vi.mocked(apiClient.post).mockResolvedValue(reviewResponse);
+
+    await expect(
+      reviewLibraryVersion('version-1', {
+        decision: 'approved',
+        reason: '  Revisión completa.  ',
+      })
+    ).resolves.toBe(reviewResponse);
+    expect(apiClient.post).toHaveBeenCalledWith(
+      'library/versions/version-1/reviews',
+      { decision: 'approved', reason: 'Revisión completa.' },
+      { signal: undefined }
+    );
+    expect(getActiveOrganizationId).not.toHaveBeenCalled();
   });
 
   it('registra una decisión con el motivo normalizado', async () => {
