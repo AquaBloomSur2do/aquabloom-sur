@@ -37,6 +37,65 @@ def get_library_environment_snapshot(
     )
 
 
+def fetch_library_version(client, version_id: str) -> dict | None:
+    """Lee ids, estado y versión para publicar, sin cargar contenido privado."""
+    rows = (
+        client.schema("library")
+        .table("resource_versions")
+        .select("id, resource_id, version, status")
+        .eq("id", version_id)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def fetch_library_resource(client, resource_id: str) -> dict | None:
+    """Lee id y organización propietaria para autorizar, sin cargar contenido privado."""
+    rows = (
+        client.schema("library")
+        .table("resources")
+        .select("id, owner_organization_id")
+        .eq("id", resource_id)
+        .limit(1)
+        .execute()
+        .data
+    )
+    return rows[0] if rows else None
+
+
+def fetch_active_memberships(
+    client, user_id: str, organization_id: str
+) -> list[dict]:
+    """Lee solo roles activos necesarios para autorizar la publicación."""
+    response = (
+        client.table("memberships")
+        .select("role")
+        .eq("user_id", user_id)
+        .eq("organization_id", organization_id)
+        .eq("status", "active")
+        .execute()
+    )
+    return response.data or []
+
+
+def publish_approved_library_version(client, version_id: str) -> list[dict]:
+    response = (
+        client.schema("library")
+        .table("resource_versions")
+        .update({"status": "published"})
+        .eq("id", version_id)
+        .eq("status", "approved")
+        .execute()
+    )
+    return response.data or []
+
+
+def insert_library_publication_event(client, event: dict) -> None:
+    client.table("audit_events").insert(event).execute()
+
+
 try:
     from postgrest.exceptions import APIError
 except (ImportError, ModuleNotFoundError):

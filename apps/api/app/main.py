@@ -69,7 +69,10 @@ tags_metadata = [
     {"name": "Manifests", "description": "Trazabilidad y validación criptográfica."},
     {
         "name": "Library",
-        "description": "Módulo habilitable y versionado de recursos de biblioteca.",
+        "description": (
+            "Módulo habilitable y versionado de recursos de biblioteca, "
+            "publicación y auditoría."
+        ),
     },
 ]
 
