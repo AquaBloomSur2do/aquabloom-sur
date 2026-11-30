@@ -165,6 +165,43 @@ def test_additive_optional_field_and_new_route_pass():
     assert compare_openapi_contracts(baseline, candidate) == []
 
 
+def test_type_compatibility_respects_request_and_response_variance():
+    baseline = _sample_openapi()
+    baseline["components"]["schemas"]["LakeCreate"]["properties"]["notes"] = {
+        "type": ["string", "null"]
+    }
+
+    response_narrowed = copy.deepcopy(baseline)
+    response_narrowed["components"]["schemas"]["LakeResponse"]["properties"][
+        "description"
+    ] = {"type": "string"}
+    assert compare_openapi_contracts(baseline, response_narrowed) == []
+
+    response_widened = copy.deepcopy(baseline)
+    response_widened["components"]["schemas"]["LakeResponse"]["properties"][
+        "id"
+    ] = {"type": ["string", "null"], "format": "uuid"}
+    assert any(
+        change.code == "PROPERTY_TYPE_CHANGED"
+        for change in compare_openapi_contracts(baseline, response_widened)
+    )
+
+    request_widened = copy.deepcopy(baseline)
+    request_widened["components"]["schemas"]["LakeCreate"]["properties"][
+        "name"
+    ] = {"type": ["string", "null"]}
+    assert compare_openapi_contracts(baseline, request_widened) == []
+
+    request_narrowed = copy.deepcopy(baseline)
+    request_narrowed["components"]["schemas"]["LakeCreate"]["properties"][
+        "notes"
+    ] = {"type": "string"}
+    assert any(
+        change.code == "PROPERTY_TYPE_CHANGED"
+        for change in compare_openapi_contracts(baseline, request_narrowed)
+    )
+
+
 def test_detects_removed_path_and_removed_http_method():
     baseline = _sample_openapi()
     candidate = copy.deepcopy(baseline)

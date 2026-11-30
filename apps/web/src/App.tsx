@@ -12,9 +12,9 @@ import { OrganizationsList } from './pages/OrganizationsList';
 import { StationForm } from './pages/StationForm';
 import { LakeDetail } from './pages/LakeDetail';
 import { DatasetReview } from './pages/DatasetReview';
+import { LibraryPage, LibraryResourceDetail } from './pages/Library';
 import { NotFound } from './pages/NotFound';
 import { ScientificJobDetail } from './pages/ScientificJobDetail';
-import { LibraryPage, LibraryResourceDetail } from './pages/Library';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import LakeCreate from './pages/LakeCreate';
 import Profile from './pages/Profile';
@@ -50,6 +50,10 @@ function App() {
               />
               <Route
                 path="/scientific/jobs/:jobId"
+                element={<ScientificJobDetail />}
+              />
+              <Route
+                path="/estimations/:jobId"
                 element={<ScientificJobDetail />}
               />
               <Route path="/admin" element={<OrganizationsList />} />
