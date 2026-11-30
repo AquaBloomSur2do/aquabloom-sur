@@ -101,7 +101,7 @@ def test_rejects_non_utc_or_invalid_timestamp(timestamp: str):
         ("observations", "https://evidence.example/run?access_token=synthetic"),
         ("evidence_ref", "https://evidence.example/run?X-Amz-Signature=synthetic"),
         ("observations", "Authorization: Bearer abc.def.ghi"),
-        ("observations", "github_pat_0123456789abcdefghij0123456789"),
+        ("observations", "synthetic-github-token-placeholder"),
         (
             "observations",
             "eyJabcdefghijk.eyJabcdefghijk.eyJabcdefghijk",
