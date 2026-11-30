@@ -29,6 +29,20 @@ const MENU_ITEMS = [
     ],
   },
   {
+    path: '/library',
+    label: 'Biblioteca',
+    allowedRoles: [
+      'admin',
+      'administrador',
+      'supervisor',
+      'investigador',
+      'auditor',
+      'author',
+      'org_admin',
+      'reviewer',
+    ],
+  },
+  {
     path: '/organizations',
     label: 'Administración',
     allowedRoles: ['administrador'],
@@ -72,7 +86,11 @@ export const PrivateLayout = () => {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <Link className="app-brand" to="/dashboard" aria-label="AquaBloom Sur, inicio">
+        <Link
+          className="app-brand"
+          to="/dashboard"
+          aria-label="AquaBloom Sur, inicio"
+        >
           <span className="app-brand-mark" aria-hidden="true">
             <svg viewBox="0 0 32 32" fill="none">
               <path d="M16 3C12 9 7 14.2 7 20a9 9 0 0 0 18 0c0-5.8-5-11-9-17Z" />
@@ -114,7 +132,10 @@ export const PrivateLayout = () => {
 
         <div className="app-account">
           <span className="app-role-badge">
-            Rol: {userRole === 'sin_asignar' ? 'No asignado' : userRole || 'No asignado'}
+            Rol:{' '}
+            {userRole === 'sin_asignar'
+              ? 'No asignado'
+              : userRole || 'No asignado'}
           </span>
           <button className="app-logout" onClick={handleLogout}>
             Cerrar Sesión

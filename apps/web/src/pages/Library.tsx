@@ -1,0 +1,319 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { ApiError } from '../services/apiClient';
+import {
+  fetchActiveLibraryLakes,
+  getLibraryResource,
+  listLibraryResources,
+  type LibraryLakeOption,
+  type LibraryResource,
+} from '../services/library';
+import { PageState } from '../components/PageState';
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : 'No se pudo cargar la biblioteca.';
+}
+
+function ResourceAttribution({ resource }: { resource: LibraryResource }) {
+  const author = resource.version?.author;
+  const authorName =
+    author?.status === 'known' && author.name?.trim()
+      ? author.name
+      : 'Autor desconocido';
+  const license = resource.version?.license;
+
+  return (
+    <dl className="traceability-list">
+      <div>
+        <dt>Autor</dt>
+        <dd>{authorName}</dd>
+      </div>
+      <div>
+        <dt>Licencia</dt>
+        <dd>
+          {license ? (
+            license.url ? (
+              <a href={license.url} target="_blank" rel="noreferrer">
+                {license.spdx_id}
+              </a>
+            ) : (
+              license.spdx_id
+            )
+          ) : (
+            'Sin licencia declarada'
+          )}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function ResourceFacts({ resource }: { resource: LibraryResource }) {
+  return (
+    <dl className="traceability-list">
+      <div>
+        <dt>Versión</dt>
+        <dd>{resource.version?.version ?? 'Sin versión disponible'}</dd>
+      </div>
+      <div>
+        <dt>Estado</dt>
+        <dd>{resource.version?.status ?? 'Sin versión'}</dd>
+      </div>
+      <div>
+        <dt>Lago</dt>
+        <dd>{resource.lake_id ?? 'Sin lago asociado'}</dd>
+      </div>
+      <div>
+        <dt>Visibilidad</dt>
+        <dd>{resource.visibility === 'public' ? 'Público' : 'Privado'}</dd>
+      </div>
+    </dl>
+  );
+}
+
+export function LibraryPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedLakeId = searchParams.get('lake_id') ?? '';
+  const searchSuffix = selectedLakeId
+    ? `?lake_id=${encodeURIComponent(selectedLakeId)}`
+    : '';
+
+  const [lakes, setLakes] = useState<LibraryLakeOption[]>([]);
+  const [lakesError, setLakesError] = useState<string | null>(null);
+  const [resources, setResources] = useState<LibraryResource[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    fetchActiveLibraryLakes()
+      .then((activeLakes) => {
+        if (active) {
+          setLakesError(null);
+          setLakes(activeLakes);
+        }
+      })
+      .catch((loadError) => {
+        if (active) {
+          setLakesError(getErrorMessage(loadError));
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const loadResources = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      setResources(
+        await listLibraryResources({
+          lakeId: selectedLakeId || undefined,
+        })
+      );
+    } catch (loadError) {
+      setError(loadError);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [selectedLakeId]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadResources();
+  }, [loadResources, reloadKey]);
+
+  const handleLakeChange = (nextLakeId: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextLakeId) {
+      nextParams.set('lake_id', nextLakeId);
+    } else {
+      nextParams.delete('lake_id');
+    }
+    setSearchParams(nextParams);
+  };
+
+  const handleClearFilter = () => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('lake_id');
+    setSearchParams(nextParams);
+  };
+
+  const isForbidden = error instanceof ApiError && error.status === 403;
+
+  return (
+    <main className="content-container library-page">
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">Biblioteca científica</p>
+          <h1>Recursos</h1>
+          <p className="subtitle">
+            Explora recursos científicos visibles para tu organización.
+          </p>
+        </div>
+      </header>
+
+      <section className="library-filters" aria-label="Filtros de biblioteca">
+        <label htmlFor="library-lake-filter">Filtrar por lago</label>
+        <select
+          id="library-lake-filter"
+          value={selectedLakeId}
+          onChange={(event) => handleLakeChange(event.target.value)}
+        >
+          <option value="">Todos los lagos</option>
+          {lakes.map((lake) => (
+            <option key={lake.id} value={lake.id}>
+              {lake.name}
+            </option>
+          ))}
+        </select>
+        {selectedLakeId && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleClearFilter}
+          >
+            Limpiar filtro
+          </button>
+        )}
+        {lakesError && (
+          <p className="field-error" role="alert">
+            {lakesError}
+          </p>
+        )}
+      </section>
+
+      {isLoading ? (
+        <PageState variant="loading" message="Cargando recursos..." />
+      ) : error ? (
+        <PageState
+          variant={isForbidden ? 'forbidden' : 'error'}
+          title={isForbidden ? 'Acceso denegado' : undefined}
+          message={
+            isForbidden
+              ? 'No tienes una membresía activa para consultar esta biblioteca.'
+              : getErrorMessage(error)
+          }
+          onRetry={() => setReloadKey((key) => key + 1)}
+        />
+      ) : resources.length === 0 ? (
+        <PageState
+          variant="empty"
+          title="Biblioteca vacía"
+          message={
+            selectedLakeId
+              ? 'No hay recursos visibles para el lago seleccionado.'
+              : 'No hay recursos visibles para mostrar.'
+          }
+        />
+      ) : (
+        <section className="library-grid" aria-label="Recursos de biblioteca">
+          {resources.map((resource) => (
+            <article className="card library-card" key={resource.id}>
+              <div>
+                <p className="eyebrow">{resource.resource_type}</p>
+                <h2>
+                  <Link
+                    className="library-card__title"
+                    to={`/library/${resource.id}${searchSuffix}`}
+                  >
+                    {resource.title}
+                  </Link>
+                </h2>
+              </div>
+              <ResourceAttribution resource={resource} />
+              <footer className="library-card__footer">
+                <span>
+                  {resource.visibility === 'public' ? 'Público' : 'Privado'}
+                </span>
+                <span>{resource.version?.version ?? 'Sin versión'}</span>
+              </footer>
+            </article>
+          ))}
+        </section>
+      )}
+    </main>
+  );
+}
+
+export function LibraryResourceDetail() {
+  const { resourceId = '' } = useParams();
+  const location = useLocation();
+  const [resource, setResource] = useState<LibraryResource | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadResource = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      setResource(await getLibraryResource(resourceId));
+    } catch (loadError) {
+      setError(loadError);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [resourceId]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadResource();
+  }, [loadResource, reloadKey]);
+
+  const isForbidden = error instanceof ApiError && error.status === 403;
+
+  return (
+    <main className="content-container library-page">
+      <p className="eyebrow">Biblioteca científica</p>
+      {isLoading ? (
+        <PageState variant="loading" message="Cargando recurso..." />
+      ) : error ? (
+        <PageState
+          variant={isForbidden ? 'forbidden' : 'error'}
+          title={isForbidden ? 'Acceso denegado' : undefined}
+          message={
+            isForbidden
+              ? 'No tienes una membresía activa para consultar este recurso.'
+              : getErrorMessage(error)
+          }
+          onRetry={() => setReloadKey((key) => key + 1)}
+          action={
+            <Link to={`/library${location.search}`}>Volver a la biblioteca</Link>
+          }
+        />
+      ) : resource === null ? (
+        <PageState
+          variant="empty"
+          title="Recurso no disponible"
+          message="El recurso no existe o no está visible para tu organización."
+          action={
+            <Link to={`/library${location.search}`}>Volver a la biblioteca</Link>
+          }
+        />
+      ) : (
+        <article className="card library-detail">
+          <header className="page-head">
+            <div>
+              <p className="eyebrow">{resource.resource_type}</p>
+              <h1>{resource.title}</h1>
+            </div>
+            <Link
+              to={`/library${location.search}`}
+              className="btn btn-secondary"
+            >
+              Volver a la biblioteca
+            </Link>
+          </header>
+          <ResourceAttribution resource={resource} />
+          <ResourceFacts resource={resource} />
+        </article>
+      )}
+    </main>
+  );
+}

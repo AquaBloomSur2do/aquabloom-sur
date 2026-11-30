@@ -14,6 +14,12 @@ from pydantic import (
 )
 
 
+def normalize_processing_revision(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
 class TrainingConfig(BaseModel):
     dataset_id: UUID
     version_id: UUID
@@ -111,7 +117,13 @@ class ReproducibilityMetadata(BaseModel):
     seed: int | None
     configuration: dict[str, Any]
     code_version: str = Field(min_length=1)
+    processing_revision: str | None = None
     environment: str = Field(min_length=1)
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class ProvenanceSource(BaseModel):
@@ -206,6 +218,14 @@ class PilotReportResults(BaseModel):
     train_sample_count: int = Field(ge=1)
     validation_sample_count: int = Field(ge=1)
 
+    @field_validator("unit", mode="before")
+    @classmethod
+    def normalize_unit(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else "ug/L"
+        return value
+
 
 class PilotReportProvenance(BaseModel):
     dataset_id: str = "No informado"
@@ -214,6 +234,7 @@ class PilotReportProvenance(BaseModel):
     scene_identifier: str = "No informado"
     model_version_id: str = "No informado"
     execution_job_id: str = "No informado"
+    processing_revision: str | None = None
     manifest: PilotManifestLink
 
     @field_validator(
@@ -256,6 +277,11 @@ class PilotReportProvenance(BaseModel):
             return "No informado"
         normalized = value.strip()
         return normalized or "No informado"
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class PilotReport(BaseModel):

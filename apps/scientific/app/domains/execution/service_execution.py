@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -13,6 +14,7 @@ from apps.scientific.app.core.config import settings
 from apps.scientific.app.core.correlation import resolve_correlation_id
 from apps.scientific.app.core.database import supabase
 from apps.scientific.app.domains.execution.domain_execution import (
+    PROCESSING_REVISION_MISSING_LIMITATION,
     JobLimitExceededError,
     PilotReportConflictError,
     build_completed_update_payload,
@@ -34,6 +36,7 @@ from apps.scientific.app.domains.execution.domain_execution import (
     resolve_job_timeout,
     split_training_validation,
     validate_and_normalize_inference_points,
+    validate_fixture_version_reference,
     verify_and_deserialize_model_artifact,
 )
 from apps.scientific.app.domains.execution.model_artifacts import (
@@ -64,6 +67,7 @@ from apps.scientific.app.domains.execution.schemas_execution import (
     ReproducibilityMetadata,
     TrainingConfig,
     TrainingPartitionMetadata,
+    normalize_processing_revision,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,6 +103,12 @@ async def _resolve_and_validate_training_provenance(
     ):
         raise ValueError(
             "La procedencia recibida no corresponde a la versión de dataset utilizada."
+        )
+    if provenance_model.pilot_fixture is not None:
+        validate_fixture_version_reference(
+            version_id,
+            provenance_model.pilot_fixture,
+            requested_version_number=provenance_model.version_number,
         )
     return provenance_model.model_dump(mode="json")
 
@@ -356,6 +366,7 @@ async def run_scientific_algorithm(
         dataset_version_id=str(version_id),
         model_version_id=str(model_version_id) if model_version_id else None,
     )
+    processing_revision = normalize_processing_revision(os.getenv("APP_VERSION"))
     result["reproducibility"] = ReproducibilityMetadata(
         dataset_version_id=str(version_id),
         partition=TrainingPartitionMetadata(
@@ -372,16 +383,27 @@ async def run_scientific_algorithm(
             "split_strategy": "sequential",
             "split_ratio": TRAINING_SPLIT_RATIO,
         },
-        code_version=os.getenv("APP_VERSION") or "dev",
+        code_version=processing_revision or "dev",
+        processing_revision=processing_revision,
         environment=settings.environment,
     ).model_dump(mode="json")
     result["provenance"] = provenance
-    result["limitations"] = build_training_limitations(
+    limitations = build_training_limitations(
         provenance,
         train_sample_count=result["baseline"]["train_sample_count"],
         validation_sample_count=result["baseline"]["validation_sample_count"],
     )
+    if (
+        processing_revision is None
+        and PROCESSING_REVISION_MISSING_LIMITATION not in limitations
+    ):
+        limitations.append(PROCESSING_REVISION_MISSING_LIMITATION)
+    result["limitations"] = limitations
     dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
+    raw_unit = config.get("unit") or result.get("unit") or "ug/L"
+    report_unit = (
+        raw_unit.strip() if isinstance(raw_unit, str) and raw_unit.strip() else "ug/L"
+    )
     sources_list = [
         {
             "id": str(src["id"]),
@@ -409,13 +431,17 @@ async def run_scientific_algorithm(
             rmse=result["metrics"]["rmse"],
             train_sample_count=result["baseline"]["train_sample_count"],
             validation_sample_count=result["baseline"]["validation_sample_count"],
+            unit=report_unit,
         ),
         limitations=list(result["limitations"]),
         dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,
         dataset_version_id=str(version_id),
+        requested_version_number=provenance.get("version_number"),
         model_version_id=str(model_version_id) if model_version_id else None,
+        processing_revision=processing_revision,
         manifest_checksum=str(provenance["manifest_checksum"]),
         sources=sources_list,
+        pilot_fixture=provenance.get("pilot_fixture"),
     )
     return result
 
@@ -466,6 +492,8 @@ async def process_scientific_job(
 
     correlation_id = resolve_correlation_id(correlation_id)
     log_context = {"correlation_id": correlation_id, "job_id": job_id}
+    started_at = time.perf_counter()
+    final_status = "failed"
     logger.info(
         "Ejecución científica iniciada | correlation_id=%s",
         correlation_id,
@@ -522,11 +550,7 @@ async def process_scientific_job(
             job_id,
             completed_payload,
         )
-        logger.info(
-            "Ejecución científica completada | correlation_id=%s",
-            correlation_id,
-            extra=log_context,
-        )
+        final_status = "completed"
 
     except TimeoutError:
         logger.warning(
@@ -581,6 +605,25 @@ async def process_scientific_job(
             job_id,
             format_exception_error_message(exc),
             correlation_id,
+        )
+    finally:
+        duration_ms = max(
+            0.0,
+            round((time.perf_counter() - started_at) * 1000, 3),
+        )
+        execution_context = {
+            **log_context,
+            "status": final_status,
+            "duration_ms": duration_ms,
+        }
+        log_method = logger.info if final_status == "completed" else logger.warning
+        log_method(
+            "Ejecución científica finalizada | job_id=%s | status=%s | duration_ms=%.3f | correlation_id=%s",
+            job_id,
+            final_status,
+            duration_ms,
+            correlation_id,
+            extra=execution_context,
         )
 
 
