@@ -50,6 +50,20 @@
         "title": "Body_create_import_api_v1_imports_post",
         "type": "object"
       },
+      "Body_upload_library_file_api_v1_library_files_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_library_file_api_v1_library_files_post",
+        "type": "object"
+      },
       "CandidateState": {
         "enum": [
           "PENDING",
@@ -663,6 +677,47 @@
         "title": "DatasetVersionStateUpdate",
         "type": "object"
       },
+      "DependencyHealth": {
+        "additionalProperties": false,
+        "description": "Estado estructurado de una dependencia individual del piloto.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "healthy": {
+            "title": "Healthy",
+            "type": "boolean"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "healthy",
+          "detail"
+        ],
+        "title": "DependencyHealth",
+        "type": "object"
+      },
       "EstimationConfig": {
         "properties": {
           "dataset_id": {
@@ -755,6 +810,62 @@
           "scene_id"
         ],
         "title": "EstimationConfig",
+        "type": "object"
+      },
+      "GatewayHealthResponse": {
+        "additionalProperties": false,
+        "description": "Respuesta consolidada de salud del Gateway con desglose por dependencia.",
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "database": {
+            "additionalProperties": true,
+            "title": "Database",
+            "type": "object"
+          },
+          "dependencies": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DependencyHealth"
+            },
+            "title": "Dependencies",
+            "type": "object"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unhealthy_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unhealthy Dependencies",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "commit",
+          "status",
+          "database",
+          "dependencies",
+          "unhealthy_dependencies"
+        ],
+        "title": "GatewayHealthResponse",
         "type": "object"
       },
       "GeoJsonPoint": {
@@ -1369,6 +1480,82 @@
         "title": "LakeUpdate",
         "type": "object"
       },
+      "LibraryAttribution": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/LibraryAuthor"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryLicense"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/LibrarySource"
+          },
+          "version": {
+            "maxLength": 64,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "license",
+          "version",
+          "source"
+        ],
+        "title": "LibraryAttribution",
+        "type": "object"
+      },
+      "LibraryAuthor": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "orcid": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orcid"
+          },
+          "status": {
+            "enum": [
+              "known",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "LibraryAuthor",
+        "type": "object"
+      },
       "LibraryAuthorizationInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1398,6 +1585,127 @@
           "required_permission"
         ],
         "title": "LibraryAuthorizationInfo",
+        "type": "object"
+      },
+      "LibraryFileUploadResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "minLength": 1,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "content_type": {
+            "minLength": 1,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "extension": {
+            "minLength": 2,
+            "title": "Extension",
+            "type": "string"
+          },
+          "filename": {
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "size_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "storage_path": {
+            "minLength": 1,
+            "title": "Storage Path",
+            "type": "string"
+          },
+          "uploaded_by": {
+            "minLength": 1,
+            "title": "Uploaded By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "extension",
+          "content_type",
+          "size_bytes",
+          "bucket",
+          "storage_path",
+          "uploaded_by"
+        ],
+        "title": "LibraryFileUploadResponse",
+        "type": "object"
+      },
+      "LibraryLicense": {
+        "additionalProperties": false,
+        "properties": {
+          "spdx_id": {
+            "maxLength": 100,
+            "title": "Spdx Id",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "spdx_id"
+        ],
+        "title": "LibraryLicense",
+        "type": "object"
+      },
+      "LibraryPublicationResponse": {
+        "properties": {
+          "actor": {
+            "format": "uuid",
+            "title": "Actor",
+            "type": "string"
+          },
+          "event_date": {
+            "format": "date-time",
+            "title": "Event Date",
+            "type": "string"
+          },
+          "operation": {
+            "const": "publish",
+            "title": "Operation",
+            "type": "string"
+          },
+          "status": {
+            "const": "published",
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "actor",
+          "event_date",
+          "version",
+          "operation",
+          "status"
+        ],
+        "title": "LibraryPublicationResponse",
         "type": "object"
       },
       "LibraryResourceCreate": {
@@ -1463,7 +1771,6 @@
           "title",
           "resource_type",
           "author",
-          "license",
           "source"
         ],
         "title": "LibraryResourceCreate",
@@ -1726,6 +2033,33 @@
         "title": "LibraryResourceVersionDetails",
         "type": "object"
       },
+      "LibrarySource": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "LibrarySource",
+        "type": "object"
+      },
       "LibraryStartupStatus": {
         "additionalProperties": false,
         "properties": {
@@ -1770,6 +2104,164 @@
           "routes"
         ],
         "title": "LibraryStartupStatus",
+        "type": "object"
+      },
+      "LibraryVersionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/LibraryAttribution"
+          },
+          "resource_id": {
+            "format": "uuid",
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "attribution"
+        ],
+        "title": "LibraryVersionCreate",
+        "type": "object"
+      },
+      "LibraryVersionResponse": {
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/LibraryAttribution"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "resource_id": {
+            "format": "uuid",
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "draft",
+            "enum": [
+              "draft",
+              "submitted",
+              "approved",
+              "published",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "resource_id",
+          "attribution",
+          "created_at"
+        ],
+        "title": "LibraryVersionResponse",
+        "type": "object"
+      },
+      "LibraryVersionReviewCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "approved",
+              "changes_requested"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "LibraryVersionReviewCreate",
+        "type": "object"
+      },
+      "LibraryVersionReviewResponse": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approved",
+              "changes_requested"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "previous_status": {
+            "const": "submitted",
+            "title": "Previous Status",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "resulting_status": {
+            "enum": [
+              "approved",
+              "draft"
+            ],
+            "title": "Resulting Status",
+            "type": "string"
+          },
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "title": "Reviewed At",
+            "type": "string"
+          },
+          "reviewer_id": {
+            "format": "uuid",
+            "title": "Reviewer Id",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_id",
+          "version_id",
+          "reviewer_id",
+          "decision",
+          "reason",
+          "previous_status",
+          "resulting_status",
+          "reviewed_at"
+        ],
+        "title": "LibraryVersionReviewResponse",
         "type": "object"
       },
       "ManifestItem": {
@@ -2270,22 +2762,25 @@
             "type": "string"
           },
           "sources": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Sources",
-            "type": "array"
-          },
-          "storage_path": {
             "anyOf": [
               {
-                "type": "string"
+                "items": {
+                  "$ref": "#/components/schemas/PilotReportSource"
+                },
+                "type": "array"
               },
               {
-                "type": "null"
+                "const": "No informado",
+                "type": "string"
               }
             ],
-            "title": "Storage Path"
+            "default": "No informado",
+            "title": "Sources"
+          },
+          "storage_path": {
+            "default": "No informado",
+            "title": "Storage Path",
+            "type": "string"
           }
         },
         "required": [
@@ -2296,6 +2791,20 @@
       },
       "PilotReport": {
         "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "job_type": {
+            "default": "training",
+            "enum": [
+              "training",
+              "estimation"
+            ],
+            "title": "Job Type",
+            "type": "string"
+          },
           "limitations": {
             "items": {
               "type": "string"
@@ -2312,6 +2821,15 @@
           },
           "results": {
             "$ref": "#/components/schemas/PilotReportResults"
+          },
+          "status": {
+            "default": "completed",
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
@@ -2321,6 +2839,27 @@
           "provenance"
         ],
         "title": "PilotReport",
+        "type": "object"
+      },
+      "PilotReportListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SavedPilotReport"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "PilotReportListResponse",
         "type": "object"
       },
       "PilotReportMethod": {
@@ -2382,34 +2921,27 @@
       "PilotReportProvenance": {
         "properties": {
           "dataset_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dataset Id"
+            "default": "No informado",
+            "title": "Dataset Id",
+            "type": "string"
           },
           "dataset_version_id": {
             "minLength": 1,
             "title": "Dataset Version Id",
             "type": "string"
           },
+          "execution_job_id": {
+            "default": "No informado",
+            "title": "Execution Job Id",
+            "type": "string"
+          },
           "manifest": {
             "$ref": "#/components/schemas/PilotManifestLink"
           },
           "model_version_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Version Id"
+            "default": "No informado",
+            "title": "Model Version Id",
+            "type": "string"
           },
           "processing_revision": {
             "anyOf": [
@@ -2421,6 +2953,16 @@
               }
             ],
             "title": "Processing Revision"
+          },
+          "scene_id": {
+            "default": "No informado",
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "scene_identifier": {
+            "default": "No informado",
+            "title": "Scene Identifier",
+            "type": "string"
           }
         },
         "required": [
@@ -2472,6 +3014,60 @@
           "validation_sample_count"
         ],
         "title": "PilotReportResults",
+        "type": "object"
+      },
+      "PilotReportSaveRequest": {
+        "properties": {
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PilotReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "PilotReportSaveRequest",
+        "type": "object"
+      },
+      "PilotReportSource": {
+        "properties": {
+          "checksum": {
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "title": "Checksum",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "checksum"
+        ],
+        "title": "PilotReportSource",
         "type": "object"
       },
       "PreparedInputCreate": {
@@ -2706,8 +3302,7 @@
           }
         },
         "required": [
-          "status",
-          "name"
+          "status"
         ],
         "title": "ResourceAuthor",
         "type": "object"
@@ -2759,13 +3354,13 @@
           }
         },
         "required": [
-          "name",
-          "url"
+          "name"
         ],
         "title": "ResourceSource",
         "type": "object"
       },
       "ReviewDecisionInput": {
+        "additionalProperties": false,
         "properties": {
           "decision": {
             "enum": [
@@ -2871,6 +3466,101 @@
           "is_quarantined"
         ],
         "title": "SampleResponse",
+        "type": "object"
+      },
+      "SavedPilotReport": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "dataset_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version Id"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "model_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version Id"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/PilotReport"
+          },
+          "report_id": {
+            "format": "uuid",
+            "title": "Report Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "report_id",
+          "job_id",
+          "organization_id",
+          "report",
+          "created_at"
+        ],
+        "title": "SavedPilotReport",
         "type": "object"
       },
       "SceneOut": {
@@ -3588,7 +4278,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "e9994e3",
+      "commit": "4a00f45",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -4923,6 +5613,129 @@
         ]
       }
     },
+    "/api/v1/executions/pilot-reports": {
+      "get": {
+        "operationId": "list_pilot_reports_api_v1_executions_pilot_reports_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Organization-Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PilotReportListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Listar informes piloto guardados de la organización",
+        "tags": [
+          "Executions"
+        ]
+      }
+    },
+    "/api/v1/executions/pilot-reports/{report_id}": {
+      "get": {
+        "operationId": "get_pilot_report_by_id_api_v1_executions_pilot_reports__report_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Organization-Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPilotReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Consultar un informe piloto guardado por identificador",
+        "tags": [
+          "Executions"
+        ]
+      }
+    },
     "/api/v1/executions/{job_id}": {
       "get": {
         "operationId": "get_job_status_api_v1_executions__job_id__get",
@@ -5039,6 +5852,137 @@
         ]
       }
     },
+    "/api/v1/executions/{job_id}/pilot-report": {
+      "get": {
+        "operationId": "get_pilot_report_by_job_api_v1_executions__job_id__pilot_report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Organization-Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPilotReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Consultar el informe piloto guardado de un trabajo",
+        "tags": [
+          "Executions"
+        ]
+      },
+      "post": {
+        "operationId": "save_pilot_report_api_v1_executions__job_id__pilot_report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Organization-Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PilotReportSaveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPilotReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Guardar o actualizar el informe piloto vinculado a un trabajo",
+        "tags": [
+          "Executions"
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "health_check_api_v1_health_get",
@@ -5060,7 +6004,9 @@
                     }
                   }
                 },
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayHealthResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -6094,6 +7040,77 @@
         ]
       }
     },
+    "/api/v1/library/files": {
+      "post": {
+        "description": "Carga un archivo a la biblioteca previa validación de tipo y tamaño.",
+        "operationId": "upload_library_file_api_v1_library_files_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_library_file_api_v1_library_files_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFileUploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Library File",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
     "/api/v1/library/resources": {
       "get": {
         "operationId": "list_library_resources_api_v1_library_resources_get",
@@ -6160,15 +7177,39 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "422": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
                 }
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "security": [
@@ -6260,15 +7301,39 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "422": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
                 }
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "security": [
@@ -6328,15 +7393,39 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "422": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
                 }
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "security": [
@@ -6396,15 +7485,39 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "422": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
                 }
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "security": [
@@ -6461,15 +7574,39 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
           "422": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
                 }
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "security": [
@@ -6516,6 +7653,40 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
           }
         },
         "security": [
@@ -6524,6 +7695,305 @@
           }
         ],
         "summary": "Verificar estado de arranque y autorización del módulo de biblioteca",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/versions": {
+      "post": {
+        "description": "Crea una version de recurso de biblioteca con licencia y procedencia.",
+        "operationId": "create_library_version_api_v1_library_versions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryVersionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Library Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/versions/{version_id}": {
+      "get": {
+        "description": "Consulta una version de biblioteca conservando su licencia y procedencia.",
+        "operationId": "get_library_version_api_v1_library_versions__version_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Library Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/versions/{version_id}/publish": {
+      "post": {
+        "operationId": "publish_library_version_api_v1_library_versions__version_id__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPublicationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Publish Library Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/versions/{version_id}/reviews": {
+      "post": {
+        "description": "Registra la decisión de revisión sobre una versión de biblioteca en submitted.",
+        "operationId": "create_library_version_review_api_v1_library_versions__version_id__reviews_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryVersionReviewCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryVersionReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Library Version Review",
         "tags": [
           "Library"
         ]
@@ -7386,6 +8856,10 @@
       "name": "Ingestion"
     },
     {
+      "description": "Carga y gestión de archivos de biblioteca.",
+      "name": "Library"
+    },
+    {
       "description": "Consulta de muestras limnológicas.",
       "name": "Samples"
     },
@@ -7402,7 +8876,7 @@
       "name": "Manifests"
     },
     {
-      "description": "Módulo habilitable de biblioteca en Core.",
+      "description": "Módulo habilitable y versionado de recursos de biblioteca, revisión, publicación y auditoría.",
       "name": "Library"
     }
   ]
