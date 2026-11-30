@@ -2,13 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from './apiClient';
 import { getActiveOrganizationId } from './executions';
 import {
+  decideLibraryReviewRequest,
   getLibraryResource,
-  listLibraryResourceVersions,
   listLibraryResources,
+  submitLibraryVersionForReview,
 } from './library';
 
 vi.mock('./apiClient', () => ({
-  apiClient: { get: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn() },
 }));
 
 vi.mock('./executions', () => ({
@@ -54,14 +55,18 @@ describe('library service', () => {
     await expect(getLibraryResource('hidden')).resolves.toBeNull();
   });
 
-  it('consulta las versiones del recurso enviando la organización activa', async () => {
+  it('envía una versión a revisión con la organización activa', async () => {
+    const reviewRequest = { id: 'review-1' };
     vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
-    vi.mocked(apiClient.get).mockResolvedValue([]);
+    vi.mocked(apiClient.post).mockResolvedValue(reviewRequest);
 
-    await expect(listLibraryResourceVersions('resource-1')).resolves.toEqual([]);
+    await expect(submitLibraryVersionForReview('version-1')).resolves.toBe(
+      reviewRequest
+    );
 
-    expect(apiClient.get).toHaveBeenCalledWith(
-      'library/resources/resource-1/versions',
+    expect(apiClient.post).toHaveBeenCalledWith(
+      'library/versions/version-1/review-requests',
+      undefined,
       {
         headers: { 'X-Organization-ID': 'org-1' },
         signal: undefined,
@@ -69,12 +74,37 @@ describe('library service', () => {
     );
   });
 
-  it('no consulta versiones si no hay organización activa', async () => {
-    vi.mocked(getActiveOrganizationId).mockResolvedValue(null);
+  it('registra una decisión con el motivo normalizado', async () => {
+    const reviewRequest = { id: 'review-1' };
+    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
+    vi.mocked(apiClient.post).mockResolvedValue(reviewRequest);
 
-    await expect(listLibraryResourceVersions('resource-1')).rejects.toThrow(
-      'No se pudo determinar la organización activa.'
+    await expect(
+      decideLibraryReviewRequest('review-1', {
+        decision: 'approved',
+        reason: '  Revisión completa.  ',
+      })
+    ).resolves.toBe(reviewRequest);
+
+    expect(apiClient.post).toHaveBeenCalledWith(
+      'library/review-requests/review-1/decision',
+      { decision: 'approved', reason: 'Revisión completa.' },
+      {
+        headers: { 'X-Organization-ID': 'org-1' },
+        signal: undefined,
+      }
     );
-    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+
+  it('rechaza decisiones sin motivo y no envía la solicitud', async () => {
+    await expect(
+      decideLibraryReviewRequest('review-1', {
+        decision: 'changes_requested',
+        reason: '   ',
+      })
+    ).rejects.toThrow('Debes indicar un motivo para registrar la decisión.');
+
+    expect(getActiveOrganizationId).not.toHaveBeenCalled();
+    expect(apiClient.post).not.toHaveBeenCalled();
   });
 });
