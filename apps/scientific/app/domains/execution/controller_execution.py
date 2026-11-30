@@ -49,6 +49,14 @@ JOB_ACCESS_ERROR_RESPONSES = {
     503: {"description": "Servicio de base de datos no disponible."},
 }
 
+JOB_CREATE_ERROR_RESPONSES = {
+    401: {"description": "Credencial interna o token de usuario ausente o inválido."},
+    404: {"description": "Organización sin membresía activa o versión del dataset no encontrada."},
+    409: {"description": "Versión no publicada o clave de idempotencia reutilizada con otro contenido."},
+    502: {"description": "La base de datos rechazó el registro del trabajo."},
+    503: {"description": "Base de datos o autenticación interna no disponible."},
+}
+
 # Alias de compatibilidad para tests que parchean _process_scientific_job o JOB_TIMEOUT_SECONDS
 _process_scientific_job = process_scientific_job
 
@@ -232,6 +240,7 @@ def get_pilot_report_by_job(
     response_model=JobResponse,
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(require_internal_service)],
+    responses=JOB_CREATE_ERROR_RESPONSES,
 )
 def create_execution_job(
     payload: JobCreate,

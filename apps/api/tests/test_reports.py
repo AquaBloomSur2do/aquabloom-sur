@@ -405,8 +405,8 @@ def test_missing_database_client_returns_503(ctx, monkeypatch):
         response = get(ctx, path)
         assert response.status_code == 503
         assert response.json() == {
-            "error": "HTTP Error",
-            "message": "Servicio de base de datos no disponible.",
+            "error": "InternalServerError",
+            "message": "Error interno del servidor.",
         }
 
 
@@ -507,3 +507,137 @@ def test_reports_responses_match_openapi_contract(ctx):
     assert "404" in openapi["paths"]["/api/v1/reports/{report_id}"]["get"]["responses"]
     list_params = {param["name"] for param in openapi["paths"]["/api/v1/reports"]["get"]["parameters"]}
     assert {"limit", "offset"} <= list_params
+
+
+# --- S3-64: sanitización (contenido literal, nunca ejecutado ni interpretado) -----
+
+SCRIPT_PAYLOAD = "<script>alert('s3-64')</script> {{ 7 * 7 }}"
+ACTIVE_MARKUP_PAYLOAD = (
+    '<img src=x onerror="window.__s3_64=1">'
+    '<iframe src="javascript:alert(1)"></iframe>'
+    "<svg onload=alert('s3-64')></svg>"
+)
+
+
+def assert_json_response(response):
+    content_type = response.headers["content-type"]
+    assert content_type.startswith("application/json")
+    assert "text/html" not in content_type
+
+
+def test_report_html_and_code_payloads_are_returned_as_literal_json_text(ctx, tmp_path):
+    execution_marker = tmp_path / "s3_64_code_executed"
+    shell_marker = tmp_path / "s3_64_shell_executed"
+    details = (
+        f"{ACTIVE_MARKUP_PAYLOAD} "
+        f"$(touch '{shell_marker}') `touch '{shell_marker}'` "
+        f"__import__('pathlib').Path({str(execution_marker)!r}).write_text('x')"
+    )
+
+    created = ctx.client.post(
+        "/api/v1/reports",
+        json={
+            "resource_type": "lake",
+            "resource_id": str(ctx.lake_id),
+            "reason": SCRIPT_PAYLOAD,
+            "details": details,
+        },
+    )
+
+    assert created.status_code == 201
+    assert_json_response(created)
+    report = created.json()
+    assert (report["reason"], report["details"]) == (SCRIPT_PAYLOAD, details)
+    assert "49" not in report["reason"]
+    assert not execution_marker.exists()
+    assert not shell_marker.exists()
+    stored = ctx.db.tables["resource_reports"][0]
+    assert (stored["reason"], stored["details"]) == (SCRIPT_PAYLOAD, details)
+
+    detail = get(ctx, f"/api/v1/reports/{report['id']}")
+    listed = get(ctx, "/api/v1/reports")
+    for response in (detail, listed):
+        assert response.status_code == 200
+        assert_json_response(response)
+    assert (detail.json()["reason"], detail.json()["details"]) == (SCRIPT_PAYLOAD, details)
+    listed_by_id = {item["id"]: item for item in listed.json()}
+    assert listed_by_id[report["id"]]["details"] == details
+
+    # El moderador autorizado también recibe el texto literal.
+    act_as(ctx, ctx.moderator, role="supervisor")
+    moderated = get(ctx, f"/api/v1/reports/{report['id']}")
+    assert moderated.status_code == 200
+    assert moderated.json()["reason"] == SCRIPT_PAYLOAD
+
+
+def test_resolution_reason_with_html_and_code_is_preserved_as_text(ctx):
+    report = create_private_report(ctx, reason="Reporte para probar la resolución segura")
+    resolution_reason = f"{ACTIVE_MARKUP_PAYLOAD} {{{{ 7 * 7 }}}} ${{7*7}} <%= 7*7 %>"
+
+    act_as(ctx, ctx.moderator, role="supervisor")
+    resolved = ctx.client.patch(
+        f"/api/v1/reports/{report['id']}/resolve",
+        json={"resolution_reason": resolution_reason},
+    )
+
+    assert resolved.status_code == 200
+    assert_json_response(resolved)
+    assert resolved.json()["resolution_reason"] == resolution_reason
+    assert "49" not in resolved.json()["resolution_reason"]
+    assert ctx.db.tables["resource_reports"][0]["resolution_reason"] == resolution_reason
+
+    act_as(ctx, ctx.reporter)
+    traced = get(ctx, f"/api/v1/reports/{report['id']}")
+    assert traced.status_code == 200
+    assert_json_response(traced)
+    assert traced.json()["resolution_reason"] == resolution_reason
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "'; DROP TABLE resource_reports; --",
+        "${7*7} #{7*7} <%= 7*7 %> {{config}}",
+        "../../../../etc/passwd",
+        "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#x3C;b&#x3E;",
+        "\u202eRTL\u202c y emoji \U0001f9ea \u00b7 \u00e1\u00e9\u00ed\u00f3\u00fa \u00f1",
+    ],
+    ids=["sql", "plantillas", "ruta", "entidades-html", "unicode"],
+)
+def test_report_reason_is_stored_and_returned_byte_for_byte(ctx, payload):
+    created = create_private_report(ctx, reason=payload)
+
+    detail = get(ctx, f"/api/v1/reports/{created['id']}")
+
+    assert created["reason"] == payload
+    assert detail.json()["reason"] == payload
+    assert ctx.db.tables["resource_reports"][0]["reason"] == payload
+    assert {row["id"] for row in ctx.db.tables["resource_reports"]} == {created["id"]}
+
+
+def test_rejected_payload_is_answered_as_json_error_not_markup(ctx):
+    response = ctx.client.post(
+        "/api/v1/reports",
+        json={
+            "resource_type": "lake",
+            "resource_id": str(ctx.lake_id),
+            "reason": "<script>alert(1)</script>" + "x" * 2000,
+        },
+    )
+
+    assert response.status_code == 422
+    assert_json_response(response)
+    assert response.json()["error"] == "Validation Error"
+    assert ctx.db.tables["resource_reports"] == []
+
+
+def test_hidden_report_with_active_markup_does_not_leak_payload(ctx):
+    report = create_private_report(ctx, reason=SCRIPT_PAYLOAD, details=ACTIVE_MARKUP_PAYLOAD)
+    act_as(ctx, ctx.outsider)
+
+    detail = get(ctx, f"/api/v1/reports/{report['id']}")
+
+    assert detail.status_code == 404
+    assert_json_response(detail)
+    assert "<script>" not in detail.text
+    assert "onerror" not in detail.text

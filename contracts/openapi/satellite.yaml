@@ -1,50 +1,64 @@
 openapi: 3.0.3
 info:
   title: AquaBloom Sur - Contrato de Escenas
-  version: 1.0.0
+  version: 1.1.0
+  description: >-
+    Contrato del listado de escenas del servicio Satellite (S2-101), alineado en
+    S3-85 con las respuestas reales de `GET /api/v1/scenes`. El registro de
+    escenas no lo expone este servicio: se hace en el Gateway
+    (`POST /api/v1/lakes/{lake_id}/scenes`).
   license:
     name: Propietaria (Todos los derechos reservados)
     url: https://choosealicense.com/no-permission/
 servers:
   - url: /api/v1
-    description: API Gateway
+    description: Servicio Satellite (expuesto a través del API Gateway)
 security:
   - bearerAuth: []
 paths:
   /scenes:
     get:
-      summary: "Listar escenas satelitales"
+      summary: "Listar escenas satelitales de un lago en un rango de fechas"
       operationId: listScenes
       parameters:
+        - $ref: '#/components/parameters/LakeIdParam'
+        - $ref: '#/components/parameters/StartDateParam'
+        - $ref: '#/components/parameters/EndDateParam'
         - $ref: '#/components/parameters/PageParam'
-        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/PageSizeParam'
       responses:
         '200':
-          description: "Listado exitoso"
+          description: "Listado paginado de escenas"
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SceneList'
-        '400':
-          description: "Solicitud inválida"
+        '401':
+          description: "Token ausente o inválido"
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-    post:
-      summary: "Registrar una nueva escena"
-      operationId: registerScene
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SceneRegistration'
-      responses:
-        '201':
-          description: "Escena registrada"
-        '400':
-          description: "Solicitud inválida"
+        '422':
+          description: "Parámetros de entrada inválidos"
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: "Servicio de base de datos no disponible"
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
           content:
             application/json:
               schema:
@@ -56,65 +70,81 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: "Token JWT proporcionado por Supabase Auth."
+      description: "Token JWT de la sesión del usuario."
+
+  headers:
+    CorrelationId:
+      description: "Identificador de correlación de la solicitud (se devuelve siempre)."
+      schema:
+        type: string
 
   parameters:
+    LakeIdParam:
+      name: lake_id
+      in: query
+      description: "Identificador del lago."
+      required: true
+      schema:
+        type: string
+        format: uuid
+    StartDateParam:
+      name: start_date
+      in: query
+      description: "Fecha inicial inclusiva (YYYY-MM-DD)."
+      required: true
+      schema:
+        type: string
+        format: date
+    EndDateParam:
+      name: end_date
+      in: query
+      description: "Fecha final inclusiva (YYYY-MM-DD)."
+      required: true
+      schema:
+        type: string
+        format: date
     PageParam:
       name: page
       in: query
-      description: "Número de página a solicitar para el listado."
+      description: "Número de página a solicitar."
       required: false
       schema:
         type: integer
         minimum: 1
         default: 1
-    LimitParam:
-      name: limit
+    PageSizeParam:
+      name: page_size
       in: query
-      description: "Cantidad máxima de elementos por página."
+      description: "Cantidad de escenas por página."
       required: false
       schema:
         type: integer
         minimum: 1
         maximum: 100
-        default: 20
+        default: 10
 
   schemas:
     ErrorResponse:
       type: object
-      description: "Esquema uniforme de error de la plataforma."
+      description: >-
+        Sobre de error que devuelve el servicio Satellite. La correlación viaja en
+        la cabecera `X-Correlation-ID`.
       required:
-        - type
-        - code
-        - message
-        - correlation_id
+        - detail
       properties:
-        type:
+        detail:
           type: string
-          example: "validation_error"
-        code:
-          type: integer
-          example: 400
-        message:
-          type: string
-          example: "Parámetros inválidos."
-        details:
-          type: object
-          additionalProperties: true
-        correlation_id:
-          type: string
-          format: uuid
-          example: "a1b2c3d4-e5f6-7890-1234-56789abcdef0"
+          example: "Parámetros de entrada inválidos."
 
-    SceneDetail:
+    SceneSummary:
       type: object
-      description: "Detalle completo de una escena satelital registrada o procesada."
+      description: "Escena satelital registrada para un lago."
       required:
         - id
         - lake_id
-        - external_id
-        - provider
-        - status
+        - scene_identifier
+        - acquisition_date
+        - created_at
       properties:
         id:
           type: string
@@ -124,75 +154,49 @@ components:
           type: string
           format: uuid
           description: "Identificador del lago asociado."
-        external_id:
+        scene_identifier:
           type: string
-          description: "Identificador externo del producto en el catálogo del servicio satelital."
-        provider:
+          description: "Identificador del producto satelital (por ejemplo, Sentinel-2 L2A)."
+        acquisition_date:
           type: string
-          description: "Procedencia u origen de la escena satelital (ej. Copernicus Data Space)."
-        cloud_cover:
-          type: number
-          format: float
-          description: "Porcentaje de nubosidad."
-        status:
+          format: date
+          description: "Fecha de adquisición de la escena."
+        created_at:
           type: string
-          enum: [pending, processed, failed, rejected]
+          format: date-time
       example:
         id: "a1b2c3d4-e5f6-7890-1234-56789abcdef0"
         lake_id: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
-        external_id: "S2B_MSIL2A_20260818T143000_N0509_R053_T18HYC_20260818T164500"
-        provider: "Copernicus Data Space"
-        cloud_cover: 12.5
-        status: "processed"
-
-    SceneRegistration:
-      type: object
-      description: "Contrato para solicitar el registro de una nueva escena satelital."
-      required:
-        - lake_id
-        - external_id
-        - provider
-      properties:
-        lake_id:
-          type: string
-          format: uuid
-        external_id:
-          type: string
-        provider:
-          type: string
-      example:
-        lake_id: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
-        external_id: "S2B_MSIL2A_20260818T143000_N0509_R053_T18HYC_20260818T164500"
-        provider: "Copernicus Data Space"
+        scene_identifier: "S2B_MSIL2A_20260818T143000_N0509_R053_T18HYC_20260818T164500"
+        acquisition_date: "2026-08-18"
+        created_at: "2026-08-18T20:15:00Z"
 
     SceneList:
       type: object
-      description: "Respuesta paginada del catálogo de escenas satelitales."
+      description: "Respuesta paginada del listado de escenas."
       required:
         - items
-        - total
         - page
         - page_size
+        - total
       properties:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/SceneDetail'
-        total:
-          type: integer
+            $ref: '#/components/schemas/SceneSummary'
         page:
           type: integer
         page_size:
+          type: integer
+        total:
           type: integer
       example:
         items:
           - id: "a1b2c3d4-e5f6-7890-1234-56789abcdef0"
             lake_id: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
-            external_id: "S2B_MSIL2A_20260818T143000_N0509_R053_T18HYC_20260818T164500"
-            provider: "Copernicus Data Space"
-            cloud_cover: 12.5
-            status: "processed"
-        total: 145
+            scene_identifier: "S2B_MSIL2A_20260818T143000_N0509_R053_T18HYC_20260818T164500"
+            acquisition_date: "2026-08-18"
+            created_at: "2026-08-18T20:15:00Z"
         page: 1
-        page_size: 20
-           
+        page_size: 10
+        total: 1

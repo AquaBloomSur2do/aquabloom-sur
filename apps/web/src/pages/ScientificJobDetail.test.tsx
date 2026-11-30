@@ -8,12 +8,76 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { StrictMode } from 'react';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { executionsService } from '../services/executions';
 import * as pilotReportsModule from '../services/pilotReports';
 import { ApiError } from '../services/apiClient';
 import BaseMap from '../components/Map/BaseMap';
 import { ScientificJobDetail } from './ScientificJobDetail';
+import type { JobStatusResponse } from '../services/executions';
+
+// --- S3-37: helpers de reintento seguro -------------------------------------
+function queuedJob(jobId: string): JobStatusResponse {
+  return {
+    job_id: jobId,
+    job_type: 'training',
+    status: 'queued',
+    config: {},
+    result: null,
+    dataset_version_id: null,
+    model_version_id: null,
+    requested_by: null,
+    error_message: null,
+    created_at: '2026-11-22T12:00:00Z',
+    started_at: null,
+    completed_at: null,
+    updated_at: null,
+  };
+}
+
+function completedJob(jobId: string): JobStatusResponse {
+  return {
+    ...queuedJob(jobId),
+    status: 'completed',
+    completed_at: '2026-11-22T12:00:02Z',
+    result: {
+      model: 'baseline',
+      prediction_value: 15.0,
+      predictions: [15.0],
+      metrics: { mae: 1.5, rmse: 2.5 },
+    },
+  };
+}
+
+function temporaryFailure(correlationId: string): ApiError {
+  return new ApiError({
+    message: 'Servicio no disponible',
+    status: 503,
+    code: 'SERVICE_UNAVAILABLE',
+    correlationId,
+  });
+}
+
+const pending = () => new Promise<never>(() => {});
+
+function NavigateTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      Ir a {to}
+    </button>
+  );
+}
+
+/** El reintento manual conserva la ficha: sin pantalla de carga ni ficha vacía. */
+function expectRetryKeepsJobVisible(jobId: string) {
+  expect(screen.getByText(jobId, { selector: '.code-pill' })).toBeInTheDocument();
+  expect(screen.getByText('En cola')).toBeInTheDocument();
+  expect(screen.queryByText('Cargando detalle del trabajo...')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reintentando...' })).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveAttribute('aria-busy', 'true');
+}
 
 vi.mock('../services/executions', () => ({
   executionsService: {
@@ -42,6 +106,9 @@ describe('ScientificJobDetail', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    // clearAllMocks no descarta colas mock*Once sin consumir: evita que un
+    // fallo contamine las pruebas siguientes.
+    vi.mocked(executionsService.getJobStatus).mockReset();
     vi.useRealTimers();
   });
 
@@ -1146,7 +1213,7 @@ describe('ScientificJobDetail', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No se encontró la estimación solicitada o no pertenece a tu organización.'
     );
-    expect(screen.getByText('Referencia de correlación: corr-est-404')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Referencia de correlación: corr-est-404');
   });
 
   it.each([
@@ -1189,9 +1256,7 @@ describe('ScientificJobDetail', () => {
       );
 
       expect(await screen.findByRole('alert')).toHaveTextContent(expected);
-      expect(
-        screen.getByText(`Referencia de correlación: ${correlationId}`)
-      ).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(`Referencia de correlación: ${correlationId}`);
     }
   );
 
@@ -1275,9 +1340,7 @@ describe('ScientificJobDetail', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No se pudo conectar con la API. Revisa tu conexión e inténtalo nuevamente.'
     );
-    expect(
-      screen.getByText('Referencia de correlación: corr-est-network')
-    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Referencia de correlación: corr-est-network');
   });
 
   it('muestra errores de carga y el mensaje de error del trabajo fallido', async () => {
@@ -1332,6 +1395,170 @@ describe('ScientificJobDetail', () => {
       'Falló el procesamiento de la escena.'
     );
     expect(screen.getAllByText('Fallido').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('reintenta un fallo temporal conservando el trabajo consultado', async () => {
+    const queuedJob = {
+      job_id: 'job-retry-preserve',
+      job_type: 'training' as const,
+      status: 'queued' as const,
+      config: {},
+      result: null,
+      dataset_version_id: null,
+      model_version_id: null,
+      requested_by: null,
+      error_message: null,
+      created_at: '2026-11-22T12:00:00Z',
+      started_at: null,
+      completed_at: null,
+      updated_at: null,
+    };
+
+    vi.mocked(executionsService.getJobStatus)
+      .mockResolvedValueOnce(queuedJob)
+      .mockRejectedValueOnce(
+        new ApiError({
+          message: 'Servicio no disponible',
+          status: 503,
+          code: 'SERVICE_UNAVAILABLE',
+          correlationId: 'corr-503',
+        })
+      )
+      .mockResolvedValueOnce({
+        ...queuedJob,
+        status: 'completed',
+        completed_at: '2026-11-22T12:00:02Z',
+        result: {
+          model: 'baseline',
+          prediction_value: 15.0,
+          predictions: [15.0],
+          metrics: { mae: 1.5, rmse: 2.5 },
+        },
+      });
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-retry-preserve']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail pollIntervalMs={1} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('En cola')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'El servicio de trabajos científicos no está disponible. Intenta nuevamente en unos segundos.'
+    );
+    expect(screen.getByText('corr-503')).toBeInTheDocument();
+    expect(screen.getByText('En cola')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    expect(
+      await screen.findByText('Métricas frente al baseline')
+    ).toBeInTheDocument();
+    expect(executionsService.getJobStatus).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(executionsService.getJobStatus).mock.calls[2]?.[0]).toBe(
+      'job-retry-preserve'
+    );
+  });
+
+  it('deshabilita el botón de reintento mientras la consulta está en curso', async () => {
+    vi.mocked(executionsService.getJobStatus)
+      .mockRejectedValueOnce(
+        new ApiError({
+          message: 'Servicio no disponible',
+          status: 503,
+          code: 'SERVICE_UNAVAILABLE',
+          correlationId: 'corr-503',
+        })
+      )
+      .mockImplementationOnce(() => new Promise<never>(() => {}));
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-retry-busy']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Reintentar' })
+    );
+
+    const busyButton = await screen.findByRole('button', {
+      name: 'Reintentando...',
+    });
+    expect(busyButton).toBeDisabled();
+    fireEvent.click(busyButton);
+    expect(executionsService.getJobStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('ofrece reintento ante un error de red con referencia de correlación', async () => {
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Error de red o servidor no disponible',
+        status: 0,
+        code: 'NETWORK_ERROR',
+        correlationId: 'corr-network',
+        isNetworkError: true,
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-network-error']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No se pudo conectar con la API. Revisa tu conexión e inténtalo nuevamente.'
+    );
+    expect(
+      screen.getByRole('button', { name: 'Reintentar' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('corr-network')).toBeInTheDocument();
+  });
+
+  it('no ofrece reintento para errores no reintentables y muestra la correlación', async () => {
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      new ApiError({
+        message: 'Datos de consulta inválidos',
+        status: 422,
+        code: 'VALIDATION_ERROR',
+        correlationId: 'corr-422',
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-validation-error']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'El identificador del trabajo no es válido.'
+    );
+    expect(screen.getByText('corr-422')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Reintentar' })
+    ).not.toBeInTheDocument();
   });
 
   it('muestra fallos durante el sondeo sin ocultar el último estado recibido', async () => {
@@ -2018,5 +2245,116 @@ describe('ScientificJobDetail', () => {
         /clorofila-a es un indicador de biomasa algal y no confirma toxicidad/i
       )
     ).toBeInTheDocument();
+  });
+  it('mantiene el token de reintento monotónico al reintentar tras navegar a otro trabajo', async () => {
+    vi.mocked(executionsService.getJobStatus)
+      .mockResolvedValueOnce(queuedJob('job-retry-a'))
+      .mockRejectedValueOnce(temporaryFailure('corr-a'))
+      .mockResolvedValueOnce(completedJob('job-retry-a'))
+      .mockResolvedValueOnce(queuedJob('job-retry-b'))
+      .mockRejectedValueOnce(temporaryFailure('corr-b'))
+      .mockImplementationOnce(pending);
+
+    render(
+      <MemoryRouter initialEntries={['/scientific/jobs/job-retry-a']}>
+        <NavigateTo to="/scientific/jobs/job-retry-b" />
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail pollIntervalMs={1} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // job-A: fallo temporal durante el sondeo -> reintento (token 1) exitoso.
+    expect(await screen.findByText('corr-a')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('Métricas frente al baseline')).toBeInTheDocument();
+
+    // Misma instancia de la vista, otro jobId.
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a /scientific/jobs/job-retry-b' }));
+    expect(await screen.findByText('corr-b')).toBeInTheDocument();
+    expect(screen.getByText('job-retry-b', { selector: '.code-pill' })).toBeInTheDocument();
+
+    // job-B: el reintento usa el token 2; con un token reiniciado (1 > 1) se
+    // trataría como carga inicial y vaciaría la ficha.
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expectRetryKeepsJobVisible('job-retry-b');
+    expect(screen.queryByText('job-retry-a', { selector: '.code-pill' })).not.toBeInTheDocument();
+    expect(vi.mocked(executionsService.getJobStatus).mock.calls.map((call) => call[0])).toEqual([
+      'job-retry-a',
+      'job-retry-a',
+      'job-retry-a',
+      'job-retry-b',
+      'job-retry-b',
+      'job-retry-b',
+    ]);
+  });
+
+  it('sigue tratando como reintento manual un efecto re-ejecutado antes de completar la consulta', async () => {
+    vi.mocked(executionsService.getJobStatus)
+      .mockResolvedValueOnce(queuedJob('job-retry-rerun'))
+      .mockRejectedValueOnce(temporaryFailure('corr-rerun'))
+      .mockImplementationOnce(pending)
+      .mockImplementationOnce(pending);
+
+    const renderView = (pollIntervalMs: number) => (
+      <MemoryRouter initialEntries={['/scientific/jobs/job-retry-rerun']}>
+        <Routes>
+          <Route
+            path="/scientific/jobs/:jobId"
+            element={<ScientificJobDetail pollIntervalMs={pollIntervalMs} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    const { rerender } = render(renderView(1));
+
+    expect(await screen.findByText('corr-rerun')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expectRetryKeepsJobVisible('job-retry-rerun');
+
+    // El efecto se limpia y se vuelve a montar con el mismo reintento pendiente
+    // (lo que hace StrictMode en desarrollo): la primera ejecución abortada no
+    // debe marcar el token como atendido.
+    rerender(renderView(2));
+    expectRetryKeepsJobVisible('job-retry-rerun');
+    expect(executionsService.getJobStatus).toHaveBeenCalledTimes(4);
+  });
+
+  it('reintenta bajo React.StrictMode conservando el trabajo y recuperando el resultado', async () => {
+    vi.mocked(executionsService.getJobStatus).mockImplementation(async () =>
+      queuedJob('job-retry-strict')
+    );
+
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={['/scientific/jobs/job-retry-strict']}>
+          <Routes>
+            <Route
+              path="/scientific/jobs/:jobId"
+              element={<ScientificJobDetail pollIntervalMs={1} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </StrictMode>
+    );
+
+    expect(await screen.findByText('En cola')).toBeInTheDocument();
+    vi.mocked(executionsService.getJobStatus).mockRejectedValueOnce(
+      temporaryFailure('corr-strict')
+    );
+    expect(await screen.findByText('corr-strict')).toBeInTheDocument();
+
+    vi.mocked(executionsService.getJobStatus).mockImplementation(async () =>
+      completedJob('job-retry-strict')
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    expect(await screen.findByText('Métricas frente al baseline')).toBeInTheDocument();
+    expect(screen.getByText('job-retry-strict', { selector: '.code-pill' })).toBeInTheDocument();
+    expect(screen.queryByText('Cargando detalle del trabajo...')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

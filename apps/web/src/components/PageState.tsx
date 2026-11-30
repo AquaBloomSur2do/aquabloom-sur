@@ -8,6 +8,8 @@ interface PageStateProps {
   message: ReactNode;
   onRetry?: () => void;
   retryLabel?: string;
+  isRetrying?: boolean;
+  correlationId?: string | null;
   action?: ReactNode;
 }
 
@@ -17,6 +19,8 @@ export function PageState({
   message,
   onRetry,
   retryLabel = 'Reintentar',
+  isRetrying = false,
+  correlationId,
   action,
 }: PageStateProps) {
   if (variant === 'loading') {
@@ -58,14 +62,31 @@ export function PageState({
   }
 
   return (
-    <div className="page-state page-state--error" role="alert">
+    <div
+      className="page-state page-state--error"
+      role="alert"
+      aria-live="assertive"
+      aria-busy={isRetrying || undefined}
+    >
       <span className="page-state__icon" aria-hidden="true">⚠️</span>
       <div>
         <h2>{title ?? 'Error de conexión'}</h2>
         <p>{message}</p>
+        {correlationId && (
+          <p className="page-state__correlation">
+            Referencia de correlación:{' '}
+            <span className="code-pill">{correlationId}</span>
+          </p>
+        )}
         {onRetry && (
-          <button type="button" className="btn btn-primary retry-button" onClick={onRetry}>
-            {retryLabel}
+          <button
+            type="button"
+            className="btn btn-primary retry-button"
+            onClick={onRetry}
+            disabled={isRetrying}
+            aria-busy={isRetrying || undefined}
+          >
+            {isRetrying ? 'Reintentando...' : retryLabel}
           </button>
         )}
       </div>

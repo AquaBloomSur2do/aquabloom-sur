@@ -53,6 +53,23 @@ export class ApiError extends Error {
   }
 }
 
+export function isRetryableQueryError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) {
+    return false;
+  }
+  if (error.isCancelled) {
+    return false;
+  }
+  if (error.isNetworkError || error.code === 'REQUEST_TIMEOUT') {
+    return true;
+  }
+  return [408, 502, 503, 504].includes(error.status);
+}
+
+export function getApiErrorCorrelationId(error: unknown): string | null {
+  return error instanceof ApiError ? (error.correlationId ?? null) : null;
+}
+
 function createApiError(
   code: string,
   message: string,
@@ -70,31 +87,54 @@ function createApiError(
   });
 }
 
-function createCorrelationId(): string | undefined {
-  if (
-    typeof crypto !== 'undefined' &&
-    typeof crypto.randomUUID === 'function'
-  ) {
-    return crypto.randomUUID();
+function createCorrelationId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
   }
-  return undefined;
+  return `aquabloom-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizeDetailMessage(detail: unknown): string | null {
+  if (typeof detail === 'string' && detail.trim().length > 0) {
+    return detail;
+  }
+  if (!Array.isArray(detail)) {
+    return null;
+  }
+  const messages = detail
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object' && 'msg' in item) {
+        const message = (item as { msg?: unknown }).msg;
+        return typeof message === 'string' ? message : null;
+      }
+      return null;
+    })
+    .filter((message): message is string => Boolean(message));
+  return messages.length > 0 ? messages.join(' ') : null;
 }
 
 async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', token, headers = {}, body, signal } = options;
   const url = path.startsWith('http') ? path : `${BASE_URL}/${path.replace(/^\/+/, '')}`;
 
-  const outgoingCorrelationId =
-    headers['X-Correlation-ID'] ?? headers['X-Request-ID'] ?? createCorrelationId();
+  const providedCorrelationId =
+    headers['X-Correlation-ID'] ??
+    headers['x-correlation-id'] ??
+    headers['X-Request-ID'];
+  const correlationId =
+    typeof providedCorrelationId === 'string' &&
+    providedCorrelationId.trim().length > 0
+      ? providedCorrelationId.trim()
+      : createCorrelationId();
 
   const defaultHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     ...headers,
+    'X-Correlation-ID': correlationId,
   };
-
-  if (outgoingCorrelationId) {
-    defaultHeaders['X-Correlation-ID'] = outgoingCorrelationId;
-  }
+  delete defaultHeaders['x-correlation-id'];
 
   // --- S2-044: INYECCIÓN DE TOKEN DINÁMICO ---
   let activeToken = token;
@@ -125,21 +165,37 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
   try {
     res = await fetch(url, init);
   } catch (error) {
+    if (error instanceof DOMException && error.name === 'TimeoutError') {
+      throw createApiError(
+        'REQUEST_TIMEOUT',
+        'La consulta superó el tiempo de espera',
+        0,
+        {
+          correlationId,
+          isNetworkError: true,
+          details: error.message,
+        }
+      );
+    }
+
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw createApiError('REQUEST_CANCELLED', 'La solicitud fue cancelada', 0, {
+        correlationId,
         isCancelled: true,
       });
     }
 
     throw createApiError('NETWORK_ERROR', 'Error de red o servidor no disponible', 0, {
+      correlationId,
       isNetworkError: true,
-      correlationId: outgoingCorrelationId,
       details: error instanceof Error ? error.message : String(error),
     });
   }
 
   const responseCorrelationId =
-    res.headers.get('X-Correlation-ID') ?? res.headers.get('X-Request-ID') ?? outgoingCorrelationId;
+    res.headers.get('x-correlation-id')?.trim() ||
+    res.headers.get('x-request-id')?.trim() ||
+    correlationId;
 
   // --- S2-044: MANEJO DE REDIRECCIÓN CONTROLADA ---
   if (res.status === 401) {
@@ -180,18 +236,36 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
       try {
         const data = JSON.parse(responseText) as Record<string, unknown>;
         parsedErrorBody = data;
-        const codeValue = data.code ?? data.error;
-        const messageValue = data.message ?? data.detail;
+        const apiErrorPayload = data as {
+          code?: unknown;
+          message?: unknown;
+          error?: unknown;
+          detail?: unknown;
+          correlation_id?: unknown;
+        };
 
-        if (typeof codeValue !== 'undefined' || typeof messageValue !== 'undefined') {
+        const code =
+          typeof apiErrorPayload.code === 'string'
+            ? apiErrorPayload.code
+            : typeof apiErrorPayload.error === 'string'
+              ? apiErrorPayload.error
+              : undefined;
+        const message =
+          typeof apiErrorPayload.message === 'string'
+            ? apiErrorPayload.message
+            : normalizeDetailMessage(apiErrorPayload.detail);
+        const payloadCorrelationId =
+          typeof apiErrorPayload.correlation_id === 'string'
+            ? apiErrorPayload.correlation_id
+            : null;
+
+        if (code || message) {
           throw createApiError(
-            typeof codeValue === 'string' ? codeValue : `HTTP_ERROR_${res.status}`,
-            typeof messageValue === 'string'
-              ? messageValue
-              : 'Error inesperado al consultar la API',
+            code ?? `HTTP_ERROR_${res.status}`,
+            message ?? 'Error inesperado al consultar la API',
             res.status,
             {
-              correlationId: responseCorrelationId,
+              correlationId: payloadCorrelationId ?? responseCorrelationId,
               details: data,
             }
           );
