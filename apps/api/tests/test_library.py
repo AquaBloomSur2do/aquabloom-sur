@@ -241,12 +241,17 @@ class FakeQuery:
         self.filters = {}
         self.neq_filters = {}
         self.updated = None
+        self.inserted = None
 
     def select(self, *_args, **_kwargs):
         return self
 
     def update(self, payload):
         self.updated = payload
+        return self
+
+    def insert(self, payload):
+        self.inserted = payload
         return self
 
     def eq(self, field, value):
@@ -261,6 +266,10 @@ class FakeQuery:
         return self
 
     def execute(self):
+        if self.inserted is not None:
+            self.rows.append(self.inserted.copy())
+            return SimpleNamespace(data=[self.inserted.copy()])
+
         matching = [
             row
             for row in self.rows
@@ -423,6 +432,11 @@ class FakeLibraryListDatabase(FakeDatabase):
 class FakePublicationDatabase(FakeDatabase):
     def __init__(self, memberships, current_status="approved"):
         super().__init__(memberships)
+        self.audit_events = []
+        self.resource = {
+            "id": str(RESOURCE_ID),
+            "owner_organization_id": str(ORGANIZATION_ID),
+        }
         self.version = {
             "id": str(VERSION_ID),
             "resource_id": str(RESOURCE_ID),
@@ -471,6 +485,15 @@ class FakePublicationDatabase(FakeDatabase):
             {"version_id": params["p_version_id"], "published_by": params["p_published_by"]}
         )
         return FakeDataRpc(self.version)
+
+    def rows_for(self, schema_name, table_name):
+        if schema_name == "library" and table_name == "resource_versions":
+            return [self.version]
+        if schema_name == "library" and table_name == "resources":
+            return [self.resource]
+        if schema_name == "public" and table_name == "audit_events":
+            return self.audit_events
+        return super().rows_for(schema_name, table_name)
 
 
 def valid_resource_payload():
@@ -781,7 +804,9 @@ def test_resource_list_includes_owned_drafts_and_published_public_resources(
     assert resources["Recurso público publicado"]["version"]["status"] == "published"
 
 
-def test_org_admin_publishes_approved_version_and_records_actor_and_date(client, monkeypatch):
+def test_org_admin_publishes_approved_version_and_records_actor_and_date(
+    client, monkeypatch
+):
     user_id = uuid4()
     database = FakePublicationDatabase([authorized_membership(user_id, "org_admin")])
     monkeypatch.setattr(
@@ -799,13 +824,22 @@ def test_org_admin_publishes_approved_version_and_records_actor_and_date(client,
     )
 
     assert response.status_code == 200
-    assert response.json()["id"] == str(VERSION_ID)
-    assert response.json()["version"] == "1.0.0"
-    assert response.json()["status"] == "published"
-    assert response.json()["published_by"] == str(user_id)
-    assert response.json()["published_at"] is not None
+    result = response.json()
+    assert result["version_id"] == str(VERSION_ID)
+    assert result["version"] == "1.0.0"
+    assert result["status"] == "published"
+    assert result["published_by"] == str(user_id)
+    assert result["published_at"] == result["event_date"]
     assert database.version["published_by"] == str(user_id)
-    assert database.version["published_at"] is not None
+    assert datetime.fromisoformat(database.version["published_at"]) == datetime.fromisoformat(
+        result["published_at"]
+    )
+    assert len(database.audit_events) == 1
+    assert database.audit_events[0]["actor"] == str(user_id)
+    assert datetime.fromisoformat(database.audit_events[0]["event_date"]) == (
+        datetime.fromisoformat(result["published_at"])
+    )
+    assert database.audit_events[0]["metadata"] == {"version": "1.0.0"}
 
 
 def test_org_admin_cannot_publish_another_organizations_version(client, monkeypatch):
@@ -845,7 +879,7 @@ def test_org_admin_cannot_publish_another_organizations_version(client, monkeypa
         )
 
         assert response_for_member_organization.status_code == 404
-        assert response_for_resource_organization.status_code == 403
+        assert response_for_resource_organization.status_code == 404
         for response in (
             response_for_member_organization,
             response_for_resource_organization,
@@ -856,9 +890,10 @@ def test_org_admin_cannot_publish_another_organizations_version(client, monkeypa
             assert "approved" not in error_body
             assert str(organization_a) not in error_body
 
-        assert database.rpc_call_count == 1
+        assert database.rpc_call_count == 0
         assert database.publication_events == []
-        assert database.resource_versions == [version_before]
+        assert database.version == version_before
+        assert database.audit_events == []
     finally:
         app.dependency_overrides.clear()
 
@@ -882,13 +917,18 @@ def test_non_admin_cannot_publish_library_version(client, monkeypatch, role):
     )
 
     assert response.status_code == 403
-    assert not database.rpc_called
+    assert database.version["status"] == "approved"
+    assert database.version["published_by"] is None
+    assert database.version["published_at"] is None
+    assert database.audit_events == []
 
 
 @pytest.mark.parametrize(
     "current_status", ["draft", "submitted", "withdrawn", "published"]
 )
-def test_only_approved_library_versions_can_be_published(client, monkeypatch, current_status):
+def test_only_approved_library_versions_can_be_published(
+    client, monkeypatch, current_status
+):
     user_id = uuid4()
     database = FakePublicationDatabase(
         [authorized_membership(user_id, "org_admin")],
@@ -910,8 +950,32 @@ def test_only_approved_library_versions_can_be_published(client, monkeypatch, cu
 
     assert response.status_code == 409
     assert database.version["status"] == current_status
+    assert database.version["published_by"] is None
+    assert database.version["published_at"] is None
+    assert database.audit_events == []
 
 
+def test_other_organization_header_hides_library_version(client, monkeypatch):
+    user_id = uuid4()
+    database = FakePublicationDatabase([authorized_membership(user_id, "org_admin")])
+    monkeypatch.setattr(controller_library, "supabase", database)
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        verify_supabase_jwt,
+        lambda: {"sub": str(user_id)},
+    )
+
+    response = client.post(
+        f"/api/v1/library/versions/{VERSION_ID}/publish",
+        headers={"X-Organization-ID": str(uuid4())},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["message"] == "La versión de biblioteca no existe."
+    assert database.version["status"] == "approved"
+    assert database.version["published_by"] is None
+    assert database.version["published_at"] is None
+    assert database.audit_events == []
 @pytest.mark.parametrize("role", ["org_admin", "reviewer"])
 def test_author_cannot_approve_own_version_with_review_role(client, monkeypatch, role):
     author_id = uuid4()

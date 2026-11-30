@@ -155,10 +155,14 @@ export async function listLibraryResources(
     throw new Error('No se pudo determinar la organización activa.');
   }
 
-  const resources = await apiClient.get<LibraryResource[]>('library/resources', {
-    signal,
-    headers: { 'X-Organization-ID': organizationId },
-  });
+  const query = lakeId ? `?lake_id=${encodeURIComponent(lakeId)}` : '';
+  const resources = await apiClient.get<LibraryResource[]>(
+    `library/resources${query}`,
+    {
+      signal,
+      headers: { 'X-Organization-ID': organizationId },
+    }
+  );
 
   if (!lakeId) {
     return resources;

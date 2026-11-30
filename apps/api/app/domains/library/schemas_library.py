@@ -38,6 +38,8 @@ class LibraryPublicationResponse(BaseModel):
     version_id: UUID
     actor: UUID
     event_date: datetime
+    published_by: UUID
+    published_at: datetime
     version: str
     operation: Literal["publish"]
     status: Literal["published"]
@@ -293,12 +295,6 @@ class LibraryResourceVersionDetails(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class LibraryResourceVersionPublished(LibraryResourceVersionDetails):
-    status: Literal["published"]
-    published_by: UUID
-    published_at: datetime
 
 
 class LibraryResourceListItem(BaseModel):

@@ -108,7 +108,7 @@ describe('S3-69 navegación directa a una ficha publicada', () => {
       })
     ).toBeInTheDocument();
     expect(screen.getByText('2.1.0')).toBeInTheDocument();
-    expect(screen.getByText('published')).toBeInTheDocument();
+    expect(screen.getAllByText('Publicada').length).toBeGreaterThan(0);
     expect(screen.getByText('Equipo de Limnología')).toBeInTheDocument();
 
     // Simula recarga completa del navegador sobre la misma URL
@@ -121,7 +121,7 @@ describe('S3-69 navegación directa a una ficha publicada', () => {
       })
     ).toBeInTheDocument();
     expect(screen.getByText('2.1.0')).toBeInTheDocument();
-    expect(screen.getByText('published')).toBeInTheDocument();
+    expect(screen.getAllByText('Publicada').length).toBeGreaterThan(0);
     expect(apiClient.get).toHaveBeenCalledTimes(2);
     expect(apiClient.get).toHaveBeenLastCalledWith('library/resources', {
       headers: { 'X-Organization-ID': 'org-1' },
