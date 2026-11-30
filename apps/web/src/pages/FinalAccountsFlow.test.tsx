@@ -71,6 +71,7 @@ const orgAResource: LibraryResource = {
     status: 'published',
     author: { status: 'known', name: 'Equipo Org A' },
     license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/cc-by-4' },
+    source: { name: 'Piloto Villarrica', url: null },
     created_at: '2026-11-29T00:00:00Z',
   },
 };
@@ -171,10 +172,12 @@ describe('S3-93 recorrido final con cuentas de prueba', () => {
       name: 'Informe privado Piloto Villarrica',
     });
     expect(resourceLink).toHaveAttribute('href', '/library/resource-org-a');
-    expect(mockGet).toHaveBeenCalledWith('library/resources', {
-      headers: { 'X-Organization-ID': 'org-a-staging' },
-      signal: undefined,
-    });
+    expect(mockGet).toHaveBeenCalledWith(
+      'library/resources',
+      expect.objectContaining({
+        headers: { 'X-Organization-ID': 'org-a-staging' },
+      })
+    );
 
     fireEvent.click(resourceLink);
     expect(

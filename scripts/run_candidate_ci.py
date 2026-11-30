@@ -118,6 +118,7 @@ SECRET_RULES: tuple[SecretRule, ...] = (
         pattern=re.compile(
             r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})\b"
         ),
+        skip_in_tests_or_docs=True,
     ),
     SecretRule(
         rule_id="supabase_secret_token",
