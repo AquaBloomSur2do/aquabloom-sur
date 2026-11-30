@@ -1,1 +1,1 @@
-"""Dominio de biblioteca de AquaBloom Sur."""
+"""Dominio de biblioteca, sus recursos, versiones y archivos."""
