@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
@@ -168,6 +168,7 @@ describe('S3-72 recorrido web de revisión', () => {
       target: { value: 'Criterios técnicos verificados.' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
 
     expect(
       await screen.findByText('Criterios técnicos verificados.')
@@ -204,6 +205,7 @@ describe('S3-72 recorrido web de revisión', () => {
       target: { value: 'Falta adjuntar anexo metodológico.' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
 
     expect(
       await screen.findByText('Falta adjuntar anexo metodológico.')

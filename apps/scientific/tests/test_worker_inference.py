@@ -582,7 +582,9 @@ def test_process_estimation_persists_failed_when_artifact_missing(monkeypatch):
 
     assert database.estimation_row["status"] == "failed"
     assert database.estimation_row["result"] is None
-    assert "artefacto" in database.estimation_row["error_message"].lower()
+    assert database.estimation_row["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
 
 
 def test_process_estimation_persists_failed_when_storage_download_fails(monkeypatch):
@@ -634,4 +636,6 @@ def test_process_estimation_persists_failed_when_checksum_is_invalid(monkeypatch
 
     assert database.estimation_row["status"] == "failed"
     assert database.estimation_row["result"] is None
-    assert "checksum" in database.estimation_row["error_message"].lower()
+    assert database.estimation_row["error_message"] == (
+        "Error interno durante la ejecución del trabajo científico."
+    )
