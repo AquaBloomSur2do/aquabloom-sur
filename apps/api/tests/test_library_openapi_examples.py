@@ -35,6 +35,8 @@ VERSION_PATH = "/library/resources/{resource_id}/versions/{version_id}"
 
 USER_ID = "11111111-1111-4111-8111-111111111111"
 REQUESTER_ORGANIZATION_ID = "44444444-4444-4444-8444-444444444444"
+# Organización propietaria del recurso `aaaaaaaa-...` en contracts/openapi/library.yaml.
+OWNER_ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 CORRELATION_ID = "s3-61-acceso-denegado"
 
 
@@ -59,14 +61,25 @@ def client():
 
 
 class ContractExampleDatabase(FakeDatabase):
-    """Supabase falso que devuelve exactamente los datos de los ejemplos."""
+    """Supabase falso que devuelve exactamente los datos de los ejemplos.
 
-    def __init__(self, memberships, rpc_data):
+    Valida que cada RPC reciba los parámetros esperados (organización
+    propietaria, recurso y versión) y registra las llamadas realizadas.
+    """
+
+    def __init__(self, memberships, rpc_data, expected_params=None):
         super().__init__(memberships)
         self.rpc_data = rpc_data
+        self.expected_params = expected_params or {}
+        self.rpc_calls: list[tuple[str, dict[str, Any]]] = []
 
     def rpc(self, function_name, params):
         assert function_name in self.rpc_data, function_name
+        if function_name in self.expected_params:
+            assert params == self.expected_params[function_name], (
+                f"{function_name} recibió {params!r}"
+            )
+        self.rpc_calls.append((function_name, dict(params)))
         return FakeDataRpc(copy.deepcopy(self.rpc_data[function_name]))
 
 
@@ -152,18 +165,21 @@ def test_visible_resource_example_is_reproducible(client, monkeypatch, contract)
     resource = example[0]
     assert resource["visibility"] == "public"
     assert resource["version"]["status"] == "published"
+    assert resource["owner_organization_id"] == OWNER_ORGANIZATION_ID
     assert resource["owner_organization_id"] != REQUESTER_ORGANIZATION_ID
     assert resource["version"]["license"]["spdx_id"]
     assert resource["version"]["author"]["status"] == "known"
 
-    monkeypatch.setattr(
-        controller_library,
-        "supabase",
-        ContractExampleDatabase(
-            [_membership(REQUESTER_ORGANIZATION_ID)],
-            {"list_authorized_library_resources": example},
-        ),
+    database = ContractExampleDatabase(
+        [_membership(REQUESTER_ORGANIZATION_ID)],
+        {"list_authorized_library_resources": example},
+        expected_params={
+            "list_authorized_library_resources": {
+                "p_owner_organization_id": REQUESTER_ORGANIZATION_ID
+            }
+        },
     )
+    monkeypatch.setattr(controller_library, "supabase", database)
     response = client.get(
         f"{API_PREFIX}{LIST_PATH}",
         headers={"X-Organization-ID": REQUESTER_ORGANIZATION_ID},
@@ -171,54 +187,72 @@ def test_visible_resource_example_is_reproducible(client, monkeypatch, contract)
 
     assert response.status_code == 200
     assert response.json() == example
+    assert [name for name, _ in database.rpc_calls] == [
+        "list_authorized_library_resources"
+    ]
 
 
 def test_version_in_review_example_is_reproducible(client, monkeypatch, contract):
     example = _example(contract, VERSION_PATH, 200, "version_en_revision")
     assert example["status"] == "submitted"
+    # La versión en revisión pertenece al recurso de OWNER_ORGANIZATION_ID; la
+    # ruta exige membresía en la organización propietaria (RN-13).
+    visible_resource = _example(contract, LIST_PATH, 200, "recurso_visible")[0]
+    assert example["resource_id"] == visible_resource["id"]
+    assert visible_resource["owner_organization_id"] == OWNER_ORGANIZATION_ID
 
-    monkeypatch.setattr(
-        controller_library,
-        "supabase",
-        ContractExampleDatabase(
-            [_membership(REQUESTER_ORGANIZATION_ID)],
-            {"get_library_resource_version": example},
-        ),
+    expected_rpc_params = {
+        "p_resource_id": example["resource_id"],
+        "p_version_id": example["id"],
+        "p_owner_organization_id": OWNER_ORGANIZATION_ID,
+    }
+    database = ContractExampleDatabase(
+        [_membership(OWNER_ORGANIZATION_ID)],
+        {"get_library_resource_version": example},
+        expected_params={"get_library_resource_version": expected_rpc_params},
     )
+    monkeypatch.setattr(controller_library, "supabase", database)
     response = client.get(
         f"{API_PREFIX}/library/resources/{example['resource_id']}"
         f"/versions/{example['id']}",
-        headers={"X-Organization-ID": REQUESTER_ORGANIZATION_ID},
+        headers={"X-Organization-ID": OWNER_ORGANIZATION_ID},
     )
 
     assert response.status_code == 200
     assert response.json() == example
+    assert database.rpc_calls == [
+        ("get_library_resource_version", expected_rpc_params)
+    ]
 
 
 @pytest.mark.parametrize(
-    "request_path",
+    ("contract_path", "request_path"),
     [
-        f"{API_PREFIX}/library/resources",
+        (LIST_PATH, f"{API_PREFIX}{LIST_PATH}"),
         (
-            f"{API_PREFIX}/library/resources/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-            "/versions/cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+            VERSION_PATH,
+            API_PREFIX
+            + VERSION_PATH.format(
+                resource_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                version_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            ),
         ),
     ],
+    ids=["listado", "version"],
 )
 def test_access_denied_example_is_reproducible(
-    client, monkeypatch, contract, request_path
+    client, monkeypatch, contract, contract_path, request_path
 ):
-    example = _example(contract, LIST_PATH, 403, "acceso_denegado")
-    access_denied = _response(contract, LIST_PATH, 403)
+    example = _example(contract, contract_path, 403, "acceso_denegado")
+    access_denied = _response(contract, contract_path, 403)
     assert "X-Correlation-ID" in access_denied["headers"]
 
-    monkeypatch.setattr(
-        controller_library, "supabase", ContractExampleDatabase([], {})
-    )
+    database = ContractExampleDatabase([], {})
+    monkeypatch.setattr(controller_library, "supabase", database)
     response = client.get(
         request_path,
         headers={
-            "X-Organization-ID": REQUESTER_ORGANIZATION_ID,
+            "X-Organization-ID": OWNER_ORGANIZATION_ID,
             "X-Correlation-ID": CORRELATION_ID,
         },
     )
@@ -226,3 +260,5 @@ def test_access_denied_example_is_reproducible(
     assert response.status_code == 403
     assert response.json() == example
     assert response.headers["X-Correlation-ID"] == CORRELATION_ID
+    # Sin membresía activa no se consulta ningún dato de la biblioteca.
+    assert database.rpc_calls == []
