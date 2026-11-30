@@ -1,1 +1,2 @@
-"""Dominio de versiones y atribucion de recursos de biblioteca."""
+"""Dominio de biblioteca: recursos, versiones y solicitudes de revisión."""
+"""Dominio de biblioteca, sus recursos, versiones y archivos."""
