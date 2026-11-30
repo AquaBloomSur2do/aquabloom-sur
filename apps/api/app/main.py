@@ -41,6 +41,7 @@ from apps.api.app.domains.library.controller_library import (
 from apps.api.app.domains.library.version_reviews_controller_library import (
     router as library_version_reviews_router,
 )
+from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.executions_bridge import (
     router as executions_bridge_router,
@@ -77,6 +78,10 @@ tags_metadata = [
             "Módulo habilitable y versionado de recursos de biblioteca, "
             "revisión, publicación y auditoría."
         ),
+    },
+    {
+        "name": "Reports",
+        "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
     },
 ]
 
@@ -169,6 +174,7 @@ app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
+app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
 app.include_router(library_version_reviews_router, responses=COMMON_RESPONSES)
 
@@ -252,4 +258,3 @@ async def health_check(
 )
 def test_permission_route() -> dict:
     return {"message": "Acceso permitido. Tienes el rol correcto."}
-  
