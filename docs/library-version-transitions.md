@@ -38,6 +38,24 @@ Define el ciclo de vida, los roles autorizados y las transiciones válidas e inv
 | **Retirar (previo a publicar)** | `draft`, `submitted`, `approved` | `withdrawn` | `author`, `org_admin` | Cancela la versión antes de su publicación. |
 | **Retirar (publicada)** | `published` | `withdrawn` | `org_admin` | Retira del catálogo activo conservando trazabilidad e historial (`S3-67`). |
 
+### Publicación y auditoría (`S3-53`)
+
+`POST /api/v1/library/versions/{version_id}/publish` solo permite publicar
+una versión cuyo estado actual sea `approved` y requiere una membresía activa
+`org_admin` en la organización propietaria. `X-Organization-ID` es opcional;
+si se envía y no coincide con la organización propietaria, responde `404` con
+el mensaje genérico de versión inexistente. La precedencia es `404` para
+versión/recurso inexistente, discrepancia de organización o falta de membresía
+activa; luego `403` para un miembro sin rol `org_admin`; y finalmente `409`
+para una versión no aprobada o una actualización condicional que perdió una
+carrera concurrente.
+
+La transición condicional a `published` persiste `published_by` y
+`published_at` en `library.resource_versions` (migración `034`), con el UUID
+del actor autenticado y la misma fecha UTC que `event_date` en
+`public.audit_events`. El evento registra únicamente metadatos de auditoría,
+incluido el número de versión, y no copia contenido privado.
+
 ### Efecto de las decisiones de revisión (`S3-11`)
 
 El contrato detallado de solicitud, identificación del revisor desde la sesión

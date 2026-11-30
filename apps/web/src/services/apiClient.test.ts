@@ -14,6 +14,7 @@ vi.mock('../lib/supabase', () => ({
 describe('apiClient', () => {
   beforeEach(() => {
     vi.resetModules();
+    window.sessionStorage.clear();
     vi.stubEnv('VITE_API_URL', 'http://localhost:8000/api/v1/');
     vi.stubGlobal(
       'fetch',
@@ -72,5 +73,115 @@ describe('apiClient', () => {
     );
     expect(vi.mocked(fetch).mock.calls[0]?.[1]?.body).toBeUndefined();
     expect(result).toEqual(publishedVersion);
+  });
+
+  it('propaga X-Correlation-ID en las peticiones salientes', async () => {
+    const { apiClient } = await import('./apiClient');
+
+    await apiClient.get('lakes', {
+      headers: { 'X-Correlation-ID': 'corr-request-1' },
+    });
+
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]?.headers).toMatchObject({
+      'X-Correlation-ID': 'corr-request-1',
+    });
+  });
+
+  it('normaliza {error, message} y conserva la correlación de la respuesta', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(JSON.stringify({ error: 'FORBIDDEN', message: 'Sin permiso' }), {
+        status: 403,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Correlation-ID': 'corr-response-403',
+        },
+      }),
+    );
+    const { apiClient } = await import('./apiClient');
+
+    await expect(apiClient.get('lakes')).rejects.toMatchObject({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'Sin permiso',
+      correlationId: 'corr-response-403',
+    });
+  });
+
+  it('normaliza {detail} como mensaje de error de validación', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'Dato inválido' }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const { apiClient } = await import('./apiClient');
+
+    await expect(apiClient.get('lakes')).rejects.toMatchObject({
+      status: 422,
+      message: 'Dato inválido',
+    });
+  });
+
+  it('marca las cancelaciones como isCancelled', async () => {
+    vi.mocked(fetch).mockRejectedValue(
+      new DOMException('The operation was aborted.', 'AbortError'),
+    );
+    const { apiClient } = await import('./apiClient');
+
+    await expect(apiClient.get('lakes')).rejects.toMatchObject({
+      status: 0,
+      isCancelled: true,
+    });
+  });
+
+  it('marca los fallos de red como isNetworkError', async () => {
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+    const { apiClient } = await import('./apiClient');
+
+    await expect(apiClient.get('lakes')).rejects.toMatchObject({
+      status: 0,
+      isNetworkError: true,
+    });
+  });
+
+  it('relanza el 401 al resolver la organización activa', async () => {
+    const replace = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { pathname: '/dashboard', replace },
+    });
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'No autenticado' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const { getActiveOrganizationId } = await import('./executions');
+
+    try {
+      await expect(getActiveOrganizationId()).rejects.toMatchObject({
+        status: 401,
+      });
+      expect(replace).toHaveBeenCalledWith('/login');
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
+
+  it('relanza las cancelaciones al resolver la organización activa', async () => {
+    vi.mocked(fetch).mockRejectedValue(
+      new DOMException('The operation was aborted.', 'AbortError'),
+    );
+    const controller = new AbortController();
+    controller.abort();
+    const { getActiveOrganizationId } = await import('./executions');
+
+    await expect(
+      getActiveOrganizationId(controller.signal),
+    ).rejects.toMatchObject({ isCancelled: true });
   });
 });

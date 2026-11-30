@@ -1,10 +1,23 @@
 import math
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    field_validator,
+    model_validator,
+)
+
+
+def normalize_processing_revision(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
 
 
 class TrainingConfig(BaseModel):
@@ -104,7 +117,13 @@ class ReproducibilityMetadata(BaseModel):
     seed: int | None
     configuration: dict[str, Any]
     code_version: str = Field(min_length=1)
+    processing_revision: str | None = None
     environment: str = Field(min_length=1)
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class ProvenanceSource(BaseModel):
@@ -125,10 +144,47 @@ class DatasetProvenanceInfo(BaseModel):
     pilot_fixture: dict[str, Any] | None = None
 
 
+class PilotReportSource(BaseModel):
+    id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    checksum: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
+
+    @field_validator("id", "name")
+    @classmethod
+    def normalize_source_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Los campos de fuente no pueden estar vacíos.")
+        return normalized
+
+    @field_validator("checksum")
+    @classmethod
+    def normalize_source_checksum(cls, value: str) -> str:
+        return value.lower()
+
+
 class PilotManifestLink(BaseModel):
     manifest_checksum: str = Field(min_length=64, max_length=64)
-    storage_path: str | None = None
-    sources: list[str] = Field(default_factory=list)
+    storage_path: str = "No informado"
+    sources: list[PilotReportSource] | Literal["No informado"] = "No informado"
+
+    @field_validator("storage_path", mode="before")
+    @classmethod
+    def normalize_storage_path(cls, value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            return "No informado"
+        return value.strip()
+
+    @field_validator("sources", mode="before")
+    @classmethod
+    def normalize_sources(cls, value: Any) -> Any:
+        if value is None or value == []:
+            return "No informado"
+        if isinstance(value, list) and any(
+            not isinstance(item, (dict, PilotReportSource)) for item in value
+        ):
+            return "No informado"
+        return value
 
     @field_validator("manifest_checksum")
     @classmethod
@@ -155,21 +211,83 @@ class PilotReportMethod(BaseModel):
 
 
 class PilotReportResults(BaseModel):
-    prediction_value: float
-    predictions: list[float] = Field(min_length=1)
+    prediction_value: FiniteFloat
+    unit: str = Field(default="ug/L", min_length=1)
+    predictions: list[FiniteFloat] = Field(min_length=1)
     metrics: TrainingMetrics
     train_sample_count: int = Field(ge=1)
     validation_sample_count: int = Field(ge=1)
 
+    @field_validator("unit", mode="before")
+    @classmethod
+    def normalize_unit(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else "ug/L"
+        return value
+
 
 class PilotReportProvenance(BaseModel):
-    dataset_id: str | None = None
+    dataset_id: str = "No informado"
     dataset_version_id: str = Field(min_length=1)
-    model_version_id: str | None = None
+    scene_id: str = "No informado"
+    scene_identifier: str = "No informado"
+    model_version_id: str = "No informado"
+    execution_job_id: str = "No informado"
+    processing_revision: str | None = None
     manifest: PilotManifestLink
+
+    @field_validator(
+        "dataset_id",
+        "scene_id",
+        "model_version_id",
+        "execution_job_id",
+        mode="before",
+    )
+    @classmethod
+    def validate_reference_uuid_or_missing(cls, value: Any) -> str:
+        if value is None:
+            return "No informado"
+        if isinstance(value, UUID):
+            return str(value)
+        if not isinstance(value, str):
+            raise TypeError("La referencia debe ser un UUID o 'No informado'.")
+        normalized = value.strip()
+        if normalized == "No informado":
+            return normalized
+        try:
+            return str(UUID(normalized))
+        except ValueError as exc:
+            raise ValueError(
+                "La referencia debe ser un UUID válido o 'No informado'."
+            ) from exc
+
+    @field_validator("dataset_version_id")
+    @classmethod
+    def validate_dataset_version_uuid(cls, value: str) -> str:
+        try:
+            return str(UUID(value.strip()))
+        except ValueError as exc:
+            raise ValueError("dataset_version_id requiere un UUID válido.") from exc
+
+    @field_validator("scene_identifier", mode="before")
+    @classmethod
+    def normalize_scene_identifier(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            return "No informado"
+        normalized = value.strip()
+        return normalized or "No informado"
+
+    @field_validator("processing_revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value: Any) -> Any:
+        return normalize_processing_revision(value)
 
 
 class PilotReport(BaseModel):
+    job_type: Literal["training", "estimation"] = "training"
+    status: Literal["completed", "failed"] = "completed"
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     method: PilotReportMethod
     results: PilotReportResults
     limitations: list[str] = Field(min_length=1)
@@ -186,6 +304,13 @@ class PilotReport(BaseModel):
                 "limitations debe contener al menos una limitación explícita."
             )
         return cleaned
+
+    @field_validator("generated_at")
+    @classmethod
+    def normalize_generated_at_utc(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("generated_at debe incluir zona horaria UTC.")
+        return value.astimezone(UTC)
 
 
 class TrainingResult(BaseModel):
@@ -318,9 +443,51 @@ class PilotMetricsResult(BaseModel):
     r2: float | None = None
     limitations: list[str] = Field(default_factory=list)
 
+
 class ModelArtifactAccess(BaseModel):
     job_id: UUID
     download_url: str
     expires_in: int = Field(gt=0)
     checksum: str | None = None
     size_bytes: int | None = Field(default=None, ge=0)
+
+
+class PilotReportSaveRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    report: PilotReport | None = None
+
+    @field_validator("title")
+    @classmethod
+    def normalize_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("title no puede estar vacío.")
+        return normalized
+
+
+class SavedPilotReport(BaseModel):
+    id: UUID = Field(alias="report_id")
+    job_id: UUID
+    organization_id: UUID
+    dataset_version_id: UUID | None = None
+    model_version_id: UUID | None = None
+    title: str | None = None
+    report: PilotReport
+    created_by: UUID | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    @model_validator(mode="after")
+    def validate_execution_link(self) -> "SavedPilotReport":
+        if self.report.provenance.execution_job_id != str(self.job_id):
+            raise ValueError("execution_job_id del informe debe coincidir con job_id.")
+        return self
+
+
+class PilotReportListResponse(BaseModel):
+    items: list[SavedPilotReport] = Field(default_factory=list)
+    total: int = Field(ge=0)

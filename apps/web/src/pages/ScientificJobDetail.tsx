@@ -1,13 +1,36 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
+import { PilotReportPanel } from '../components/PilotReportPanel';
 import { executionsService } from '../services/executions';
+import {
+  pilotReportsService,
+  resolvePilotReportId,
+} from '../services/pilotReports';
+import type { SavedPilotReport } from '../services/pilotReports';
+import { ApiError } from '../services/apiClient';
+import {
+  buildPilotReportFilename,
+  buildPilotReportMarkdown,
+} from '../services/pilotReportMarkdown';
+import {
+  formatCount,
+  formatScientificMeasurement,
+  resolvePrecision,
+  resolveUnit,
+} from '../services/scientificMeasurement';
+import type { FormattedMeasurement } from '../services/scientificMeasurement';
 import type {
   JobStatusResponse,
   PointPredictionItem,
   TrainingJobResult,
 } from '../services/executions';
+import {
+  buildEstimationDetail,
+  RN10_WARNING,
+  type EstimationDetail,
+} from '../services/estimations';
 
 const DEFAULT_POLL_INTERVAL_MS = 1500;
 const MAX_POLL_ATTEMPTS = 40;
@@ -66,18 +89,33 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'model_version_id',
   'status',
   'warnings',
+  'usage_limits',
   'unit',
+  'precision',
+  'unidad',
+  'uncertainty',
+  'uncertainty_calibrated',
   'point_count',
+  'points',
   'model_id',
   'model_name',
   'training_job_id',
   'dataset_id',
   'model_artifact',
   'artifact_checksum',
+  'message',
+  'estimated_value',
+  'value',
+  'chlorophyll_a',
+  'clorofila_a',
+  'acquisition_date',
+  'scene_identifier',
   'provenance',
   'limitations',
   'reproducibility',
   'pilot_report',
+  'pilot_report_id',
+  'report_id',
 ]);
 
 const datasetOriginLabels = {
@@ -95,17 +133,33 @@ function displayValue(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
-function formatMetric(value: number | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+function formatPilotReportMetric(value: number): string {
+  if (!Number.isFinite(value)) {
     return 'No disponible';
   }
   return Number.isInteger(value) ? String(value) : value.toFixed(4);
 }
 
-function formatSampleCount(value: number | undefined): string {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0
-    ? String(value)
-    : 'No disponible';
+function MeasurementValue({
+  measurement,
+  showUnit = true,
+}: {
+  measurement: FormattedMeasurement;
+  showUnit?: boolean;
+}) {
+  const hasNumber =
+    measurement.status === 'valid' || measurement.status === 'zero';
+  return (
+    <>
+      <b data-measurement-status={measurement.status}>{measurement.text}</b>
+      {showUnit && hasNumber && (
+        <>
+          {' '}
+          <span className="cell-sub">{measurement.unitText}</span>
+        </>
+      )}
+    </>
+  );
 }
 
 function normalizeWarnings(warnings: string[] | undefined): string[] {
@@ -128,11 +182,134 @@ function normalizeLimitations(
     .filter((limitation) => limitation.length > 0);
 }
 
-function formatPointValue(value: number | null | undefined): string {
-  if (typeof value !== 'number' || Number.isNaN(value)) {
+function formatEstimationValue(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
     return 'No disponible';
   }
-  return Number.isInteger(value) ? String(value) : value.toFixed(4);
+  return String(Number(value.toFixed(4)));
+}
+
+function formatDateTimeValue(value: string | null | undefined): string {
+  if (!value) {
+    return 'No disponible';
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? 'No disponible' : parsed.toLocaleString();
+}
+
+function estimationValueLabel(estimation: EstimationDetail): string {
+  if (estimation.value !== null) {
+    return estimation.unit
+      ? `${formatEstimationValue(estimation.value)} ${estimation.unit}`
+      : `${formatEstimationValue(
+          estimation.value
+        )} (unidad no informada por la API)`;
+  }
+  if (estimation.status === 'queued' || estimation.status === 'running') {
+    return 'Pendiente de cálculo';
+  }
+  if (estimation.status === 'failed') {
+    return 'No disponible por fallo del trabajo';
+  }
+  return 'No disponible';
+}
+
+function formatUncertainty(estimation: EstimationDetail): string {
+  const { uncertainty, unit } = estimation;
+  const uncertaintyUnit = uncertainty.unit ?? unit;
+  const unitSuffix = uncertaintyUnit
+    ? ` ${uncertaintyUnit}`
+    : ' (unidad no informada por la API)';
+
+  if (uncertainty.lower !== null && uncertainty.upper !== null) {
+    return `Intervalo ${formatEstimationValue(
+      uncertainty.lower
+    )} – ${formatEstimationValue(uncertainty.upper)}${unitSuffix}${
+      uncertainty.calibrated ? ' (calibrada)' : ' (no calibrada)'
+    }`;
+  }
+
+  if (uncertainty.value !== null) {
+    return `± ${formatEstimationValue(uncertainty.value)}${unitSuffix}${
+      uncertainty.calibrated ? ' (calibrada)' : ' (no calibrada)'
+    }`;
+  }
+
+  if (uncertainty.mae !== null || uncertainty.rmse !== null) {
+    const metricParts = [
+      uncertainty.mae !== null
+        ? `MAE ${formatEstimationValue(uncertainty.mae)}${unitSuffix}`
+        : null,
+      uncertainty.rmse !== null
+        ? `RMSE ${formatEstimationValue(uncertainty.rmse)}${unitSuffix}`
+        : null,
+    ].filter((part): part is string => part !== null);
+    return `Error del modelo: ${metricParts.join(', ')}. No es un intervalo de confianza calibrado.`;
+  }
+
+  return 'No informada por la API. El resultado no incluye un intervalo de confianza calibrado.';
+}
+
+function isMissingOrganizationHeaderError(error: ApiError): boolean {
+  const details =
+    typeof error.details === 'string'
+      ? error.details
+      : error.details
+        ? JSON.stringify(error.details)
+        : '';
+  return /x-organization-id|organization[_\s-]?id|identificador de organizaci[oó]n/i.test(
+    `${error.message} ${details}`
+  );
+}
+
+function resolveLoadErrorMessage(
+  error: unknown,
+  isEstimation: boolean
+): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      return 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.';
+    }
+    if (error.status === 403) {
+      return isEstimation
+        ? 'No tienes permisos para consultar esta estimación.'
+        : 'No tienes permisos para consultar este trabajo.';
+    }
+    if (error.status === 404) {
+      return isEstimation
+        ? 'No se encontró la estimación solicitada o no pertenece a tu organización.'
+        : 'No se encontró el trabajo solicitado o no pertenece a tu organización.';
+    }
+    if (error.status === 422) {
+      if (isMissingOrganizationHeaderError(error)) {
+        return 'No se pudo identificar tu organización. Inicia sesión nuevamente o selecciona una organización activa.';
+      }
+      return isEstimation
+        ? 'El identificador de la estimación no es válido.'
+        : 'El identificador del trabajo no es válido.';
+    }
+    if (error.status === 503) {
+      return isEstimation
+        ? 'El servicio de estimaciones no está disponible. Intenta nuevamente en unos segundos.'
+        : 'El servicio de trabajos científicos no está disponible. Intenta nuevamente en unos segundos.';
+    }
+    if (error.isNetworkError) {
+      return 'No se pudo conectar con la API. Revisa tu conexión e inténtalo nuevamente.';
+    }
+    return error.message;
+  }
+
+  return error instanceof Error
+    ? error.message
+    : isEstimation
+      ? 'No se pudo cargar el detalle de la estimación.'
+      : 'No se pudo cargar el detalle del trabajo.';
+}
+
+function resolveCorrelationId(error: unknown): string | null {
+  return error instanceof ApiError && error.correlationId
+    ? error.correlationId
+    : null;
 }
 
 function isPointPredictionList(
@@ -207,13 +384,88 @@ function getExperimentalCondition(result: TrainingJobResult): string {
     : 'Resultado piloto preliminar.';
 }
 
+interface PilotReportData {
+  method?: {
+    model?: string;
+    strategy?: string;
+    target_variable?: string;
+    code_version?: string;
+    environment?: string;
+  };
+  results?: {
+    prediction_value?: number;
+    metrics?: {
+      mae?: number;
+      rmse?: number;
+    };
+  };
+  limitations?: string[];
+  provenance?: {
+    dataset_id?: string | null;
+    dataset_version_id?: string;
+    model_version_id?: string | null;
+    manifest?: {
+      manifest_checksum?: string;
+    };
+  };
+}
+
+function parsePilotReport(raw: unknown): PilotReportData | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  return raw as PilotReportData;
+}
+
+function getScientificWarningsList(
+  result: TrainingJobResult
+): Array<{ label: string; text: string }> {
+  const hasSyntheticSource =
+    result.provenance?.origin === 'synthetic' ||
+    (Array.isArray(result.provenance?.sources) &&
+      result.provenance.sources.some((source) => source.is_synthetic));
+  const hasMixedSource = result.provenance?.origin === 'mixed';
+
+  const experimentalText = hasMixedSource
+    ? 'Valores experimentales obtenidos con datos mixtos (sintéticos y observacionales preliminares).'
+    : hasSyntheticSource
+      ? 'Valores experimentales generados con datos sintéticos de demostración; no corresponden a mediciones de terreno validadas.'
+      : 'Valores experimentales de carácter preliminar; requieren validación antes de su uso operativo.';
+
+  return [
+    {
+      label: 'Carácter experimental',
+      text: experimentalText,
+    },
+    {
+      label: 'Ausencia de incertidumbre',
+      text: 'Este resultado no incluye incertidumbre calibrada ni intervalos de confianza.',
+    },
+    {
+      label: 'Límites de interpretación de clorofila-a',
+      text: 'La clorofila-a es un indicador de biomasa algal y no confirma toxicidad del agua ni reemplaza análisis sanitarios.',
+    },
+  ];
+}
+
 export function ScientificJobDetail({
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 }: ScientificJobDetailProps) {
   const { jobId } = useParams<{ jobId: string }>();
+  const { pathname } = useLocation();
+  const isEstimationRoute = pathname.startsWith('/estimations');
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reportPanelOpen, setReportPanelOpen] = useState(false);
+  const [savedPilotReport, setSavedPilotReport] =
+    useState<SavedPilotReport | null>(null);
+  const [pilotReportLoading, setPilotReportLoading] = useState(false);
+  const [pilotReportError, setPilotReportError] = useState<string | null>(null);
+  const [pilotReportReloadTick, setPilotReportReloadTick] = useState(0);
+  const [errorCorrelationId, setErrorCorrelationId] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     if (!jobId) return;
@@ -230,7 +482,12 @@ export function ScientificJobDetail({
       if (isInitialLoad) {
         setLoading(true);
         setError(null);
+        setErrorCorrelationId(null);
         setJob(null);
+        setReportPanelOpen(false);
+        setSavedPilotReport(null);
+        setPilotReportLoading(false);
+        setPilotReportError(null);
       }
 
       activeController = new AbortController();
@@ -244,6 +501,7 @@ export function ScientificJobDetail({
 
         setJob(response);
         setError(null);
+        setErrorCorrelationId(null);
 
         if (isInProgressStatus(response.status)) {
           if (pollAttempts >= MAX_POLL_ATTEMPTS) {
@@ -259,11 +517,8 @@ export function ScientificJobDetail({
         }
       } catch (loadError) {
         if (active && !activeController.signal.aborted) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : 'No se pudo cargar el detalle del trabajo.'
-          );
+          setError(resolveLoadErrorMessage(loadError, isEstimationRoute));
+          setErrorCorrelationId(resolveCorrelationId(loadError));
         }
       } finally {
         if (active && isInitialLoad) {
@@ -273,6 +528,7 @@ export function ScientificJobDetail({
     };
 
     void loadJob(true);
+
     return () => {
       active = false;
       activeController.abort();
@@ -280,9 +536,60 @@ export function ScientificJobDetail({
         window.clearTimeout(pollTimer);
       }
     };
-  }, [jobId, pollIntervalMs]);
+  }, [jobId, pollIntervalMs, isEstimationRoute]);
 
+  const isEstimationView = job
+    ? job.job_type === 'estimation'
+    : isEstimationRoute;
+  const estimation = useMemo(
+    () => (job && job.job_type === 'estimation' ? buildEstimationDetail(job) : null),
+    [job]
+  );
   const resolvedDatasetVersionId = job ? resolveDatasetVersionId(job) : null;
+  const resolvedPilotReportId = job ? resolvePilotReportId(job) : null;
+
+  useEffect(() => {
+    if (!reportPanelOpen || !job || !resolvedPilotReportId) return;
+
+    let active = true;
+    const controller = new AbortController();
+
+    const loadPilotReport = async () => {
+      setPilotReportLoading(true);
+      setPilotReportError(null);
+
+      try {
+        const loadedReport = await pilotReportsService.getPilotReportById(
+          resolvedPilotReportId,
+          controller.signal,
+        );
+        if (!active) return;
+        setSavedPilotReport(loadedReport);
+      } catch (reportLoadError) {
+        if (active && !controller.signal.aborted) {
+          setSavedPilotReport(null);
+          setPilotReportError(
+            reportLoadError instanceof Error
+              ? reportLoadError.message
+              : 'No se pudo cargar el informe piloto.',
+          );
+        }
+      } finally {
+        if (active) {
+          setPilotReportLoading(false);
+        }
+      }
+    };
+
+    void loadPilotReport();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [reportPanelOpen, job, resolvedPilotReportId, pilotReportReloadTick]);
+  const processingRevision =
+    job?.result?.reproducibility?.processing_revision?.trim() || null;
 
   const extraResultEntries = job?.result
     ? Object.entries(job.result).filter(
@@ -290,9 +597,16 @@ export function ScientificJobDetail({
       )
     : [];
   const normalizedWarnings = normalizeWarnings(job?.result?.warnings);
+  const scientificWarnings = job?.result
+    ? getScientificWarningsList(job.result)
+    : [];
+  const pilotReport = job?.result
+    ? parsePilotReport(job.result.pilot_report)
+    : null;
   const baselinePrediction =
     job?.result?.baseline?.prediction_value ?? job?.result?.prediction_value;
-  const pointPredictionSource = job?.result?.predictions;
+  const pointPredictionSource =
+    job?.result?.points ?? job?.result?.predictions;
   const pointPredictions = useMemo(
     () =>
       isPointPredictionList(pointPredictionSource)
@@ -392,6 +706,19 @@ export function ScientificJobDetail({
     ? resolveEvidenceId(job.result?.dataset_id, job.config?.dataset_id)
     : null;
 
+  // Los entrenamientos reales suelen informar la unidad solo en el informe piloto.
+  const resultUnit = resolveUnit(
+    job?.result?.unit,
+    job?.result?.unidad,
+    job?.result?.pilot_report?.results?.unit
+  );
+  const resultPrecision = resolvePrecision(job?.result?.precision);
+  const formatResultMeasurement = (value: unknown) =>
+    formatScientificMeasurement(value, {
+      unit: resultUnit,
+      precision: resultPrecision,
+    });
+
   const resultStatusKey = job?.result?.status as
     JobStatusResponse['status'] | undefined;
   const resultStatusLabel =
@@ -400,13 +727,48 @@ export function ScientificJobDetail({
       : (job?.result?.status ??
         statusPresentation[job?.status ?? 'queued'].label);
 
+  const handleDownloadPilotReport = () => {
+    if (!job?.result?.pilot_report) return;
+    const markdown = buildPilotReportMarkdown(job, job.result.pilot_report);
+    if (!markdown) return;
+    const filename = buildPilotReportFilename(job);
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const createObjectURL =
+      typeof URL.createObjectURL === 'function' ? URL.createObjectURL : null;
+    const revokeObjectURL =
+      typeof URL.revokeObjectURL === 'function' ? URL.revokeObjectURL : null;
+
+    const anchor = document.createElement('a');
+    if (createObjectURL) {
+      const objectUrl = createObjectURL(blob);
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      if (revokeObjectURL) {
+        revokeObjectURL(objectUrl);
+      }
+      return;
+    }
+    anchor.href = `data:text/markdown;charset=utf-8,${encodeURIComponent(markdown)}`;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
   return (
     <div className="content-container">
       <header className="page-head">
         <div>
           <span className="eyebrow">Trazabilidad científica</span>
-          <h1>Detalle del experimento</h1>
-          <p className="subtitle">Trabajo {jobId ?? 'no identificado'}</p>
+          <h1>
+            {isEstimationView ? 'Detalle de la estimación' : 'Detalle del experimento'}
+          </h1>
+          <p className="subtitle">
+            {isEstimationView ? 'Estimación' : 'Trabajo'} {jobId ?? 'no identificado'}
+          </p>
         </div>
         <Link to="/lakes" className="btn btn-secondary">
           Volver a lagos
@@ -415,24 +777,157 @@ export function ScientificJobDetail({
 
       {!jobId ? (
         <div className="status-banner danger" role="alert">
-          No se indicó el identificador del trabajo.
+          {isEstimationView
+            ? 'No se indicó el identificador de la estimación.'
+            : 'No se indicó el identificador del trabajo.'}
         </div>
       ) : loading ? (
-        <p role="status">Cargando detalle del trabajo...</p>
+        <p role="status">
+          {isEstimationView
+            ? 'Cargando detalle de la estimación...'
+            : 'Cargando detalle del trabajo...'}
+        </p>
       ) : error && !job ? (
         <div className="status-banner danger" role="alert">
-          {error}
+          <span>{error}</span>
+          {errorCorrelationId && (
+            <span className="card-note">
+              Referencia de correlación: {errorCorrelationId}
+            </span>
+          )}
         </div>
       ) : job ? (
         <main className="grid">
           {error && (
             <div className="status-banner danger detail-full" role="alert">
-              {error}
+              <span>{error}</span>
+              {errorCorrelationId && (
+                <span className="card-note">
+                  Referencia de correlación: {errorCorrelationId}
+                </span>
+              )}
             </div>
           )}
+
+          {estimation && (
+            <section className="card" aria-labelledby="estimation-summary-heading">
+              <div className="card-head">
+                <h2 id="estimation-summary-heading">Resumen de la estimación</h2>
+                <span className={statusPresentation[estimation.status].className}>
+                  <span aria-hidden="true">
+                    {statusPresentation[estimation.status].icon}
+                  </span>{' '}
+                  {statusPresentation[estimation.status].label}
+                </span>
+              </div>
+              <div className="card-body grid">
+                <div className="detail">
+                  <span>Valor estimado</span>
+                  <b>{estimationValueLabel(estimation)}</b>
+                </div>
+                <div className="detail">
+                  <span>Unidad</span>
+                  <b>{estimation.unit ?? 'No informada por la API'}</b>
+                </div>
+                <div className="detail">
+                  <span>Fecha de estimación</span>
+                  <b>{formatDateTimeValue(estimation.date)}</b>
+                </div>
+                <div className="detail">
+                  <span>Estado</span>
+                  <b>{statusPresentation[estimation.status].label}</b>
+                </div>
+                <div className="detail">
+                  <span>Modelo</span>
+                  <b>{estimation.model ?? 'No informado por la API'}</b>
+                </div>
+                <div className="detail">
+                  <span>Versión del modelo</span>
+                  {estimation.modelVersionId ? (
+                    <span className="code-pill">{estimation.modelVersionId}</span>
+                  ) : (
+                    <b>No informada por la API</b>
+                  )}
+                </div>
+                <div className="detail">
+                  <span>Escena</span>
+                  {estimation.sceneId ? (
+                    <span className="code-pill">{estimation.sceneId}</span>
+                  ) : (
+                    <b>No informada por la API</b>
+                  )}
+                </div>
+                <div className="detail">
+                  <span>Identificador de escena</span>
+                  <b>
+                    {estimation.sceneIdentifier ??
+                      'No informado por la API'}
+                  </b>
+                </div>
+                {estimation.acquisitionDate && (
+                  <div className="detail">
+                    <span>Fecha de adquisición de la escena</span>
+                    <b>{formatDateTimeValue(estimation.acquisitionDate)}</b>
+                  </div>
+                )}
+                <div className="detail detail-full">
+                  <span>Incertidumbre</span>
+                  <b>{formatUncertainty(estimation)}</b>
+                </div>
+                <div className="detail detail-full">
+                  <span>Límites de uso</span>
+                  {estimation.usageLimits.length > 0 ? (
+                    <ul className="traceability-list">
+                      {estimation.usageLimits.map((limit) => (
+                        <li key={limit}>{limit}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <b>No informados por la API</b>
+                  )}
+                </div>
+                <div className="detail detail-full">
+                  <span>Advertencias científicas</span>
+                  {estimation.warnings.length > 0 ? (
+                    <ul className="traceability-list">
+                      {estimation.warnings.map((warning) => (
+                        <li key={warning}>{warning}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <b>Sin advertencias adicionales.</b>
+                  )}
+                </div>
+                <div
+                  className="status-banner warning detail-full"
+                  role="note"
+                  aria-label="Advertencia de interpretación"
+                >
+                  <div>
+                    <strong>Advertencia de interpretación</strong>
+                    <p>{RN10_WARNING}</p>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           <section className="card">
             <div className="card-head">
-              <h2>Estado del experimento</h2>
+              <h2>
+                {isEstimationView
+                  ? 'Estado de la estimación'
+                  : 'Estado del experimento'}
+              </h2>
+              {job.result?.pilot_report && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleDownloadPilotReport}
+                >
+                  Descargar informe (.md)
+                </button>
+              )}
               <span className={statusPresentation[job.status].className}>
                 <span aria-hidden="true">
                   {statusPresentation[job.status].icon}
@@ -459,12 +954,12 @@ export function ScientificJobDetail({
               </div>
               <div className="detail">
                 <span>Creado</span>
-                <b>{new Date(job.created_at).toLocaleString()}</b>
+                <b>{formatDateTimeValue(job.created_at)}</b>
               </div>
               {job.completed_at && (
                 <div className="detail">
                   <span>Finalizado</span>
-                  <b>{new Date(job.completed_at).toLocaleString()}</b>
+                  <b>{formatDateTimeValue(job.completed_at)}</b>
                 </div>
               )}
               {job.status === 'failed' && job.error_message && (
@@ -533,10 +1028,55 @@ export function ScientificJobDetail({
             </div>
           </section>
 
-          {job.result && (
+          {(resolvedPilotReportId || job.status === 'completed') && (
             <section className="card">
               <div className="card-head">
-                <h2>Resultado</h2>
+                <h2>Informe piloto</h2>
+                {resolvedPilotReportId ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setReportPanelOpen((prev) => !prev)}
+                  >
+                    {reportPanelOpen
+                      ? 'Ocultar informe piloto'
+                      : 'Abrir informe piloto'}
+                  </button>
+                ) : (
+                  <span className="card-note">No informado</span>
+                )}
+              </div>
+              <div className="card-body grid">
+                <div className="detail">
+                  <span>Identificador del informe</span>
+                  {resolvedPilotReportId ? (
+                    <span className="code-pill">{resolvedPilotReportId}</span>
+                  ) : (
+                    <b>No informado</b>
+                  )}
+                </div>
+                <div className="detail">
+                  <span>Disponibilidad</span>
+                  <b>{resolvedPilotReportId ? 'Disponible' : 'No informado'}</b>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {reportPanelOpen && (
+            <PilotReportPanel
+              report={savedPilotReport}
+              loading={pilotReportLoading}
+              error={pilotReportError}
+              onRetry={() => setPilotReportReloadTick((tick) => tick + 1)}
+              onClose={() => setReportPanelOpen(false)}
+            />
+          )}
+
+          {job.result && (
+            <section className="card" aria-labelledby="job-result-heading">
+              <div className="card-head">
+                <h2 id="job-result-heading">Resultado</h2>
               </div>
               <div className="card-body grid">
                 {job.job_type === 'estimation' && (
@@ -612,43 +1152,67 @@ export function ScientificJobDetail({
                       </div>
 
                       <div className="detail">
+                        <span>Revisión del procesamiento</span>
+                        {processingRevision ? (
+                          <span className="code-pill">{processingRevision}</span>
+                        ) : (
+                          <b>No informada</b>
+                        )}
+                      </div>
+
+                      <div className="detail">
                         <span>Estado del resultado</span>
                         <b>{resultStatusLabel}</b>
                       </div>
 
                       <div className="detail">
                         <span>MAE</span>
-                        <b>{formatMetric(job.result.metrics?.mae)}</b>
+                        <MeasurementValue
+                          measurement={formatResultMeasurement(
+                            job.result.metrics?.mae
+                          )}
+                        />
                       </div>
 
                       <div className="detail">
                         <span>RMSE</span>
-                        <b>{formatMetric(job.result.metrics?.rmse)}</b>
+                        <MeasurementValue
+                          measurement={formatResultMeasurement(
+                            job.result.metrics?.rmse
+                          )}
+                        />
                       </div>
 
-                      {typeof baselinePrediction === 'number' && (
-                        <div className="detail">
-                          <span>Predicción baseline</span>
-                          <b>{formatMetric(baselinePrediction)}</b>
-                        </div>
-                      )}
+                      {(job.result.baseline ||
+                        job.result.prediction_value !== undefined) && (
+                          <div className="detail">
+                            <span>Predicción baseline</span>
+                            <MeasurementValue
+                              measurement={formatResultMeasurement(
+                                baselinePrediction
+                              )}
+                            />
+                          </div>
+                        )}
 
                       <div className="detail">
                         <span>Tamaño de entrenamiento</span>
-                        <b>
-                          {formatSampleCount(
+                        <MeasurementValue
+                          showUnit={false}
+                          measurement={formatCount(
                             job.result.baseline?.train_sample_count
                           )}
-                        </b>
+                        />
                       </div>
 
                       <div className="detail">
                         <span>Tamaño de evaluación</span>
-                        <b>
-                          {formatSampleCount(
+                        <MeasurementValue
+                          showUnit={false}
+                          measurement={formatCount(
                             job.result.baseline?.validation_sample_count
                           )}
-                        </b>
+                        />
                       </div>
 
                       <div className="detail detail-full">
@@ -795,6 +1359,23 @@ export function ScientificJobDetail({
                     </>
                   )}
 
+                <div
+                  className="detail detail-full"
+                  role="region"
+                  aria-labelledby="result-scientific-warnings-heading"
+                >
+                  <h3 id="result-scientific-warnings-heading">
+                    Advertencias científicas
+                  </h3>
+                  <ul className="traceability-list">
+                    {scientificWarnings.map((item) => (
+                      <li key={item.label}>
+                        <strong>{item.label}:</strong> {item.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
                 {extraResultEntries.map(([key, value]) => (
                   <div className="detail" key={key}>
                     <span>{key}</span>
@@ -804,12 +1385,90 @@ export function ScientificJobDetail({
               </div>
             </section>
           )}
+          {pilotReport && (
+            <section className="card" aria-labelledby="pilot-report-heading">
+              <div className="card-head">
+                <h2 id="pilot-report-heading">Informe piloto</h2>
+              </div>
+              <div className="card-body grid">
+                <div className="detail">
+                  <span>Modelo del informe</span>
+                  <b>{pilotReport.method?.model ?? 'No informado'}</b>
+                </div>
+                <div className="detail">
+                  <span>Variable objetivo</span>
+                  <b>{pilotReport.method?.target_variable ?? 'No informada'}</b>
+                </div>
+                <div className="detail">
+                  <span>Versión de dataset</span>
+                  <b>
+                    {pilotReport.provenance?.dataset_version_id ??
+                      'No informada'}
+                  </b>
+                </div>
+                <div className="detail">
+                  <span>Versión de modelo</span>
+                  <b>
+                    {pilotReport.provenance?.model_version_id ??
+                      'No informada'}
+                  </b>
+                </div>
+                {typeof pilotReport.results?.prediction_value === 'number' && (
+                  <div className="detail">
+                    <span>Predicción del informe</span>
+                    <MeasurementValue
+                      measurement={formatResultMeasurement(
+                        pilotReport.results.prediction_value
+                      )}
+                    />
+                    <b>
+                      {formatPilotReportMetric(
+                        pilotReport.results.prediction_value
+                      )}
+                    </b>
+                  </div>
+                )}
+                {normalizeLimitations(pilotReport.limitations).length > 0 && (
+                  <div className="detail detail-full">
+                    <span>Limitaciones del informe</span>
+                    <ul className="traceability-list">
+                      {normalizeLimitations(pilotReport.limitations).map(
+                        (limitation) => (
+                          <li key={limitation}>{limitation}</li>
+                        )
+                      )}
+                    </ul>
+                  </div>
+                )}
+                <div
+                  className="detail detail-full"
+                  role="region"
+                  aria-labelledby="pilot-report-warnings-heading"
+                >
+                  <h3 id="pilot-report-warnings-heading">
+                    Advertencias científicas del informe
+                  </h3>
+                  <ul className="traceability-list">
+                    {scientificWarnings.map((item) => (
+                      <li key={item.label}>
+                        <strong>{item.label}:</strong> {item.text}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </section>
+          )}
           {job.job_type === 'estimation' && job.status === 'completed' && (
             <section className="card">
               <div className="card-head">
                 <h2>Resultados por punto</h2>
               </div>
               <div className="card-body">
+                <p className="status-banner warning" role="note">
+                  Advertencia: la estimación de clorofila-a no confirma
+                  toxicidad ni constituye una alerta sanitaria.
+                </p>
                 {pointGeometries && mapCenter ? (
                   <>
                     <h3 id="estimation-map-heading">
@@ -831,6 +1490,16 @@ export function ScientificJobDetail({
                         interactive={false}
                       />
                     </div>
+                    <ul className="card-note" aria-label="Leyenda del mapa">
+                      <li>
+                        Punto rojo: estimación puntual de clorofila-a en la
+                        escena.
+                      </li>
+                      <li>
+                        La escala métrica se muestra en la esquina inferior
+                        izquierda del mapa.
+                      </li>
+                    </ul>
                   </>
                 ) : (
                   <p className="card-note" role="status">
@@ -844,7 +1513,14 @@ export function ScientificJobDetail({
                   </p>
                 ) : (
                   <div className="table-wrap">
-                    <table>
+                    <p className="card-note" id="measurement-states-note">
+                      Cada valor se muestra con la unidad y precisión
+                      informadas por la API. «0» es una medición válida en
+                      cero, «No informado por la API» indica un dato ausente y
+                      «Valor inválido» indica un valor recibido no numérico o
+                      no finito.
+                    </p>
+                    <table aria-describedby="measurement-states-note">
                       <caption className="sr-only">
                         Estimaciones puntuales de la escena
                       </caption>
@@ -867,11 +1543,20 @@ export function ScientificJobDetail({
                             item.latitude,
                             item.longitude
                           );
-                          const rawValue = item.predicted_value ?? item.value;
-                          const unit =
-                            item.unit?.trim() ||
-                            job.result?.unit?.trim() ||
-                            'Sin unidad';
+                          const rawValue =
+                            item.predicted_value ??
+                            item.prediction_value ??
+                            item.value;
+                          const measurement = formatScientificMeasurement(
+                            rawValue,
+                            {
+                              unit: resolveUnit(item.unit, resultUnit),
+                              precision: resolvePrecision(
+                                item.precision,
+                                resultPrecision
+                              ),
+                            }
+                          );
                           const warning =
                             item.warning?.trim() ||
                             (item.warnings?.length
@@ -897,8 +1582,12 @@ export function ScientificJobDetail({
                                   </div>
                                 )}
                               </td>
-                              <td>{formatPointValue(rawValue)}</td>
-                              <td>{unit}</td>
+                              <td
+                                data-measurement-status={measurement.status}
+                              >
+                                {measurement.text}
+                              </td>
+                              <td>{measurement.unitText}</td>
                               <td>{warning}</td>
                             </tr>
                           );

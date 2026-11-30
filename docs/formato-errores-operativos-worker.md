@@ -239,10 +239,11 @@ implementación. El estado verificable del repositorio es:
   `task_id` y `correlation_id`, no a los jobs persistidos.
 - `scientific_jobs.error_message` es texto y `build_failure_update_payload`
   persiste `status: failed`, `result: null`, `error_message` y `completed_at`.
-  `sanitize_error_message` solo normaliza espacios y limita la longitud; no
-  elimina rutas, stack traces o secretos. `format_exception_error_message`
-  puede persistir directamente el mensaje de la excepción. Por tanto, el texto
-  actual no cumple por sí solo el contrato de mensaje seguro.
+  `format_exception_error_message` devuelve un mensaje genérico fijo para no
+  persistir ni exponer el texto de excepciones internas. `sanitize_error_message`
+  solo normaliza espacios y limita la longitud; no es un filtro de secretos y
+  no debe usarse para exponer texto arbitrario de excepciones. Los errores
+  controlados de timeout y límites conservan sus mensajes operativos.
 - El esquema de estado vigente usado por la tabla `public.scientific_jobs`
   permite `queued`, `running`, `completed` y `failed` (migración
   `022_scientific_jobs_idempotency.sql`). No permite `cancelled`, ni existe una
@@ -265,6 +266,11 @@ implementación. El estado verificable del repositorio es:
   entrenamiento no encontrado— se convierten hoy en excepciones y se manejan
   por la ruta general de fallo. No existe su código seguro específico ni una
   política explícita de reintento.
+- Una excepción interna del algoritmo deja `status: failed`, `result: null`,
+  un `error_message` genérico y `completed_at`; el `started_at` se establece al
+  iniciar el procesamiento. La correlación de una ejecución no se persiste en
+  una columna: se asocia a `job_id` en los logs de inicio/fallo/finalización y
+  puede consultarse junto al estado terminal en el mismo flujo operativo.
 - `X-Correlation-ID` se resuelve en middleware y se devuelve en la respuesta;
   el flujo de creación del job lo pasa al procesamiento. La correlación actual
   no se persiste como columna del job.

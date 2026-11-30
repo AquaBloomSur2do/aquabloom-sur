@@ -54,6 +54,164 @@ paths:
         "404":
           description: Trabajo no encontrado o sin acceso en la organización indicada.
 
+  /executions/pilot-reports:
+    get:
+      summary: Listar informes piloto guardados de la organización
+      operationId: listSavedPilotReports
+      tags:
+        - Executions
+      parameters:
+        - name: job_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: X-Organization-ID
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Authorization
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Lista de informes piloto guardados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PilotReportListResponse"
+        "401":
+          description: Usuario no autenticado o token inválido.
+        "404":
+          description: Organización no encontrada o sin membresía activa.
+
+  /executions/pilot-reports/{report_id}:
+    get:
+      summary: Consultar informe piloto guardado por identificador
+      operationId: getSavedPilotReportById
+      tags:
+        - Executions
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Organization-ID
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Authorization
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Informe piloto recuperado correctamente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedPilotReport"
+        "401":
+          description: Usuario no autenticado o token inválido.
+        "404":
+          description: Informe piloto no encontrado.
+
+  /executions/{job_id}/pilot-report:
+    post:
+      summary: Guardar o actualizar el informe piloto vinculado a un trabajo
+      operationId: savePilotReportForJob
+      tags:
+        - Executions
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Organization-ID
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Authorization
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PilotReportSaveRequest"
+      responses:
+        "201":
+          description: Informe piloto guardado correctamente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedPilotReport"
+        "200":
+          description: Informe piloto actualizado correctamente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedPilotReport"
+        "401":
+          description: Usuario no autenticado o token inválido.
+        "404":
+          description: Trabajo no encontrado en la organización indicada.
+        "409":
+          description: El trabajo piloto no está completado o no contiene informe.
+        "422":
+          description: El informe piloto es inválido o inconsistente con el trabajo.
+    get:
+      summary: Consultar el informe piloto guardado de un trabajo
+      operationId: getSavedPilotReportByJob
+      tags:
+        - Executions
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Organization-ID
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Authorization
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Informe piloto recuperado correctamente.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedPilotReport"
+        "401":
+          description: Usuario no autenticado o token inválido.
+        "404":
+          description: Informe piloto no encontrado.
+
 components:
   schemas:
     TrainingMetrics:
@@ -138,11 +296,22 @@ components:
           type: string
           format: uuid
           nullable: true
-        pilot_report:
-          oneOf:
-            - $ref: "#/components/schemas/PilotReport"
-            - type: "null"
+        reproducibility:
+          type: object
           nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ReproducibilityMetadata"
+          description: Metadatos de reproducibilidad del entrenamiento.
+        limitations:
+          type: array
+          items:
+            type: string
+          description: Limitaciones metodológicas explícitas del resultado.
+        pilot_report:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PilotReport"
           description: Informe piloto mínimo con método, resultados, limitaciones y procedencia.
         status:
           type: string
@@ -152,6 +321,57 @@ components:
           items:
             type: string
           description: Advertencias y limitaciones metodológicas del resultado.
+
+    ReproducibilityMetadata:
+      type: object
+      required:
+        - dataset_version_id
+        - partition
+        - seed
+        - configuration
+        - code_version
+        - environment
+      properties:
+        dataset_version_id:
+          type: string
+        partition:
+          type: object
+          required:
+            - strategy
+            - split_ratio
+            - train_sample_count
+            - validation_sample_count
+          properties:
+            strategy:
+              type: string
+              enum: [sequential]
+            split_ratio:
+              type: number
+              format: float
+              minimum: 0
+              exclusiveMinimum: true
+              maximum: 1
+              exclusiveMaximum: true
+            train_sample_count:
+              type: integer
+              minimum: 1
+            validation_sample_count:
+              type: integer
+              minimum: 1
+        seed:
+          type: integer
+          nullable: true
+        configuration:
+          type: object
+          additionalProperties: true
+        code_version:
+          type: string
+        processing_revision:
+          type: string
+          nullable: true
+          description: Revisión del código de procesamiento indicada por APP_VERSION.
+        environment:
+          type: string
 
     JobStatus:
       type: object
@@ -210,10 +430,12 @@ components:
           type: string
           format: date-time
           nullable: true
-PilotManifestLink:
+    PilotManifestLink:
       type: object
       required:
         - manifest_checksum
+        - storage_path
+        - sources
       properties:
         manifest_checksum:
           type: string
@@ -222,12 +444,32 @@ PilotManifestLink:
           description: Hash SHA-256 del manifiesto del dataset utilizado.
         storage_path:
           type: string
-          nullable: true
+          description: Ruta verificable o "No informado" cuando no está disponible.
         sources:
-          type: array
-          items:
-            type: string
+          oneOf:
+            - type: array
+              items:
+                $ref: "#/components/schemas/PilotReportSource"
+            - type: string
+              enum: ["No informado"]
           description: Fuentes o escenas que componen la versión del dataset.
+
+    PilotReportSource:
+      type: object
+      required:
+        - id
+        - name
+        - checksum
+      properties:
+        id:
+          type: string
+          minLength: 1
+        name:
+          type: string
+          minLength: 1
+        checksum:
+          type: string
+          pattern: "^[0-9a-fA-F]{64}$"
 
     PilotReportMethod:
       type: object
@@ -268,6 +510,7 @@ PilotManifestLink:
       type: object
       required:
         - prediction_value
+        - unit
         - predictions
         - metrics
         - train_sample_count
@@ -276,6 +519,10 @@ PilotManifestLink:
         prediction_value:
           type: number
           format: float
+        unit:
+          type: string
+          minLength: 1
+          example: ug/L
         predictions:
           type: array
           items:
@@ -293,29 +540,61 @@ PilotManifestLink:
     PilotReportProvenance:
       type: object
       required:
+        - dataset_id
         - dataset_version_id
+        - scene_id
+        - scene_identifier
+        - model_version_id
+        - execution_job_id
         - manifest
       properties:
         dataset_id:
           type: string
-          nullable: true
+          description: UUID o "No informado".
         dataset_version_id:
           type: string
+          format: uuid
           description: Versión del dataset utilizada en la corrida piloto.
+        scene_id:
+          type: string
+          description: UUID interno de escena o "No informado".
+        scene_identifier:
+          type: string
+          description: Identificador externo Sentinel-2 o "No informado".
         model_version_id:
           type: string
+          description: UUID de versión del modelo o "No informado".
+        execution_job_id:
+          type: string
+          description: UUID del trabajo científico vinculado.
+        processing_revision:
+          type: string
           nullable: true
+          description: Revisión del código de procesamiento indicada por APP_VERSION.
         manifest:
           $ref: "#/components/schemas/PilotManifestLink"
 
     PilotReport:
       type: object
       required:
+        - job_type
+        - status
+        - generated_at
         - method
         - results
         - limitations
         - provenance
       properties:
+        job_type:
+          type: string
+          enum: [training, estimation]
+        status:
+          type: string
+          enum: [completed, failed]
+        generated_at:
+          type: string
+          format: date-time
+          description: Fecha de generación del informe en UTC.
         method:
           $ref: "#/components/schemas/PilotReportMethod"
         results:
@@ -328,3 +607,74 @@ PilotManifestLink:
           description: Limitaciones metodológicas explícitas del resultado piloto.
         provenance:
           $ref: "#/components/schemas/PilotReportProvenance"
+
+    PilotReportSaveRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          nullable: true
+        report:
+          oneOf:
+            - $ref: "#/components/schemas/PilotReport"
+            - type: "null"
+          nullable: true
+
+    SavedPilotReport:
+      type: object
+      required:
+        - report_id
+        - job_id
+        - organization_id
+        - report
+        - created_at
+      properties:
+        report_id:
+          type: string
+          format: uuid
+        job_id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        dataset_version_id:
+          type: string
+          format: uuid
+          nullable: true
+        model_version_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          nullable: true
+        report:
+          $ref: "#/components/schemas/PilotReport"
+        created_by:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    PilotReportListResponse:
+      type: object
+      required:
+        - items
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SavedPilotReport"
+        total:
+          type: integer
+          minimum: 0

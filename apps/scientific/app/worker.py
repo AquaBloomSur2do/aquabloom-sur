@@ -124,6 +124,7 @@ def run_worker_loop(redis_client: Redis) -> None:
                 continue
 
             _queue_name, raw_payload = item
+            logger.info("Tarea retirada de la cola '%s'.", _queue_name)
             summary = process_raw_task(raw_payload)
             logger.info(
                 "Tarea completada | task_id=%s correlation_id=%s count=%d min=%.4f max=%.4f mean=%.4f",
