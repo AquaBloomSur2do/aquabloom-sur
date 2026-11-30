@@ -3,9 +3,11 @@ from uuid import UUID
 from fastapi import (
     APIRouter,
     BackgroundTasks,
+    Body,
     Depends,
     Header,
     HTTPException,
+    Query,
     Request,
     Response,
     status,
@@ -24,12 +26,19 @@ from apps.scientific.app.domains.execution.schemas_execution import (
     JobResponse,
     JobStatus,
     ModelArtifactAccess,
+    PilotReportListResponse,
+    PilotReportSaveRequest,
+    SavedPilotReport,
 )
 from apps.scientific.app.domains.execution.service_execution import (
     create_execution_job_service,
     get_job_status_service,
     get_model_artifact_access_service,
+    get_pilot_report_by_id_service,
+    get_pilot_report_by_job_service,
+    list_pilot_reports_service,
     process_scientific_job,
+    save_pilot_report_service,
 )
 
 router = APIRouter(prefix="/api/v1/executions", tags=["Executions"])
@@ -53,6 +62,60 @@ def _require_database():
             detail="Servicio de base de datos no disponible.",
         )
     return supabase
+
+
+@router.get(
+    "/pilot-reports",
+    response_model=PilotReportListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Listar informes piloto guardados de la organización",
+)
+def list_pilot_reports(
+    job_id: UUID | None = Query(default=None),  # noqa: B008
+    organization_id: UUID = Header(alias="X-Organization-ID"),  # noqa: B008
+    user: dict = Depends(require_authenticated_user),  # noqa: B008
+):
+    client = _require_database()
+    try:
+        user_id = UUID(str(user.get("sub")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario válido.",
+        ) from exc
+    return list_pilot_reports_service(
+        client,
+        user_id=user_id,
+        organization_id=organization_id,
+        job_id=job_id,
+    )
+
+
+@router.get(
+    "/pilot-reports/{report_id}",
+    response_model=SavedPilotReport,
+    status_code=status.HTTP_200_OK,
+    summary="Consultar un informe piloto guardado por identificador",
+)
+def get_pilot_report_by_id(
+    report_id: UUID,
+    organization_id: UUID = Header(alias="X-Organization-ID"),  # noqa: B008
+    user: dict = Depends(require_authenticated_user),  # noqa: B008
+):
+    client = _require_database()
+    try:
+        user_id = UUID(str(user.get("sub")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario válido.",
+        ) from exc
+    return get_pilot_report_by_id_service(
+        client,
+        report_id=report_id,
+        user_id=user_id,
+        organization_id=organization_id,
+    )
 
 
 @router.get(
@@ -101,6 +164,67 @@ def get_job_artifact_access(
         ) from exc
     response.headers["Cache-Control"] = "no-store"
     return get_model_artifact_access_service(client, job_id, user_id, organization_id)
+
+
+@router.post(
+    "/{job_id}/pilot-report",
+    response_model=SavedPilotReport,
+    status_code=status.HTTP_201_CREATED,
+    summary="Guardar o actualizar el informe piloto vinculado a un trabajo",
+)
+def save_pilot_report(
+    job_id: UUID,
+    response: Response,
+    payload: PilotReportSaveRequest | None = Body(default=None),  # noqa: B008
+    organization_id: UUID = Header(alias="X-Organization-ID"),  # noqa: B008
+    user: dict = Depends(require_authenticated_user),  # noqa: B008
+):
+    client = _require_database()
+    try:
+        user_id = UUID(str(user.get("sub")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario válido.",
+        ) from exc
+    saved_report, created = save_pilot_report_service(
+        client,
+        job_id=job_id,
+        payload=payload,
+        user_id=user_id,
+        organization_id=organization_id,
+    )
+    response.status_code = (
+        status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    )
+    return saved_report
+
+
+@router.get(
+    "/{job_id}/pilot-report",
+    response_model=SavedPilotReport,
+    status_code=status.HTTP_200_OK,
+    summary="Consultar el informe piloto guardado de un trabajo",
+)
+def get_pilot_report_by_job(
+    job_id: UUID,
+    organization_id: UUID = Header(alias="X-Organization-ID"),  # noqa: B008
+    user: dict = Depends(require_authenticated_user),  # noqa: B008
+):
+    client = _require_database()
+    try:
+        user_id = UUID(str(user.get("sub")))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token sin identificador de usuario válido.",
+        ) from exc
+    return get_pilot_report_by_job_service(
+        client,
+        job_id=job_id,
+        user_id=user_id,
+        organization_id=organization_id,
+    )
 
 
 @router.post(

@@ -1,18 +1,22 @@
 import asyncio
 import logging
 import os
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 from fastapi import BackgroundTasks, HTTPException, status
 from postgrest.exceptions import APIError
+from pydantic import ValidationError
 
 from apps.scientific.app.core.config import settings
 from apps.scientific.app.core.correlation import resolve_correlation_id
 from apps.scientific.app.core.database import supabase
 from apps.scientific.app.domains.execution.domain_execution import (
+    PROCESSING_REVISION_MISSING_LIMITATION,
     JobLimitExceededError,
+    PilotReportConflictError,
     build_completed_update_payload,
     build_failure_update_payload,
     build_job_accepted_response,
@@ -21,15 +25,18 @@ from apps.scientific.app.domains.execution.domain_execution import (
     build_pilot_report_results,
     build_running_update_payload,
     build_timeout_error_message,
+    build_training_limitations,
     calculate_baseline,
     execute_point_inference,
     format_exception_error_message,
     format_limit_exceeded_error_message,
     job_matches_request,
     parse_training_csv,
+    prepare_pilot_report_persistence_payload,
     resolve_job_timeout,
     split_training_validation,
     validate_and_normalize_inference_points,
+    validate_fixture_version_reference,
     verify_and_deserialize_model_artifact,
 )
 from apps.scientific.app.domains.execution.model_artifacts import (
@@ -38,21 +45,29 @@ from apps.scientific.app.domains.execution.model_artifacts import (
 )
 from apps.scientific.app.domains.execution.model_execution import (
     download_model_artifact_from_storage,
+    fetch_dataset_provenance,
     fetch_training_file,
+    find_pilot_report_by_id_in_db,
+    find_pilot_report_by_job_in_db,
     find_scientific_job_in_db,
     get_dataset_version_for_training,
     get_registered_model_artifact_ref,
     get_training_origin_for_estimation,
     has_active_organization_membership,
     insert_scientific_job_in_db,
+    list_pilot_reports_in_db,
     update_scientific_job_in_db,
+    upsert_pilot_report_in_db,
 )
 from apps.scientific.app.domains.execution.schemas_execution import (
+    DatasetProvenanceInfo,
     EstimationConfig,
     JobCreate,
+    PilotReportSaveRequest,
     ReproducibilityMetadata,
     TrainingConfig,
     TrainingPartitionMetadata,
+    normalize_processing_revision,
 )
 
 logger = logging.getLogger(__name__)
@@ -62,6 +77,40 @@ TRAINING_SPLIT_RATIO = 0.8
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+async def _resolve_and_validate_training_provenance(
+    version_id: str,
+    organization_id: UUID | str,
+    expected_dataset_id: Any,
+) -> dict[str, Any]:
+    raw_provenance = await asyncio.to_thread(
+        fetch_dataset_provenance, version_id, organization_id
+    )
+    if raw_provenance is None:
+        raise ValueError(
+            "Core no devolvió la procedencia de la versión del dataset."
+        )
+    try:
+        provenance_model = DatasetProvenanceInfo.model_validate(raw_provenance)
+    except ValidationError as exc:
+        raise ValueError(
+            "La procedencia recibida desde Core no cumple el contrato esperado."
+        ) from exc
+    if provenance_model.version_id != version_id or (
+        expected_dataset_id is not None
+        and provenance_model.dataset_id != str(expected_dataset_id)
+    ):
+        raise ValueError(
+            "La procedencia recibida no corresponde a la versión de dataset utilizada."
+        )
+    if provenance_model.pilot_fixture is not None:
+        validate_fixture_version_reference(
+            version_id,
+            provenance_model.pilot_fixture,
+            requested_version_number=provenance_model.version_number,
+        )
+    return provenance_model.model_dump(mode="json")
 
 
 def _parse_optional_uuid_str(value: Any) -> str | None:
@@ -301,6 +350,11 @@ async def run_scientific_algorithm(
         organization_id,
         requested_by,
     )
+    provenance = await _resolve_and_validate_training_provenance(
+        str(version_id),
+        organization_id,
+        config.get("dataset_id"),
+    )
     raw_data = parse_training_csv(file_bytes, checksum)
     train_data, val_data = split_training_validation(
         raw_data, split_ratio=TRAINING_SPLIT_RATIO
@@ -312,6 +366,7 @@ async def run_scientific_algorithm(
         dataset_version_id=str(version_id),
         model_version_id=str(model_version_id) if model_version_id else None,
     )
+    processing_revision = normalize_processing_revision(os.getenv("APP_VERSION"))
     result["reproducibility"] = ReproducibilityMetadata(
         dataset_version_id=str(version_id),
         partition=TrainingPartitionMetadata(
@@ -328,16 +383,36 @@ async def run_scientific_algorithm(
             "split_strategy": "sequential",
             "split_ratio": TRAINING_SPLIT_RATIO,
         },
-        code_version=os.getenv("APP_VERSION") or "dev",
+        code_version=processing_revision or "dev",
+        processing_revision=processing_revision,
         environment=settings.environment,
     ).model_dump(mode="json")
-    dataset_id_value = config.get("dataset_id")
-    raw_sources = config.get("sources")
-    sources_list = (
-        [str(item) for item in raw_sources if item is not None]
-        if isinstance(raw_sources, list)
-        else []
+    result["provenance"] = provenance
+    limitations = build_training_limitations(
+        provenance,
+        train_sample_count=result["baseline"]["train_sample_count"],
+        validation_sample_count=result["baseline"]["validation_sample_count"],
     )
+    if (
+        processing_revision is None
+        and PROCESSING_REVISION_MISSING_LIMITATION not in limitations
+    ):
+        limitations.append(PROCESSING_REVISION_MISSING_LIMITATION)
+    result["limitations"] = limitations
+    dataset_id_value = provenance.get("dataset_id") or config.get("dataset_id")
+    raw_unit = config.get("unit") or result.get("unit") or "ug/L"
+    report_unit = (
+        raw_unit.strip() if isinstance(raw_unit, str) and raw_unit.strip() else "ug/L"
+    )
+    sources_list = [
+        {
+            "id": str(src["id"]),
+            "name": str(src.get("source_name") or "No informado"),
+            "checksum": str(src["checksum"]),
+        }
+        for src in provenance.get("sources") or []
+        if isinstance(src, dict) and src.get("id") and src.get("checksum")
+    ]
     result["pilot_report"] = build_pilot_report(
         method=build_pilot_report_method(
             model=result["model"],
@@ -356,13 +431,17 @@ async def run_scientific_algorithm(
             rmse=result["metrics"]["rmse"],
             train_sample_count=result["baseline"]["train_sample_count"],
             validation_sample_count=result["baseline"]["validation_sample_count"],
+            unit=report_unit,
         ),
-        limitations=list(result.get("warnings") or []),
+        limitations=list(result["limitations"]),
         dataset_id=str(dataset_id_value) if dataset_id_value is not None else None,
         dataset_version_id=str(version_id),
+        requested_version_number=provenance.get("version_number"),
         model_version_id=str(model_version_id) if model_version_id else None,
-        manifest_checksum=checksum,
+        processing_revision=processing_revision,
+        manifest_checksum=str(provenance["manifest_checksum"]),
         sources=sources_list,
+        pilot_fixture=provenance.get("pilot_fixture"),
     )
     return result
 
@@ -413,6 +492,8 @@ async def process_scientific_job(
 
     correlation_id = resolve_correlation_id(correlation_id)
     log_context = {"correlation_id": correlation_id, "job_id": job_id}
+    started_at = time.perf_counter()
+    final_status = "failed"
     logger.info(
         "Ejecución científica iniciada | correlation_id=%s",
         correlation_id,
@@ -469,11 +550,7 @@ async def process_scientific_job(
             job_id,
             completed_payload,
         )
-        logger.info(
-            "Ejecución científica completada | correlation_id=%s",
-            correlation_id,
-            extra=log_context,
-        )
+        final_status = "completed"
 
     except TimeoutError:
         logger.warning(
@@ -529,6 +606,25 @@ async def process_scientific_job(
             format_exception_error_message(exc),
             correlation_id,
         )
+    finally:
+        duration_ms = max(
+            0.0,
+            round((time.perf_counter() - started_at) * 1000, 3),
+        )
+        execution_context = {
+            **log_context,
+            "status": final_status,
+            "duration_ms": duration_ms,
+        }
+        log_method = logger.info if final_status == "completed" else logger.warning
+        log_method(
+            "Ejecución científica finalizada | job_id=%s | status=%s | duration_ms=%.3f | correlation_id=%s",
+            job_id,
+            final_status,
+            duration_ms,
+            correlation_id,
+            extra=execution_context,
+        )
 
 
 def validate_job_organization_service(user_id: UUID, organization_id: UUID) -> None:
@@ -555,8 +651,8 @@ def get_job_status_service(
     if "id" in response_job:
         response_job["job_id"] = response_job.pop("id")
     result = response_job.get("result")
-    if isinstance(result, dict):
-        response_job["traceability_evidence"] = result.get("traceability_evidence")
+    if isinstance(result, dict) and "traceability_evidence" in result:
+        response_job["traceability_evidence"] = result["traceability_evidence"]
     return response_job
 
 def get_model_artifact_access_service(
@@ -711,3 +807,143 @@ def create_execution_job_service(
         extra={**log_context, "job_id": str(inserted_job["id"])},
     )
     return build_job_accepted_response(inserted_job)
+
+
+def _serialize_saved_pilot_report(row: dict[str, Any]) -> dict[str, Any]:
+    serialized = dict(row)
+    if "report_id" in serialized and "id" not in serialized:
+        serialized["id"] = serialized["report_id"]
+    return serialized
+
+
+def save_pilot_report_service(
+    client,
+    *,
+    job_id: UUID,
+    payload: PilotReportSaveRequest | None,
+    user_id: UUID,
+    organization_id: UUID,
+) -> tuple[dict[str, Any], bool]:
+    """Guarda o actualiza un informe piloto vinculado a una ejecución científica (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    job = find_scientific_job_in_db(
+        client,
+        job_id=str(job_id),
+        organization_id=organization_id,
+    )
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró el trabajo.",
+        )
+
+    try:
+        db_payload = prepare_pilot_report_persistence_payload(
+            job=job,
+            organization_id=str(organization_id),
+            created_by=str(user_id),
+            requested_report=payload.report if payload is not None else None,
+            requested_title=payload.title if payload is not None else None,
+        )
+    except PilotReportConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Informe piloto inválido: {exc}",
+        ) from exc
+
+    try:
+        saved_row, created = upsert_pilot_report_in_db(
+            client,
+            organization_id=organization_id,
+            job_id=job_id,
+            db_payload=db_payload,
+            updated_at_iso=_utc_now_iso(),
+        )
+    except APIError as exc:
+        if getattr(exc, "code", None) == "23505":
+            existing = find_pilot_report_by_job_in_db(
+                client,
+                organization_id=organization_id,
+                job_id=job_id,
+            )
+            if existing is not None:
+                return _serialize_saved_pilot_report(existing), False
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="No se pudo guardar el informe piloto.",
+        ) from exc
+
+    if not saved_row:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo guardar el informe piloto.",
+        )
+
+    return _serialize_saved_pilot_report(saved_row), created
+
+
+def get_pilot_report_by_job_service(
+    client,
+    *,
+    job_id: UUID,
+    user_id: UUID,
+    organization_id: UUID,
+) -> dict[str, Any]:
+    """Recupera el informe piloto persistido asociado a un trabajo científico (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    report_row = find_pilot_report_by_job_in_db(
+        client,
+        organization_id=organization_id,
+        job_id=job_id,
+    )
+    if report_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró el informe piloto para el trabajo indicado.",
+        )
+    return _serialize_saved_pilot_report(report_row)
+
+
+def get_pilot_report_by_id_service(
+    client,
+    *,
+    report_id: UUID,
+    user_id: UUID,
+    organization_id: UUID,
+) -> dict[str, Any]:
+    """Recupera un informe piloto persistido por su identificador UUID (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    report_row = find_pilot_report_by_id_in_db(
+        client,
+        organization_id=organization_id,
+        report_id=report_id,
+    )
+    if report_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró el informe piloto.",
+        )
+    return _serialize_saved_pilot_report(report_row)
+
+
+def list_pilot_reports_service(
+    client,
+    *,
+    user_id: UUID,
+    organization_id: UUID,
+    job_id: UUID | None = None,
+) -> dict[str, Any]:
+    """Lista informes piloto persistidos dentro de la organización activa (S3-59)."""
+    validate_job_organization_service(user_id, organization_id)
+    rows = list_pilot_reports_in_db(
+        client,
+        organization_id=organization_id,
+        job_id=job_id,
+    )
+    items = [_serialize_saved_pilot_report(row) for row in rows]
+    return {"items": items, "total": len(items)}
