@@ -82,6 +82,24 @@ Cada versión se consulta individualmente con
 miembro activo de la organización propietaria puede consultar sus datos de
 atribución y estado, sin alterar las versiones anteriores.
 
+## Crear y consultar una versión con atribución (S3-12)
+
+`POST /api/v1/library/versions` recibe `resource_id` y un objeto `attribution`
+que requiere `author`, `license`, `version` y `source`. La clave `license` es
+obligatoria, aunque su valor puede ser `null` para registrar explícitamente
+que no se declaró una licencia; `source.name` no puede faltar ni estar vacío.
+Un autor con `status: "unknown"` debe tener `name` y `orcid` nulos.
+
+La operación requiere un JWT cuyo `sub` sea un UUID y una membresía activa
+`author` u `org_admin` en la organización propietaria del recurso. Un recurso
+inexistente o perteneciente a otra organización devuelve `404`, y un miembro
+sin rol de creación recibe `403`. La versión se persiste en
+`library.resource_versions` con estado `draft` y `created_by` derivado del JWT.
+La respuesta conserva todos los datos de atribución. `GET
+/api/v1/library/versions/{version_id}` devuelve esa misma atribución; usuarios
+sin acceso a borradores ajenos reciben `404`, mientras las versiones
+publicadas de recursos públicos son consultables.
+
 ## Listado autorizado de recursos (S3-32)
 
 `GET /api/v1/library/resources` requiere un JWT y una membresía activa indicada
