@@ -56,6 +56,17 @@ export interface LibraryReviewDecisionInput {
   reason: string;
 }
 
+export interface LibraryVersionReviewResponse {
+  review_id: string;
+  version_id: string;
+  reviewer_id: string;
+  decision: LibraryReviewDecision;
+  reason: string;
+  previous_status: 'submitted';
+  resulting_status: 'approved' | 'draft';
+  reviewed_at: string;
+}
+
 export interface LibraryResource {
   id: string;
   owner_organization_id: string;
@@ -160,14 +171,6 @@ export async function listLibraryResources(
   if (!organizationId) {
     throw new Error('No se pudo determinar la organización activa.');
   }
-  return organizationId;
-}
-
-export async function listLibraryResources(
-  signal?: AbortSignal
-): Promise<LibraryResource[]> {
-  const organizationId = await requireActiveOrganizationId(signal);
-
   const resources = await apiClient.get<LibraryResource[]>('library/resources', {
     signal,
     headers: { 'X-Organization-ID': organizationId },
@@ -184,7 +187,10 @@ export async function listLibraryResourceVersions(
   resourceId: string,
   signal?: AbortSignal
 ): Promise<LibraryVersion[]> {
-  const organizationId = await requireActiveOrganizationId(signal);
+  const organizationId = await getActiveOrganizationId(signal);
+  if (!organizationId) {
+    throw new Error('No se pudo determinar la organización activa.');
+  }
   return apiClient.get<LibraryVersion[]>(
     `library/resources/${encodeURIComponent(resourceId)}/versions`,
     {
@@ -194,27 +200,28 @@ export async function listLibraryResourceVersions(
   );
 }
 
+export async function reviewLibraryVersion(
+  versionId: string,
+  input: LibraryReviewDecisionInput,
+  signal?: AbortSignal
+): Promise<LibraryVersionReviewResponse> {
+  const trimmedReason = input.reason.trim();
+  if (trimmedReason === '') {
+    throw new Error('Debes indicar un motivo para registrar la decisión.');
+  }
+  return apiClient.post<LibraryVersionReviewResponse>(
+    `library/versions/${encodeURIComponent(versionId)}/reviews`,
+    { decision: input.decision, reason: trimmedReason },
+    { signal }
+  );
+}
+
 export async function getLibraryResource(
   resourceId: string,
   signal?: AbortSignal
 ): Promise<LibraryResource | null> {
   const resources = await listLibraryResources({ signal });
   return resources.find((resource) => resource.id === resourceId) ?? null;
-}
-
-export async function submitLibraryVersionForReview(
-  versionId: string,
-  signal?: AbortSignal
-): Promise<LibraryReviewRequest> {
-  const organizationId = await getActiveOrganizationId(signal);
-  if (!organizationId) {
-    throw new Error('No se pudo determinar la organización activa.');
-  }
-  return apiClient.post<LibraryReviewRequest>(
-    `library/versions/${encodeURIComponent(versionId)}/review-requests`,
-    undefined,
-    { signal, headers: { 'X-Organization-ID': organizationId } }
-  );
 }
 
 export async function decideLibraryReviewRequest(

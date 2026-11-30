@@ -1,14 +1,16 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   decideLibraryReviewRequest,
   fetchActiveLibraryLakes,
   getLibraryResource,
+  listLibraryResourceVersions,
   listLibraryResources,
-  submitLibraryVersionForReview,
+  reviewLibraryVersion,
   type LibraryResource,
+  type LibraryVersion,
 } from '../services/library';
 import { LibraryPage, LibraryResourceDetail } from './Library';
 
@@ -16,9 +18,21 @@ vi.mock('../services/library', () => ({
   decideLibraryReviewRequest: vi.fn(),
   fetchActiveLibraryLakes: vi.fn(),
   getLibraryResource: vi.fn(),
+  listLibraryResourceVersions: vi.fn(),
   listLibraryResources: vi.fn(),
-  submitLibraryVersionForReview: vi.fn(),
+  reviewLibraryVersion: vi.fn(),
 }));
+
+const currentVersion: LibraryVersion = {
+  id: 'version-1',
+  resource_id: 'resource-1',
+  version: '1.0.0',
+  status: 'published',
+  author: { status: 'known', name: 'Equipo científico' },
+  license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
+  source: { name: 'Repositorio científico', url: 'https://example.org/source' },
+  created_at: '2026-11-29T00:00:00Z',
+};
 
 const villarricaResource: LibraryResource = {
   id: 'resource-1',
@@ -28,16 +42,7 @@ const villarricaResource: LibraryResource = {
   lake_id: 'lake-1',
   visibility: 'public',
   created_at: '2026-11-29T00:00:00Z',
-  version: {
-    id: 'version-1',
-    resource_id: 'resource-1',
-    version: '1.0.0',
-    status: 'published',
-    author: { status: 'known', name: 'Equipo científico' },
-    license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
-    source: { name: 'Repositorio científico', url: 'https://example.org/source' },
-    created_at: '2026-11-29T00:00:00Z',
-  },
+  version: currentVersion,
 };
 
 const llanquihueResource: LibraryResource = {
@@ -55,6 +60,7 @@ const llanquihueResource: LibraryResource = {
     status: 'published',
     author: { status: 'unknown', name: null },
     license: null,
+    source: { name: 'Fuente no declarada', url: null },
     created_at: '2026-11-29T00:00:00Z',
   },
 };
@@ -75,11 +81,12 @@ function renderLibraryApp(initialEntry = '/library') {
 
 describe('Library pages', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.mocked(fetchActiveLibraryLakes).mockResolvedValue([
       { id: 'lake-1', name: 'Lago Villarrica' },
       { id: 'lake-2', name: 'Lago Llanquihue' },
     ]);
+    vi.mocked(listLibraryResourceVersions).mockResolvedValue([]);
   });
 
   afterEach(cleanup);
@@ -169,96 +176,67 @@ describe('Library pages', () => {
     ).toBeInTheDocument();
   });
 
-  it('permite enviar una versión borrador a revisión y registrar decisión', async () => {
-    const draftResource: LibraryResource = {
-      ...villarricaResource,
-      version: {
-        id: 'version-1',
-        resource_id: 'resource-1',
-        version: '1.0.0',
-        status: 'draft',
-        author: { status: 'known', name: 'Equipo científico' },
-        license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
-        created_at: '2026-11-29T00:00:00Z',
-        review_request: null,
-      },
+  it('permite registrar una decisión para una versión enviada a revisión', async () => {
+    const submittedVersion: LibraryVersion = {
+      ...currentVersion,
+      status: 'submitted',
     };
     const submittedResource: LibraryResource = {
-      ...draftResource,
-      version: {
-        id: 'version-1',
-        resource_id: 'resource-1',
-        version: '1.0.0',
-        status: 'submitted',
-        author: { status: 'known', name: 'Equipo científico' },
-        license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
-        created_at: '2026-11-29T00:00:00Z',
-        review_request: {
-          id: 'rev-1',
-          resource_version_id: 'version-1',
-          organization_id: 'org-1',
-          author_id: 'user-1',
-          status: 'submitted',
-          decision: null,
-          reason: null,
-          submitted_at: '2026-11-29T01:00:00Z',
-          decided_by: null,
-          decided_at: null,
-        },
-      },
+      ...villarricaResource,
+      version: submittedVersion,
     };
 
-    vi.mocked(getLibraryResource)
-      .mockResolvedValueOnce(draftResource)
-      .mockResolvedValueOnce(submittedResource);
-    vi.mocked(submitLibraryVersionForReview).mockResolvedValueOnce({
-      id: 'rev-1',
-      resource_version_id: 'version-1',
-      organization_id: 'org-1',
-      author_id: 'user-1',
-      status: 'submitted',
-      decision: null,
-      reason: null,
-      submitted_at: '2026-11-29T01:00:00Z',
-      decided_by: null,
-      decided_at: null,
-    });
-    vi.mocked(decideLibraryReviewRequest).mockResolvedValueOnce({
-      id: 'rev-1',
-      resource_version_id: 'version-1',
-      organization_id: 'org-1',
-      author_id: 'user-1',
-      status: 'approved',
+    vi.mocked(getLibraryResource).mockResolvedValue(submittedResource);
+    vi.mocked(listLibraryResourceVersions).mockResolvedValue([submittedVersion]);
+    vi.mocked(reviewLibraryVersion).mockResolvedValue({
+      review_id: 'review-1',
+      version_id: 'version-1',
+      reviewer_id: 'reviewer-1',
       decision: 'approved',
       reason: 'Aprobado tras revisión técnica',
-      submitted_at: '2026-11-29T01:00:00Z',
-      decided_by: 'reviewer-1',
-      decided_at: '2026-11-29T02:00:00Z',
+      previous_status: 'submitted',
+      resulting_status: 'approved',
+      reviewed_at: '2026-11-29T02:00:00Z',
     });
 
     renderLibraryApp('/library/resource-1');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Enviar versión a revisión' }));
-    expect(submitLibraryVersionForReview).toHaveBeenCalledWith('version-1');
-
-    fireEvent.change(await screen.findByLabelText('Motivo de la decisión'), {
+    fireEvent.change(await screen.findByLabelText('Decisión de revisión'), {
+      target: { value: 'approved' },
+    });
+    fireEvent.change(screen.getByLabelText('Motivo de la decisión'), {
       target: { value: 'Aprobado tras revisión técnica' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
 
-    expect(decideLibraryReviewRequest).toHaveBeenCalledWith('rev-1', {
+    await waitFor(() => expect(reviewLibraryVersion).toHaveBeenCalledWith('version-1', {
       decision: 'approved',
       reason: 'Aprobado tras revisión técnica',
-    });
+    }));
+    expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
   });
 
   it('muestra los datos de la versión y permite seleccionar otra', async () => {
-    mockGetLibraryResource.mockResolvedValue(resource);
+    const previousVersion: LibraryVersion = {
+      id: 'version-0',
+      resource_id: 'resource-1',
+      version: '0.9.0',
+      status: 'approved',
+      author: { status: 'known', name: 'Equipo anterior' },
+      license: { spdx_id: 'CC-BY-4.0', url: null },
+      source: { name: 'Fuente anterior', url: null },
+      created_at: '2026-11-28T00:00:00Z',
+    };
+    vi.mocked(getLibraryResource).mockResolvedValue(villarricaResource);
+    vi.mocked(listLibraryResourceVersions).mockResolvedValue([
+      currentVersion,
+      previousVersion,
+    ]);
 
-    renderAt('/library/resource-1', <LibraryResourceDetail />);
+    renderLibraryApp('/library/resource-1');
 
-    expect(await screen.findByText('1.0.0')).toBeInTheDocument();
-    expect(screen.getByText('published')).toBeInTheDocument();
+    expect(await screen.findAllByText('1.0.0')).toHaveLength(2);
+    expect(await screen.findAllByText('Publicada')).not.toHaveLength(0);
     expect(screen.getByText('Público')).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -274,8 +252,8 @@ describe('Library pages', () => {
       target: { value: 'version-0' },
     });
 
-    expect(screen.getByText('0.9.0')).toBeInTheDocument();
-    expect(screen.getByText('approved')).toBeInTheDocument();
+    expect(screen.getAllByText('0.9.0')).toHaveLength(2);
+    expect(await screen.findAllByText('Aprobada')).not.toHaveLength(0);
     expect(screen.getByText('Equipo anterior')).toBeInTheDocument();
     expect(screen.getByText('Fuente anterior')).toBeInTheDocument();
   });

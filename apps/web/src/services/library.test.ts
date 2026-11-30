@@ -5,7 +5,7 @@ import {
   decideLibraryReviewRequest,
   getLibraryResource,
   listLibraryResources,
-  submitLibraryVersionForReview,
+  reviewLibraryVersion,
 } from './library';
 
 vi.mock('./apiClient', () => ({
@@ -55,23 +55,22 @@ describe('library service', () => {
     await expect(getLibraryResource('hidden')).resolves.toBeNull();
   });
 
-  it('envía una versión a revisión con la organización activa', async () => {
-    const reviewRequest = { id: 'review-1' };
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
-    vi.mocked(apiClient.post).mockResolvedValue(reviewRequest);
+  it('registra una decisión de revisión con el contrato actual de la API', async () => {
+    const reviewResponse = { review_id: 'review-1' };
+    vi.mocked(apiClient.post).mockResolvedValue(reviewResponse);
 
-    await expect(submitLibraryVersionForReview('version-1')).resolves.toBe(
-      reviewRequest
-    );
-
+    await expect(
+      reviewLibraryVersion('version-1', {
+        decision: 'approved',
+        reason: '  Revisión completa.  ',
+      })
+    ).resolves.toBe(reviewResponse);
     expect(apiClient.post).toHaveBeenCalledWith(
-      'library/versions/version-1/review-requests',
-      undefined,
-      {
-        headers: { 'X-Organization-ID': 'org-1' },
-        signal: undefined,
-      }
+      'library/versions/version-1/reviews',
+      { decision: 'approved', reason: 'Revisión completa.' },
+      { signal: undefined }
     );
+    expect(getActiveOrganizationId).not.toHaveBeenCalled();
   });
 
   it('registra una decisión con el motivo normalizado', async () => {
