@@ -20,6 +20,10 @@ import {
   buildPilotReportMarkdown,
 } from '../services/pilotReportMarkdown';
 import {
+  buildPilotReferenceIndexFromJob,
+  downloadPilotReferenceIndex,
+} from '../services/pilotReferenceIndex';
+import {
   formatCount,
   formatScientificMeasurement,
   resolvePrecision,
@@ -797,6 +801,12 @@ export function ScientificJobDetail({
     document.body.removeChild(anchor);
   };
 
+  const handleDownloadPilotReferenceIndex = (format: 'json' | 'markdown') => {
+    if (!job) return;
+    const referenceIndex = buildPilotReferenceIndexFromJob(job, savedPilotReport);
+    downloadPilotReferenceIndex(referenceIndex, format);
+  };
+
   return (
     <div className="content-container">
       <header className="page-head">
@@ -1100,19 +1110,42 @@ export function ScientificJobDetail({
             <section className="card">
               <div className="card-head">
                 <h2>Informe piloto</h2>
-                {resolvedPilotReportId ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                  }}
+                >
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    onClick={() => setReportPanelOpen((prev) => !prev)}
+                    onClick={() => handleDownloadPilotReferenceIndex('json')}
                   >
-                    {reportPanelOpen
-                      ? 'Ocultar informe piloto'
-                      : 'Abrir informe piloto'}
+                    Descargar índice (.json)
                   </button>
-                ) : (
-                  <span className="card-note">No informado</span>
-                )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => handleDownloadPilotReferenceIndex('markdown')}
+                  >
+                    Descargar índice (.md)
+                  </button>
+                  {resolvedPilotReportId ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setReportPanelOpen((prev) => !prev)}
+                    >
+                      {reportPanelOpen
+                        ? 'Ocultar informe piloto'
+                        : 'Abrir informe piloto'}
+                    </button>
+                  ) : (
+                    <span className="card-note">No informado</span>
+                  )}
+                </div>
               </div>
               <div className="card-body grid">
                 <div className="detail">
