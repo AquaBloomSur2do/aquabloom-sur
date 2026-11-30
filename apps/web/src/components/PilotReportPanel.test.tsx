@@ -195,3 +195,105 @@ describe('PilotReportPanel', () => {
     );
   });
 });
+
+describe('PilotReportPanel — descarga de índice de referencias (S3-84)', () => {
+  const originalCreateObjectUrlDescriptor = Object.getOwnPropertyDescriptor(
+    URL,
+    'createObjectURL',
+  );
+  const originalRevokeObjectUrlDescriptor = Object.getOwnPropertyDescriptor(
+    URL,
+    'revokeObjectURL',
+  );
+
+  afterEach(() => {
+    if (originalCreateObjectUrlDescriptor) {
+      Object.defineProperty(
+        URL,
+        'createObjectURL',
+        originalCreateObjectUrlDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(URL, 'createObjectURL');
+    }
+
+    if (originalRevokeObjectUrlDescriptor) {
+      Object.defineProperty(
+        URL,
+        'revokeObjectURL',
+        originalRevokeObjectUrlDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(URL, 'revokeObjectURL');
+    }
+
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('permite descargar el índice de referencias en JSON y Markdown desde el informe piloto', async () => {
+    vi.useFakeTimers();
+
+    const capturedBlobs: Blob[] = [];
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn((blob: Blob) => {
+        capturedBlobs.push(blob);
+        return `blob:http://localhost/panel-${capturedBlobs.length}`;
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: vi.fn(),
+      configurable: true,
+    });
+
+    const originalCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((
+      tagName: string,
+    ) => {
+      const element = originalCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        element.click = vi.fn();
+      }
+      return element;
+    }) as typeof document.createElement);
+
+    const report = buildSavedReport();
+    render(
+      <PilotReportPanel
+        report={report}
+        loading={false}
+        error={null}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Descargar índice (.json)' }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Descargar índice (.md)' }),
+    );
+
+    expect(capturedBlobs).toHaveLength(2);
+    const jsonPayload = JSON.parse(await capturedBlobs[0].text());
+    expect(jsonPayload.sections.report[0]).toMatchObject({
+      id: '44444444-4444-4444-8444-444444444444',
+      version: '0.3.0',
+      link: '/scientific/jobs/11111111-1111-4111-8111-111111111111',
+      status: 'present',
+    });
+    expect(jsonPayload.sections.dataset_manifest[0]).toMatchObject({
+      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      status: 'missing',
+      missingFields: ['link'],
+    });
+
+    const markdownPayload = await capturedBlobs[1].text();
+    expect(markdownPayload).toContain('# Índice de Referencias — Piloto Lago Panguipulli');
+    expect(markdownPayload).toContain('44444444-4444-4444-8444-444444444444');
+    expect(markdownPayload).toContain('Sin enlace (referencia ausente)');
+
+    vi.runAllTimers();
+  });
+});

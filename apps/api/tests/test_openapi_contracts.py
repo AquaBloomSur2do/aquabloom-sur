@@ -117,6 +117,11 @@ def validate_against_schema(
     if "$ref" in schema:
         schema = _resolve_ref(openapi_doc, schema["$ref"])
 
+    # OpenAPI 3.0.3: `nullable: true` admite null también en esquemas compuestos
+    # (allOf/anyOf/oneOf), por lo que se evalúa antes que ellos.
+    if value is None and schema.get("nullable"):
+        return
+
     if "allOf" in schema:
         for subschema in schema["allOf"]:
             validate_against_schema(value, subschema, openapi_doc, path)
@@ -134,9 +139,6 @@ def validate_against_schema(
             raise AssertionError(
                 f"{path}: el valor {value!r} no cumplió {composite_key}: {errors}"
             )
-
-    if value is None and schema.get("nullable"):
-        return
 
     expected_type = schema.get("type")
     if isinstance(expected_type, list):

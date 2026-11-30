@@ -141,6 +141,10 @@ describe('S3-93 recorrido final con cuentas de prueba', () => {
       if (path === 'library/resources') {
         return [orgAResource];
       }
+      // El detalle consulta las versiones del recurso además del listado.
+      if (path === 'library/resources/resource-org-a/versions') {
+        return [orgAResource.version];
+      }
       return catalogResponse;
     });
 
@@ -172,6 +176,7 @@ describe('S3-93 recorrido final con cuentas de prueba', () => {
       name: 'Informe privado Piloto Villarrica',
     });
     expect(resourceLink).toHaveAttribute('href', '/library/resource-org-a');
+    // LibraryPage envía un AbortSignal real; se verifica el encabezado de organización.
     expect(mockGet).toHaveBeenCalledWith(
       'library/resources',
       expect.objectContaining({

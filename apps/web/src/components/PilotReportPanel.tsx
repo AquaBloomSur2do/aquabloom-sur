@@ -3,6 +3,10 @@ import {
   formatPilotReference,
 } from '../services/pilotReports';
 import type { SavedPilotReport } from '../services/pilotReports';
+import {
+  buildPilotReferenceIndexFromSavedReport,
+  downloadPilotReferenceIndex,
+} from '../services/pilotReferenceIndex';
 
 export interface PilotReportPanelProps {
   report: SavedPilotReport | null;
@@ -34,6 +38,12 @@ export function PilotReportPanel({
   onRetry,
   onClose,
 }: PilotReportPanelProps) {
+  const handleDownloadReferenceIndex = (format: 'json' | 'markdown') => {
+    if (!report) return;
+    const referenceIndex = buildPilotReferenceIndexFromSavedReport(report);
+    downloadPilotReferenceIndex(referenceIndex, format);
+  };
+
   return (
     <section
       className="card detail-full"
@@ -51,15 +61,42 @@ export function PilotReportPanel({
             </p>
           )}
         </div>
-        {onClose && (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onClose}
-          >
-            Cerrar informe
-          </button>
-        )}
+        <div
+          style={{
+            display: 'flex',
+            gap: '0.5rem',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+          }}
+        >
+          {report && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleDownloadReferenceIndex('json')}
+              >
+                Descargar índice (.json)
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleDownloadReferenceIndex('markdown')}
+              >
+                Descargar índice (.md)
+              </button>
+            </>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onClose}
+            >
+              Cerrar informe
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="card-body grid">

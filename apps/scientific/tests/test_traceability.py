@@ -124,6 +124,35 @@ def estimation_job_row(result=None):
     }
 
 
+
+def test_job_status_exposes_validated_traceability_evidence(monkeypatch):
+    """S3-86: el servicio expone la evidencia validada sin consultar a Core.
+
+    La membresía se resuelve con un doble en memoria: ninguna llamada real a
+    CORE_API_URL (localhost:8000), así la prueba es determinista (RNF-24).
+    """
+    from apps.scientific.app.domains.execution.schemas_execution import JobStatus
+
+    monkeypatch.setattr(
+        service_execution,
+        "has_active_organization_membership",
+        lambda _user_id, _organization_id: True,
+    )
+    row = estimation_job_row(
+        {"accuracy": 0.98, "traceability_evidence": EVIDENCE}
+    )
+
+    status_payload = service_execution.get_job_status_service(
+        FakeDatabase(row), UUID(JOB_ID), UUID(USER_ID), UUID(ORGANIZATION_ID)
+    )
+    response = JobStatus.model_validate(status_payload)
+
+    assert response.traceability_evidence == TraceabilityEvidence.model_validate(
+        EVIDENCE
+    )
+    assert "job_id" not in row
+    assert "traceability_evidence" not in row
+
 @pytest.fixture
 def execution_api_client(monkeypatch):
     database = FakeDatabase(estimation_job_row())
