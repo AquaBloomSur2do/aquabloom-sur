@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../services/apiClient';
 import {
+  fetchActiveLibraryLakes,
   getLibraryResource,
   listLibraryResources,
+  type LibraryLakeOption,
   type LibraryResource,
 } from '../services/library';
 import { PageState } from '../components/PageState';
@@ -72,27 +74,75 @@ function ResourceFacts({ resource }: { resource: LibraryResource }) {
 }
 
 export function LibraryPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedLakeId = searchParams.get('lake_id') ?? '';
+  const searchSuffix = selectedLakeId
+    ? `?lake_id=${encodeURIComponent(selectedLakeId)}`
+    : '';
+
+  const [lakes, setLakes] = useState<LibraryLakeOption[]>([]);
+  const [lakesError, setLakesError] = useState<string | null>(null);
   const [resources, setResources] = useState<LibraryResource[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  useEffect(() => {
+    let active = true;
+    fetchActiveLibraryLakes()
+      .then((activeLakes) => {
+        if (active) {
+          setLakesError(null);
+          setLakes(activeLakes);
+        }
+      })
+      .catch((loadError) => {
+        if (active) {
+          setLakesError(getErrorMessage(loadError));
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const loadResources = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      setResources(await listLibraryResources());
+      setResources(
+        await listLibraryResources({
+          lakeId: selectedLakeId || undefined,
+        })
+      );
     } catch (loadError) {
       setError(loadError);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [selectedLakeId]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadResources();
   }, [loadResources, reloadKey]);
+
+  const handleLakeChange = (nextLakeId: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextLakeId) {
+      nextParams.set('lake_id', nextLakeId);
+    } else {
+      nextParams.delete('lake_id');
+    }
+    setSearchParams(nextParams);
+  };
+
+  const handleClearFilter = () => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('lake_id');
+    setSearchParams(nextParams);
+  };
 
   const isForbidden = error instanceof ApiError && error.status === 403;
 
@@ -107,6 +157,36 @@ export function LibraryPage() {
           </p>
         </div>
       </header>
+
+      <section className="library-filters" aria-label="Filtros de biblioteca">
+        <label htmlFor="library-lake-filter">Filtrar por lago</label>
+        <select
+          id="library-lake-filter"
+          value={selectedLakeId}
+          onChange={(event) => handleLakeChange(event.target.value)}
+        >
+          <option value="">Todos los lagos</option>
+          {lakes.map((lake) => (
+            <option key={lake.id} value={lake.id}>
+              {lake.name}
+            </option>
+          ))}
+        </select>
+        {selectedLakeId && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleClearFilter}
+          >
+            Limpiar filtro
+          </button>
+        )}
+        {lakesError && (
+          <p className="field-error" role="alert">
+            {lakesError}
+          </p>
+        )}
+      </section>
 
       {isLoading ? (
         <PageState variant="loading" message="Cargando recursos..." />
@@ -125,7 +205,11 @@ export function LibraryPage() {
         <PageState
           variant="empty"
           title="Biblioteca vacía"
-          message="No hay recursos visibles para mostrar."
+          message={
+            selectedLakeId
+              ? 'No hay recursos visibles para el lago seleccionado.'
+              : 'No hay recursos visibles para mostrar.'
+          }
         />
       ) : (
         <section className="library-grid" aria-label="Recursos de biblioteca">
@@ -136,7 +220,7 @@ export function LibraryPage() {
                 <h2>
                   <Link
                     className="library-card__title"
-                    to={`/library/${resource.id}`}
+                    to={`/library/${resource.id}${searchSuffix}`}
                   >
                     {resource.title}
                   </Link>
@@ -159,6 +243,7 @@ export function LibraryPage() {
 
 export function LibraryResourceDetail() {
   const { resourceId = '' } = useParams();
+  const location = useLocation();
   const [resource, setResource] = useState<LibraryResource | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -198,14 +283,18 @@ export function LibraryResourceDetail() {
               : getErrorMessage(error)
           }
           onRetry={() => setReloadKey((key) => key + 1)}
-          action={<Link to="/library">Volver a la biblioteca</Link>}
+          action={
+            <Link to={`/library${location.search}`}>Volver a la biblioteca</Link>
+          }
         />
       ) : resource === null ? (
         <PageState
           variant="empty"
           title="Recurso no disponible"
           message="El recurso no existe o no está visible para tu organización."
-          action={<Link to="/library">Volver a la biblioteca</Link>}
+          action={
+            <Link to={`/library${location.search}`}>Volver a la biblioteca</Link>
+          }
         />
       ) : (
         <article className="card library-detail">
@@ -214,7 +303,10 @@ export function LibraryResourceDetail() {
               <p className="eyebrow">{resource.resource_type}</p>
               <h1>{resource.title}</h1>
             </div>
-            <Link to="/library" className="btn btn-secondary">
+            <Link
+              to={`/library${location.search}`}
+              className="btn btn-secondary"
+            >
               Volver a la biblioteca
             </Link>
           </header>
