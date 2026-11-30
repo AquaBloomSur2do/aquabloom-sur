@@ -14,7 +14,7 @@ import pytest
 from fastapi import Header, HTTPException, status
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
@@ -29,6 +29,7 @@ from apps.scientific.app.domains.execution import (
 from apps.scientific.app.domains.execution.domain_execution import (
     MAX_ERROR_MESSAGE_LENGTH,
     PROCESSING_REVISION_MISSING_LIMITATION,
+    InvalidFixtureVersionError,
     JobLimitExceededError,
     build_pilot_report,
     build_pilot_report_method,
@@ -36,6 +37,7 @@ from apps.scientific.app.domains.execution.domain_execution import (
     calculate_baseline,
     parse_training_csv,
     resolve_job_timeout,
+    validate_fixture_version_reference,
 )
 from apps.scientific.app.domains.execution.model_artifacts import (
     save_model_artifact,
@@ -1503,22 +1505,59 @@ class PersistentSqliteClient:
         return _PersistentSqliteQuery(self.db_path, None, table_name)
 
 
-def test_job_status_and_result_persist_across_api_restart(tmp_path, monkeypatch):
-    """Tras reiniciar la API, el estado y resultado completados siguen disponibles (S2-167)."""
+def test_terminal_job_status_result_and_error_persist_across_api_restart(
+    tmp_path, monkeypatch
+):
+    """Tras reiniciar la API, ambos estados terminales persisten en SQLite de disco.
+
+    Esta prueba reemplaza las funciones de servicio externas por consultas al
+    PersistentSqliteClient y se mantiene aislada del FakeDatabase en memoria
+    creado por el fixture autouse de la suite.
+    """
     db_path = tmp_path / "scientific_persistent.db"
     _init_persistent_sqlite_db(db_path)
+    persistent_db_client = PersistentSqliteClient(db_path)
 
     csv_data = b"clorofila_a\n10.0\n20.0\n30.0\n"
     checksum = hashlib.sha256(csv_data).hexdigest()
 
     first_app = create_app()
-    restarted_app = create_app()
+    restarted_app = None
 
     try:
         # 1. Primera instancia de la API conectada a almacenamiento persistente en disco
-        first_db_client = PersistentSqliteClient(db_path)
-        monkeypatch.setattr(controller_execution, "supabase", first_db_client)
-        monkeypatch.setattr(service_execution, "supabase", first_db_client)
+        monkeypatch.setattr(controller_execution, "supabase", persistent_db_client)
+        monkeypatch.setattr(service_execution, "supabase", persistent_db_client)
+        monkeypatch.setattr(
+            service_execution,
+            "has_active_organization_membership",
+            lambda user_id, organization_id: bool(
+                persistent_db_client.table("memberships")
+                .select("user_id")
+                .eq("user_id", str(user_id))
+                .eq("organization_id", str(organization_id))
+                .eq("status", "active")
+                .eq("organization_status", "active")
+                .execute()
+                .data
+            ),
+        )
+        monkeypatch.setattr(
+            service_execution,
+            "get_dataset_version_for_training",
+            lambda version_id, organization_id: next(
+                iter(
+                    persistent_db_client.schema("dataset")
+                    .table("versions")
+                    .select("id, dataset_id, state, status")
+                    .eq("id", str(version_id))
+                    .limit(1)
+                    .execute()
+                    .data
+                ),
+                None,
+            ),
+        )
         first_app.dependency_overrides[require_authenticated_user] = (
             fake_authenticated_user
         )
@@ -1563,11 +1602,39 @@ def test_job_status_and_result_persist_across_api_restart(tmp_path, monkeypatch)
                 assert initial_body["status"] == "completed"
                 assert initial_body["result"] is not None
 
-        # 2. Descartar la primera instancia y crear un cliente limpio tras el reinicio
+                failed_create_response = first_api_client.post(
+                    "/api/v1/executions/",
+                    json={
+                        "job_type": "estimation",
+                        "config": {
+                            "model_id": MODEL_VERSION_ID,
+                            "scene_id": SCENE_ID,
+                            "training_job_id": ("bbbbbbbb-2222-4222-8222-222222222222"),
+                        },
+                    },
+                    headers=HEADERS,
+                )
+                assert failed_create_response.status_code == 202
+                failed_job_id = failed_create_response.json()["job_id"]
+
+                failed_initial_response = first_api_client.get(
+                    f"/api/v1/executions/{failed_job_id}",
+                    headers=AUTH_HEADERS,
+                )
+                assert failed_initial_response.status_code == 200
+                failed_initial_body = failed_initial_response.json()
+                assert failed_initial_body["status"] == "failed"
+                assert failed_initial_body["result"] is None
+                assert failed_initial_body["error_message"] == (
+                    "Error interno durante la ejecución del trabajo científico."
+                )
+
+        # 2. Cerrar y descartar la primera instancia antes de simular el arranque limpio
         first_app.dependency_overrides.clear()
-        restarted_db_client = PersistentSqliteClient(db_path)
-        monkeypatch.setattr(controller_execution, "supabase", restarted_db_client)
-        monkeypatch.setattr(service_execution, "supabase", restarted_db_client)
+        first_app = None
+        restarted_app = create_app()
+        monkeypatch.setattr(controller_execution, "supabase", persistent_db_client)
+        monkeypatch.setattr(service_execution, "supabase", persistent_db_client)
         restarted_app.dependency_overrides[require_authenticated_user] = (
             fake_authenticated_user
         )
@@ -1597,6 +1664,35 @@ def test_job_status_and_result_persist_across_api_restart(tmp_path, monkeypatch)
                 "rmse": 15.0,
             }
 
+            recovered_failed_response = restarted_api_client.get(
+                f"/api/v1/executions/{failed_job_id}",
+                headers=AUTH_HEADERS,
+            )
+            assert recovered_failed_response.status_code == 200
+            recovered_failed_body = recovered_failed_response.json()
+            assert recovered_failed_body == failed_initial_body
+            assert recovered_failed_body["job_id"] == failed_job_id
+            assert recovered_failed_body["job_type"] == "estimation"
+            assert recovered_failed_body["status"] == "failed"
+            assert recovered_failed_body["result"] is None
+            assert recovered_failed_body["error_message"] == (
+                "Error interno durante la ejecución del trabajo científico."
+            )
+            assert recovered_failed_body["requested_by"] == USER_ID
+            assert recovered_failed_body["created_at"] is not None
+            assert recovered_failed_body["started_at"] is not None
+            assert recovered_failed_body["completed_at"] is not None
+
+            for persisted_job_id in (job_id, failed_job_id):
+                persisted_job = (
+                    persistent_db_client.table("scientific_jobs")
+                    .select("organization_id")
+                    .eq("id", persisted_job_id)
+                    .execute()
+                    .data[0]
+                )
+                assert persisted_job["organization_id"] == ORGANIZATION_ID
+
             # Verificar aislamiento real por organización sobre scientific_jobs en disco
             # (USER_ID es miembro activo de OTHER_ORGANIZATION_ID, por lo que el 404 proviene de scientific_jobs)
             forbidden_response = restarted_api_client.get(
@@ -1607,9 +1703,25 @@ def test_job_status_and_result_persist_across_api_restart(tmp_path, monkeypatch)
                 },
             )
             assert forbidden_response.status_code == 404
+
+            forbidden_failed_response = restarted_api_client.get(
+                f"/api/v1/executions/{failed_job_id}",
+                headers={
+                    "Authorization": AUTH_HEADERS["Authorization"],
+                    "X-Organization-ID": OTHER_ORGANIZATION_ID,
+                },
+            )
+            assert forbidden_failed_response.status_code == 404
+            assert "error_message" not in forbidden_failed_response.text
+            assert (
+                "Error interno durante la ejecución del trabajo científico."
+                not in forbidden_failed_response.text
+            )
     finally:
-        first_app.dependency_overrides.clear()
-        restarted_app.dependency_overrides.clear()
+        if first_app is not None:
+            first_app.dependency_overrides.clear()
+        if restarted_app is not None:
+            restarted_app.dependency_overrides.clear()
 
 class _FileSystemBucket:
     """Bucket de Storage simulado que escribe archivos reales en disco."""
@@ -2160,4 +2272,385 @@ def test_training_execution_fails_on_invalid_provenance_contract(
     assert (
         body["error_message"]
         == "Error interno durante la ejecución del trabajo científico."
+    )
+
+
+def _s3_41_pilot_fixture():
+    return {
+        "dataset_version": "piloto-v1",
+        "dataset_is_synthetic": True,
+        "scene_identifier": "escena-piloto-01",
+        "scene_is_synthetic": True,
+        "random_seed": 42,
+        "inputs": [
+            {"name": "clorofila_a", "is_synthetic": True},
+        ],
+    }
+
+
+def _s3_41_pilot_report_components():
+    method = build_pilot_report_method(
+        model="baseline",
+        strategy="mean_clorofila_a",
+        target_variable="clorofila_a",
+    )
+    results = build_pilot_report_results(
+        prediction_value=15.0,
+        predictions=[15.0],
+        mae=1.0,
+        rmse=1.5,
+        train_sample_count=2,
+        validation_sample_count=1,
+    )
+    return method, results
+
+
+def test_s3_41_real_api_payload_passes_validation_and_builds_report(monkeypatch):
+    fixture = _s3_41_pilot_fixture()
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "a" * 64,
+            "origin": "synthetic",
+            "sources": [],
+            "pilot_fixture": fixture,
+        },
+    )
+
+    provenance = asyncio.run(
+        service_execution._resolve_and_validate_training_provenance(
+            VERSION_ID,
+            ORGANIZATION_ID,
+            DATASET_ID,
+        )
+    )
+    method, results = _s3_41_pilot_report_components()
+    report = build_pilot_report(
+        method=method,
+        results=results,
+        limitations=["Evaluación piloto."],
+        dataset_version_id=provenance["version_id"],
+        requested_version_number=provenance["version_number"],
+        manifest_checksum=provenance["manifest_checksum"],
+        pilot_fixture=provenance["pilot_fixture"],
+    )
+
+    assert provenance["version_number"] == "1"
+    assert provenance["pilot_fixture"]["dataset_version"] == "piloto-v1"
+    assert report["provenance"]["dataset_version_id"] == VERSION_ID
+
+
+def test_s3_41_service_rejects_discordant_fixture_before_report(monkeypatch):
+    fixture = _s3_41_pilot_fixture()
+    fixture["dataset_version_id"] = "22222222-2222-4222-8222-222222222222"
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "a" * 64,
+            "origin": "synthetic",
+            "sources": [],
+            "pilot_fixture": fixture,
+        },
+    )
+
+    with pytest.raises(InvalidFixtureVersionError):
+        asyncio.run(
+            service_execution._resolve_and_validate_training_provenance(
+                VERSION_ID,
+                ORGANIZATION_ID,
+                DATASET_ID,
+            )
+        )
+
+
+def test_s3_41_service_rejects_label_that_disagrees_with_dataset_version_number(
+    monkeypatch,
+):
+    fixture = _s3_41_pilot_fixture()
+    fixture["dataset_version"] = "piloto-v2"
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "a" * 64,
+            "origin": "synthetic",
+            "sources": [],
+            "pilot_fixture": fixture,
+        },
+    )
+
+    with pytest.raises(InvalidFixtureVersionError, match="número de versión"):
+        asyncio.run(
+            service_execution._resolve_and_validate_training_provenance(
+                VERSION_ID,
+                ORGANIZATION_ID,
+                DATASET_ID,
+            )
+        )
+
+
+def test_s3_41_discordant_dataset_version_id_is_rejected():
+    fixture = _s3_41_pilot_fixture()
+    fixture["dataset_version_id"] = "22222222-2222-4222-8222-222222222222"
+
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, fixture)
+
+
+def test_s3_41_discordant_uuid_label_is_rejected():
+    fixture = {
+        "dataset_version": "22222222-2222-4222-8222-222222222222",
+    }
+
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, fixture)
+
+
+def test_s3_41_discordant_requested_label_is_rejected():
+    fixture = {"dataset_version": "piloto-v1"}
+
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(
+            VERSION_ID,
+            fixture,
+            requested_version_name="piloto-v2",
+        )
+
+
+def test_s3_41_model_version_may_differ_from_concordant_dataset_version():
+    fixture = {
+        "dataset_version_id": f"  {VERSION_ID.upper()}  ",
+        "model_version_id": OTHER_MODEL_VERSION_ID,
+    }
+
+    assert validate_fixture_version_reference(VERSION_ID, fixture) is None
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        None,
+        {},
+        {"dataset_version": "   "},
+        {"dataset_version_id": ""},
+        {"dataset_version_id": "   "},
+    ],
+)
+def test_s3_41_missing_or_empty_fixture_version_is_rejected(fixture):
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, fixture)
+
+
+def test_s3_41_pydantic_fixture_mapping_is_supported():
+    class PilotFixtureModel(BaseModel):
+        dataset_version_id: str
+        model_version_id: str
+
+    fixture = PilotFixtureModel(
+        dataset_version_id=f" {VERSION_ID.upper()} ",
+        model_version_id=OTHER_MODEL_VERSION_ID,
+    )
+
+    assert validate_fixture_version_reference(VERSION_ID, fixture) is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "dataset_version_id",
+        "requested_version",
+        "requested_version_id",
+        "version_id",
+        "version",
+    ],
+)
+def test_s3_41_primary_reference_key_match_passes(key):
+    assert validate_fixture_version_reference(
+        VERSION_ID,
+        {key: f" {VERSION_ID.upper()} "},
+    ) is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "dataset_version_id",
+        "requested_version",
+        "requested_version_id",
+        "version_id",
+        "version",
+    ],
+)
+def test_s3_41_primary_reference_key_discordance_is_rejected(key):
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(
+            VERSION_ID,
+            {key: "22222222-2222-4222-8222-222222222222"},
+        )
+
+
+@pytest.mark.parametrize("fixture", [["piloto-v1"], 123, "piloto-v1", True])
+def test_s3_41_non_mapping_fixture_is_rejected(fixture):
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, fixture)
+
+
+@pytest.mark.parametrize("requested_name", ["", "   "])
+def test_s3_41_blank_requested_version_name_is_rejected(requested_name):
+    with pytest.raises(
+        InvalidFixtureVersionError,
+        match="nombre de versión solicitada",
+    ):
+        validate_fixture_version_reference(
+            VERSION_ID,
+            _s3_41_pilot_fixture(),
+            requested_version_name=requested_name,
+        )
+
+
+def test_s3_41_pydantic_optional_none_with_valid_label_passes():
+    class OptionalFixture(BaseModel):
+        dataset_version_id: str | None = None
+        dataset_version: str
+
+    fixture = OptionalFixture(
+        dataset_version_id=None,
+        dataset_version="piloto-v1",
+    )
+    assert validate_fixture_version_reference(
+        VERSION_ID,
+        fixture,
+        requested_version_name="piloto-v1",
+    ) is None
+
+
+def test_s3_41_pydantic_all_version_fields_none_is_rejected():
+    class EmptyFixture(BaseModel):
+        dataset_version_id: str | None = None
+        dataset_version: str | None = None
+        model_version_id: str | None = None
+
+    with pytest.raises(InvalidFixtureVersionError):
+        validate_fixture_version_reference(VERSION_ID, EmptyFixture())
+
+
+def test_s3_41_direct_build_pilot_report_rejects_discordant_id():
+    method, results = _s3_41_pilot_report_components()
+    fixture = _s3_41_pilot_fixture()
+    fixture["dataset_version_id"] = "22222222-2222-4222-8222-222222222222"
+
+    with pytest.raises(InvalidFixtureVersionError):
+        build_pilot_report(
+            method=method,
+            results=results,
+            limitations=["Evaluación piloto."],
+            dataset_version_id=VERSION_ID,
+            requested_version_name="piloto-v1",
+            requested_version_number="1",
+            manifest_checksum="a" * 64,
+            pilot_fixture=fixture,
+        )
+
+
+def test_s3_41_direct_build_pilot_report_rejects_discordant_label():
+    method, results = _s3_41_pilot_report_components()
+
+    with pytest.raises(InvalidFixtureVersionError):
+        build_pilot_report(
+            method=method,
+            results=results,
+            limitations=["Evaluación piloto."],
+            dataset_version_id=VERSION_ID,
+            requested_version_name="piloto-v1",
+            requested_version_number="1",
+            manifest_checksum="a" * 64,
+            pilot_fixture={"dataset_version": "piloto-v2"},
+        )
+
+
+def test_s3_41_only_unverifiable_label_is_rejected():
+    with pytest.raises(
+        InvalidFixtureVersionError,
+        match="no verificable",
+    ):
+        validate_fixture_version_reference(
+            "11111111-1111-4111-8111-111111111111",
+            {"dataset_version": "version-incorrecta"},
+        )
+
+
+@pytest.mark.parametrize("fixture_label", ["piloto-v2", "version-incorrecta"])
+def test_s3_41_full_execution_persists_failed_without_report(
+    fake_database,
+    monkeypatch,
+    fixture_label,
+):
+    job_id = str(uuid.uuid4())
+    config = {
+        "dataset_id": DATASET_ID,
+        "version_id": VERSION_ID,
+    }
+    fake_database.rows.append(
+        {
+            "id": job_id,
+            "job_type": "training",
+            "config": config,
+            "status": "queued",
+            "organization_id": ORGANIZATION_ID,
+            "requested_by": USER_ID,
+            "result": None,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+
+    training_csv = b"clorofila_a\n10.0\n20.0\n30.0\n"
+    training_checksum = hashlib.sha256(training_csv).hexdigest()
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_training_file",
+        lambda *_args: (training_csv, training_checksum),
+    )
+    monkeypatch.setattr(
+        service_execution,
+        "fetch_dataset_provenance",
+        lambda _version_id, _organization_id: {
+            "dataset_id": DATASET_ID,
+            "version_id": VERSION_ID,
+            "version_number": "1",
+            "manifest_checksum": "a" * 64,
+            "origin": "synthetic",
+            "sources": [],
+            "pilot_fixture": {
+                **_s3_41_pilot_fixture(),
+                "dataset_version": fixture_label,
+            },
+        },
+    )
+
+    asyncio.run(
+        process_scientific_job(
+            job_id,
+            "training",
+            config,
+            organization_id=ORGANIZATION_ID,
+            requested_by=USER_ID,
+        )
+    )
+
+    row = next(row for row in fake_database.rows if row["id"] == job_id)
+    assert row["status"] == "failed"
+    assert row["result"] is None
+    assert row["error_message"] == (
+        "Se rechazó el fixture por una referencia de versión inválida o discordante."
     )
