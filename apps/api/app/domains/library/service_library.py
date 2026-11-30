@@ -16,7 +16,6 @@ from apps.api.app.domains.library.domain_library import (
     LIBRARY_READ_PERMISSION,
     LIBRARY_ROUTE_PREFIX,
     LIBRARY_STATUS_ROUTE,
-    LIBRARY_STORAGE_BUCKET,
     RESOURCE_CREATE_ROLES,
     REVIEW_ROLES,
     LibraryAccessDeniedError,
@@ -34,15 +33,13 @@ from apps.api.app.domains.library.domain_library import (
     is_library_route_registered,
     reconstruct_library_version_response,
     validate_library_checksum,
-    verify_library_file_integrity,
-)
-from apps.api.app.domains.library.model_library import (
-    download_library_file_from_storage,
     validate_library_upload,
+    verify_library_file_integrity,
 )
 from apps.api.app.domains.library.model_library import (
     LIBRARY_STORAGE_BUCKET,
     LibraryStorageError,
+    download_library_file_from_storage,
     fetch_active_memberships,
     fetch_active_organization_membership,
     fetch_library_resource,
