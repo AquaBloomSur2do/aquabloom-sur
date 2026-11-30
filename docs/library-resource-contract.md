@@ -50,15 +50,23 @@ ningún dataset.
 
 `POST /api/v1/library/versions/{version_id}/publish` publica únicamente una
 versión en estado `approved` y requiere una membresía activa `org_admin` en la
-organización propietaria. La respuesta y el evento usan el UUID `sub` del JWT
-como actor; el evento registra `action: publish`, `resource_type:
-library_resource_version`, el UUID de versión, la organización y `event_date`
-UTC. `metadata` contiene exclusivamente el número de versión.
+organización propietaria. `X-Organization-ID` es opcional; si se envía y no
+coincide con la organización propietaria, devuelve `404` con el mensaje
+genérico de versión inexistente. La respuesta y el evento usan el UUID `sub`
+del JWT como actor; `published_by` y `published_at` también se persisten en
+`library.resource_versions` mediante la migración `034`, con la misma identidad
+y fecha UTC que `actor` y `event_date` en el evento.
+
+El evento registra `action: publish`, `resource_type: library_resource_version`,
+el UUID de versión, la organización y `event_date` UTC. `metadata` contiene
+exclusivamente el número de versión; no se copia contenido privado.
 
 Sin membresía activa en la organización propietaria, la solicitud devuelve
-`404` con un mensaje genérico para evitar enumerar versiones. Un miembro activo
-sin rol `org_admin` recibe `403`; solo después de autorizar al administrador
-se valida el estado, y una versión no aprobada devuelve `409`.
+`404` con un mensaje genérico para evitar enumerar versiones. La precedencia
+es `404` por versión/recurso inexistente, discrepancia de organización o falta
+de membresía activa; `403` para un miembro sin rol `org_admin`; y `409` para
+un estado distinto de `approved` o una actualización condicional que perdió
+una carrera concurrente.
 
 El evento se escribe en `public.audit_events`, cuya fecha es `event_date` y
 cuyo registro es inmutable ante `UPDATE`. No se copian título, atribución,
@@ -66,14 +74,16 @@ fuente, licencia, cuerpo/archivo, tokens ni otros datos de la versión al evento
 La implementación solo consulta los identificadores, estado y número de
 versión necesarios.
 
-Limitaciones del esquema/flujo actual:
+Limitaciones del flujo actual:
 
-- `library.resource_versions` no tiene `published_at`; la fecha de publicación
-  se conserva en `audit_events.event_date`.
+- La migración `034_add_library_version_publication.sql` añade
+  `published_by` y `published_at` a `library.resource_versions`; las versiones
+  existentes conservan esos campos nulos hasta que se publiquen.
 - La tabla de auditoría y la transición de estado se escriben en dos llamadas
   PostgREST, no en una transacción. Si falla la inserción de auditoría después
-  de publicar, la API responde `500` explícitamente, pero el estado permanece
-  `published` y el evento no queda garantizado.
+  de publicar, la API responde `500` explícitamente, pero el estado y los
+  metadatos de publicación permanecen guardados y el evento no queda
+  garantizado.
 - La migración de biblioteca concede acceso a `service_role`, pero el esquema
   `library` debe estar habilitado en los esquemas expuestos por la API REST de
   Supabase para que PostgREST lo resuelva.

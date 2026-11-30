@@ -2,12 +2,25 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
-import { ApiError } from '../services/apiClient';
+import { PilotReportPanel } from '../components/PilotReportPanel';
 import { executionsService } from '../services/executions';
+import {
+  pilotReportsService,
+  resolvePilotReportId,
+} from '../services/pilotReports';
+import type { SavedPilotReport } from '../services/pilotReports';
+import { ApiError } from '../services/apiClient';
 import {
   buildPilotReportFilename,
   buildPilotReportMarkdown,
 } from '../services/pilotReportMarkdown';
+import {
+  formatCount,
+  formatScientificMeasurement,
+  resolvePrecision,
+  resolveUnit,
+} from '../services/scientificMeasurement';
+import type { FormattedMeasurement } from '../services/scientificMeasurement';
 import type {
   JobStatusResponse,
   PointPredictionItem,
@@ -78,6 +91,7 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'warnings',
   'usage_limits',
   'unit',
+  'precision',
   'unidad',
   'uncertainty',
   'uncertainty_calibrated',
@@ -100,6 +114,8 @@ const STRUCTURED_RESULT_KEYS = new Set([
   'limitations',
   'reproducibility',
   'pilot_report',
+  'pilot_report_id',
+  'report_id',
 ]);
 
 const datasetOriginLabels = {
@@ -117,17 +133,33 @@ function displayValue(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
-function formatMetric(value: number | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+function formatPilotReportMetric(value: number): string {
+  if (!Number.isFinite(value)) {
     return 'No disponible';
   }
   return Number.isInteger(value) ? String(value) : value.toFixed(4);
 }
 
-function formatSampleCount(value: number | undefined): string {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0
-    ? String(value)
-    : 'No disponible';
+function MeasurementValue({
+  measurement,
+  showUnit = true,
+}: {
+  measurement: FormattedMeasurement;
+  showUnit?: boolean;
+}) {
+  const hasNumber =
+    measurement.status === 'valid' || measurement.status === 'zero';
+  return (
+    <>
+      <b data-measurement-status={measurement.status}>{measurement.text}</b>
+      {showUnit && hasNumber && (
+        <>
+          {' '}
+          <span className="cell-sub">{measurement.unitText}</span>
+        </>
+      )}
+    </>
+  );
 }
 
 function normalizeWarnings(warnings: string[] | undefined): string[] {
@@ -148,13 +180,6 @@ function normalizeLimitations(
   return limitations
     .map((limitation) => limitation.trim())
     .filter((limitation) => limitation.length > 0);
-}
-
-function formatPointValue(value: number | null | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return 'No disponible';
-  }
-  return Number.isInteger(value) ? String(value) : value.toFixed(4);
 }
 
 function formatEstimationValue(value: number | null): string {
@@ -432,6 +457,12 @@ export function ScientificJobDetail({
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reportPanelOpen, setReportPanelOpen] = useState(false);
+  const [savedPilotReport, setSavedPilotReport] =
+    useState<SavedPilotReport | null>(null);
+  const [pilotReportLoading, setPilotReportLoading] = useState(false);
+  const [pilotReportError, setPilotReportError] = useState<string | null>(null);
+  const [pilotReportReloadTick, setPilotReportReloadTick] = useState(0);
   const [errorCorrelationId, setErrorCorrelationId] = useState<string | null>(
     null
   );
@@ -453,6 +484,10 @@ export function ScientificJobDetail({
         setError(null);
         setErrorCorrelationId(null);
         setJob(null);
+        setReportPanelOpen(false);
+        setSavedPilotReport(null);
+        setPilotReportLoading(false);
+        setPilotReportError(null);
       }
 
       activeController = new AbortController();
@@ -511,6 +546,48 @@ export function ScientificJobDetail({
     [job]
   );
   const resolvedDatasetVersionId = job ? resolveDatasetVersionId(job) : null;
+  const resolvedPilotReportId = job ? resolvePilotReportId(job) : null;
+
+  useEffect(() => {
+    if (!reportPanelOpen || !job || !resolvedPilotReportId) return;
+
+    let active = true;
+    const controller = new AbortController();
+
+    const loadPilotReport = async () => {
+      setPilotReportLoading(true);
+      setPilotReportError(null);
+
+      try {
+        const loadedReport = await pilotReportsService.getPilotReportById(
+          resolvedPilotReportId,
+          controller.signal,
+        );
+        if (!active) return;
+        setSavedPilotReport(loadedReport);
+      } catch (reportLoadError) {
+        if (active && !controller.signal.aborted) {
+          setSavedPilotReport(null);
+          setPilotReportError(
+            reportLoadError instanceof Error
+              ? reportLoadError.message
+              : 'No se pudo cargar el informe piloto.',
+          );
+        }
+      } finally {
+        if (active) {
+          setPilotReportLoading(false);
+        }
+      }
+    };
+
+    void loadPilotReport();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [reportPanelOpen, job, resolvedPilotReportId, pilotReportReloadTick]);
   const processingRevision =
     job?.result?.reproducibility?.processing_revision?.trim() || null;
 
@@ -628,6 +705,19 @@ export function ScientificJobDetail({
   const resolvedDatasetId = job
     ? resolveEvidenceId(job.result?.dataset_id, job.config?.dataset_id)
     : null;
+
+  // Los entrenamientos reales suelen informar la unidad solo en el informe piloto.
+  const resultUnit = resolveUnit(
+    job?.result?.unit,
+    job?.result?.unidad,
+    job?.result?.pilot_report?.results?.unit
+  );
+  const resultPrecision = resolvePrecision(job?.result?.precision);
+  const formatResultMeasurement = (value: unknown) =>
+    formatScientificMeasurement(value, {
+      unit: resultUnit,
+      precision: resultPrecision,
+    });
 
   const resultStatusKey = job?.result?.status as
     JobStatusResponse['status'] | undefined;
@@ -938,6 +1028,51 @@ export function ScientificJobDetail({
             </div>
           </section>
 
+          {(resolvedPilotReportId || job.status === 'completed') && (
+            <section className="card">
+              <div className="card-head">
+                <h2>Informe piloto</h2>
+                {resolvedPilotReportId ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setReportPanelOpen((prev) => !prev)}
+                  >
+                    {reportPanelOpen
+                      ? 'Ocultar informe piloto'
+                      : 'Abrir informe piloto'}
+                  </button>
+                ) : (
+                  <span className="card-note">No informado</span>
+                )}
+              </div>
+              <div className="card-body grid">
+                <div className="detail">
+                  <span>Identificador del informe</span>
+                  {resolvedPilotReportId ? (
+                    <span className="code-pill">{resolvedPilotReportId}</span>
+                  ) : (
+                    <b>No informado</b>
+                  )}
+                </div>
+                <div className="detail">
+                  <span>Disponibilidad</span>
+                  <b>{resolvedPilotReportId ? 'Disponible' : 'No informado'}</b>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {reportPanelOpen && (
+            <PilotReportPanel
+              report={savedPilotReport}
+              loading={pilotReportLoading}
+              error={pilotReportError}
+              onRetry={() => setPilotReportReloadTick((tick) => tick + 1)}
+              onClose={() => setReportPanelOpen(false)}
+            />
+          )}
+
           {job.result && (
             <section className="card" aria-labelledby="job-result-heading">
               <div className="card-head">
@@ -1032,37 +1167,52 @@ export function ScientificJobDetail({
 
                       <div className="detail">
                         <span>MAE</span>
-                        <b>{formatMetric(job.result.metrics?.mae)}</b>
+                        <MeasurementValue
+                          measurement={formatResultMeasurement(
+                            job.result.metrics?.mae
+                          )}
+                        />
                       </div>
 
                       <div className="detail">
                         <span>RMSE</span>
-                        <b>{formatMetric(job.result.metrics?.rmse)}</b>
+                        <MeasurementValue
+                          measurement={formatResultMeasurement(
+                            job.result.metrics?.rmse
+                          )}
+                        />
                       </div>
 
-                      {typeof baselinePrediction === 'number' && (
-                        <div className="detail">
-                          <span>Predicción baseline</span>
-                          <b>{formatMetric(baselinePrediction)}</b>
-                        </div>
-                      )}
+                      {(job.result.baseline ||
+                        job.result.prediction_value !== undefined) && (
+                          <div className="detail">
+                            <span>Predicción baseline</span>
+                            <MeasurementValue
+                              measurement={formatResultMeasurement(
+                                baselinePrediction
+                              )}
+                            />
+                          </div>
+                        )}
 
                       <div className="detail">
                         <span>Tamaño de entrenamiento</span>
-                        <b>
-                          {formatSampleCount(
+                        <MeasurementValue
+                          showUnit={false}
+                          measurement={formatCount(
                             job.result.baseline?.train_sample_count
                           )}
-                        </b>
+                        />
                       </div>
 
                       <div className="detail">
                         <span>Tamaño de evaluación</span>
-                        <b>
-                          {formatSampleCount(
+                        <MeasurementValue
+                          showUnit={false}
+                          measurement={formatCount(
                             job.result.baseline?.validation_sample_count
                           )}
-                        </b>
+                        />
                       </div>
 
                       <div className="detail detail-full">
@@ -1266,7 +1416,16 @@ export function ScientificJobDetail({
                 {typeof pilotReport.results?.prediction_value === 'number' && (
                   <div className="detail">
                     <span>Predicción del informe</span>
-                    <b>{formatMetric(pilotReport.results.prediction_value)}</b>
+                    <MeasurementValue
+                      measurement={formatResultMeasurement(
+                        pilotReport.results.prediction_value
+                      )}
+                    />
+                    <b>
+                      {formatPilotReportMetric(
+                        pilotReport.results.prediction_value
+                      )}
+                    </b>
                   </div>
                 )}
                 {normalizeLimitations(pilotReport.limitations).length > 0 && (
@@ -1306,6 +1465,10 @@ export function ScientificJobDetail({
                 <h2>Resultados por punto</h2>
               </div>
               <div className="card-body">
+                <p className="status-banner warning" role="note">
+                  Advertencia: la estimación de clorofila-a no confirma
+                  toxicidad ni constituye una alerta sanitaria.
+                </p>
                 {pointGeometries && mapCenter ? (
                   <>
                     <h3 id="estimation-map-heading">
@@ -1350,7 +1513,14 @@ export function ScientificJobDetail({
                   </p>
                 ) : (
                   <div className="table-wrap">
-                    <table>
+                    <p className="card-note" id="measurement-states-note">
+                      Cada valor se muestra con la unidad y precisión
+                      informadas por la API. «0» es una medición válida en
+                      cero, «No informado por la API» indica un dato ausente y
+                      «Valor inválido» indica un valor recibido no numérico o
+                      no finito.
+                    </p>
+                    <table aria-describedby="measurement-states-note">
                       <caption className="sr-only">
                         Estimaciones puntuales de la escena
                       </caption>
@@ -1377,11 +1547,16 @@ export function ScientificJobDetail({
                             item.predicted_value ??
                             item.prediction_value ??
                             item.value;
-                          const unit =
-                            item.unit?.trim() ||
-                            job.result?.unit?.trim() ||
-                            job.result?.unidad?.trim() ||
-                            'No informada por la API';
+                          const measurement = formatScientificMeasurement(
+                            rawValue,
+                            {
+                              unit: resolveUnit(item.unit, resultUnit),
+                              precision: resolvePrecision(
+                                item.precision,
+                                resultPrecision
+                              ),
+                            }
+                          );
                           const warning =
                             item.warning?.trim() ||
                             (item.warnings?.length
@@ -1397,7 +1572,6 @@ export function ScientificJobDetail({
                             item.station_name ??
                             `${item.latitude ?? 'na'}-${item.longitude ?? 'na'}-${index}`;
 
-
                           return (
                             <tr key={rowKey}>
                               <td>
@@ -1408,8 +1582,12 @@ export function ScientificJobDetail({
                                   </div>
                                 )}
                               </td>
-                              <td>{formatPointValue(rawValue)}</td>
-                              <td>{unit}</td>
+                              <td
+                                data-measurement-status={measurement.status}
+                              >
+                                {measurement.text}
+                              </td>
+                              <td>{measurement.unitText}</td>
                               <td>{warning}</td>
                             </tr>
                           );

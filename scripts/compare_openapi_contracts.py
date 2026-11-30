@@ -287,11 +287,19 @@ def _compare_schemas(
 
     base_types = _extract_type_signature(baseline_schema, baseline_root)
     cand_types = _extract_type_signature(candidate_schema, candidate_root)
-    if (
+    type_change_is_breaking = (
         base_types is not None
         and cand_types is not None
         and base_types != cand_types
-    ):
+    )
+    if context == "response" and base_types is not None and cand_types is not None:
+        type_change_is_breaking = not cand_types.issubset(base_types)
+    elif context == "request" and base_types is not None and cand_types is not None:
+        type_change_is_breaking = not base_types.issubset(cand_types)
+    elif context == "component":
+        type_change_is_breaking = False
+
+    if type_change_is_breaking:
         changes.append(
             ContractBreakingChange(
                 code="PROPERTY_TYPE_CHANGED",
