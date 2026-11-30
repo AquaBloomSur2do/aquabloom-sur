@@ -3,9 +3,12 @@ import hashlib
 import io
 import json
 import math
+import re
 import secrets
-from collections.abc import Hashable, Iterable
+from collections.abc import Hashable, Iterable, Mapping
+from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from apps.scientific.app.domains.execution.schemas_execution import (
     BaselineInfo,
@@ -18,6 +21,7 @@ from apps.scientific.app.domains.execution.schemas_execution import (
     PilotReportMethod,
     PilotReportProvenance,
     PilotReportResults,
+    PilotReportSource,
     ScientificJobStatusEnum,
     TrainingMetrics,
     TrainingResult,
@@ -28,6 +32,10 @@ from apps.scientific.app.domains.execution.schemas_execution import (
 JOB_TIMEOUT_SECONDS = 10.0
 MAX_ERROR_MESSAGE_LENGTH = 1000
 DEFAULT_JOB_ERROR_MESSAGE = "Error interno durante la ejecución del trabajo científico."
+PILOT_REQUIRED_LIMITATIONS = (
+    "Resultado piloto preliminar o experimental; requiere validación independiente antes de usarse para decisiones operativas.",
+    "La clorofila_a es un indicador de biomasa algal y no confirma toxicidad ni floración nociva sin análisis complementario.",
+)
 PROCESSING_REVISION_MISSING_LIMITATION = (
     "No se informó la revisión del procesamiento (APP_VERSION); "
     "la evidencia no identifica la revisión del pipeline."
@@ -36,6 +44,157 @@ PROCESSING_REVISION_MISSING_LIMITATION = (
 
 class JobLimitExceededError(RuntimeError):
     """Error determinista cuando un trabajo excede un límite operativo permitido."""
+
+
+class InvalidFixtureVersionError(ValueError):
+    """Error determinista cuando la referencia de versión de un fixture es inválida o discordante."""
+
+
+def _normalize_version_reference(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (str, UUID)):
+        raise InvalidFixtureVersionError(
+            "La referencia de versión del fixture está ausente o no es válida."
+        )
+    normalized = str(value).strip()
+    if not normalized:
+        raise InvalidFixtureVersionError(
+            "La referencia de versión del fixture está ausente o vacía."
+        )
+    try:
+        return str(UUID(normalized))
+    except (TypeError, ValueError):
+        return normalized
+
+
+def _is_uuid_reference(value: str) -> bool:
+    try:
+        UUID(value)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def validate_fixture_version_reference(
+    requested_version: str | UUID,
+    fixture: Any,
+    *,
+    requested_version_name: str | None = None,
+    requested_version_number: str | None = None,
+) -> None:
+    """Valida IDs y etiquetas de versión antes de incorporar un fixture al informe."""
+    if requested_version is None:
+        raise InvalidFixtureVersionError(
+            "La referencia de versión solicitada está ausente."
+        )
+    requested_id = _normalize_version_reference(requested_version)
+    requested_is_uuid = _is_uuid_reference(requested_id)
+
+    requested_name: str | None = None
+    if requested_version_name is not None:
+        if isinstance(requested_version_name, str):
+            normalized_name = requested_version_name.strip()
+            if not normalized_name:
+                raise InvalidFixtureVersionError(
+                    "La referencia de nombre de versión solicitada no puede estar vacía."
+                )
+            requested_name = _normalize_version_reference(normalized_name)
+        else:
+            requested_name = _normalize_version_reference(requested_version_name)
+    requested_number = (
+        _normalize_version_reference(requested_version_number)
+        if requested_version_number is not None
+        else None
+    )
+
+    if fixture is None:
+        raise InvalidFixtureVersionError(
+            "El fixture no contiene una referencia de versión válida."
+        )
+    if hasattr(fixture, "model_dump"):
+        fixture_data = fixture.model_dump(mode="json", exclude_none=True)
+    else:
+        fixture_data = fixture
+    if not isinstance(fixture_data, Mapping):
+        raise InvalidFixtureVersionError(
+            "El fixture no contiene una referencia de versión válida."
+        )
+
+    primary_reference_keys = (
+        "dataset_version_id",
+        "requested_version",
+        "requested_version_id",
+        "version_id",
+        "version",
+    )
+    id_references_found = False
+    for key in primary_reference_keys:
+        if key not in fixture_data:
+            continue
+        try:
+            normalized = _normalize_version_reference(fixture_data[key])
+        except InvalidFixtureVersionError as exc:
+            raise InvalidFixtureVersionError(
+                f"El fixture contiene una referencia de versión inválida en '{key}'."
+            ) from exc
+        id_references_found = True
+        if normalized != requested_id:
+            raise InvalidFixtureVersionError(
+                f"El fixture referencia la versión '{normalized}' "
+                f"pero se solicitó '{requested_id}' (campo '{key}')."
+            )
+
+    if "dataset_version" in fixture_data:
+        try:
+            fixture_name = _normalize_version_reference(
+                fixture_data["dataset_version"]
+            )
+        except InvalidFixtureVersionError as exc:
+            raise InvalidFixtureVersionError(
+                "El fixture contiene una referencia de versión inválida "
+                "en 'dataset_version'."
+            ) from exc
+        if requested_name is not None:
+            if fixture_name not in (requested_name, requested_id):
+                raise InvalidFixtureVersionError(
+                    f"El fixture referencia la versión '{fixture_name}' "
+                    f"pero se solicitó '{requested_name}' "
+                    "(campo 'dataset_version')."
+                )
+        elif not requested_is_uuid or _is_uuid_reference(fixture_name):
+            if fixture_name != requested_id:
+                raise InvalidFixtureVersionError(
+                    f"El fixture referencia la versión '{fixture_name}' "
+                    f"pero se solicitó '{requested_id}' "
+                    "(campo 'dataset_version')."
+                )
+        elif requested_number is not None:
+            label_version = re.search(
+                r"(?:^|[-_.])v?([0-9]+(?:\.[0-9]+)*)$",
+                fixture_name,
+                re.IGNORECASE,
+            )
+            if label_version is None:
+                raise InvalidFixtureVersionError(
+                    "El fixture contiene dataset_version no verificable "
+                    f"('{fixture_name}') contra el número de versión solicitado "
+                    f"'{requested_number}'."
+                )
+            if label_version.group(1) != requested_number:
+                raise InvalidFixtureVersionError(
+                    f"La etiqueta de versión '{fixture_name}' no corresponde "
+                    f"al número de versión solicitado '{requested_number}'."
+                )
+        elif not id_references_found:
+            raise InvalidFixtureVersionError(
+                "El fixture contiene dataset_version no verificable "
+                f"('{fixture_name}') contra el UUID solicitado '{requested_id}' "
+                "sin una clave de ID concordante ni requested_version_name."
+            )
+
+    if not id_references_found and "dataset_version" not in fixture_data:
+        raise InvalidFixtureVersionError(
+            "El fixture no contiene una referencia de versión válida."
+        )
 
 
 def verify_and_deserialize_model_artifact(
@@ -260,7 +419,11 @@ def format_limit_exceeded_error_message(exc: JobLimitExceededError) -> str:
     return sanitize_error_message(f"Límite de ejecución excedido: {detail}")
 
 
-def format_exception_error_message(_exc: Exception) -> str:
+def format_exception_error_message(exc: Exception) -> str:
+    if isinstance(exc, InvalidFixtureVersionError):
+        return sanitize_error_message(
+            "Se rechazó el fixture por una referencia de versión inválida o discordante."
+        )
     return sanitize_error_message(DEFAULT_JOB_ERROR_MESSAGE)
 
 
@@ -279,7 +442,7 @@ def build_training_limitations(
 ) -> list[str]:
     """Limitaciones científicas de un entrenamiento, sin atribuir precisión no medida."""
     origin = provenance.get("origin") if provenance else None
-    limitations: list[str] = []
+    limitations: list[str] = list(PILOT_REQUIRED_LIMITATIONS)
     if origin == "synthetic":
         limitations.append(
             "Los datos de entrenamiento son sintéticos (piloto): el resultado "
@@ -527,11 +690,21 @@ def build_pilot_report(
     manifest_checksum: str,
     processing_revision: str | None = None,
     dataset_id: str | None = None,
+    requested_version_name: str | None = None,
+    requested_version_number: str | None = None,
     model_version_id: str | None = None,
     storage_path: str | None = None,
-    sources: list[str] | None = None,
+    sources: list[dict[str, Any] | PilotReportSource] | None = None,
+    pilot_fixture: Any = None,
 ) -> dict[str, Any]:
     """Valida y serializa el informe piloto con método, resultados, limitaciones y procedencia."""
+    if pilot_fixture is not None:
+        validate_fixture_version_reference(
+            dataset_version_id,
+            pilot_fixture,
+            requested_version_name=requested_version_name,
+            requested_version_number=requested_version_number,
+        )
     processing_revision = normalize_processing_revision(processing_revision)
     report_limitations = list(limitations)
     missing_revision_notice_present = any(
@@ -544,20 +717,29 @@ def build_pilot_report(
         and not missing_revision_notice_present
     ):
         report_limitations.append(PROCESSING_REVISION_MISSING_LIMITATION)
-
+    normalized_sources = (
+        [
+            source
+            if isinstance(source, PilotReportSource)
+            else PilotReportSource.model_validate(source)
+            for source in sources
+        ]
+        if sources
+        else "No informado"
+    )
     report = PilotReport(
         method=method,
         results=results,
         limitations=report_limitations,
         provenance=PilotReportProvenance(
-            dataset_id=dataset_id,
+            dataset_id=dataset_id or "No informado",
             dataset_version_id=dataset_version_id,
-            model_version_id=model_version_id,
+            model_version_id=model_version_id or "No informado",
             processing_revision=processing_revision,
             manifest=PilotManifestLink(
                 manifest_checksum=manifest_checksum,
                 storage_path=storage_path,
-                sources=sources or [],
+                sources=normalized_sources,
             ),
         ),
     )
@@ -591,6 +773,7 @@ def build_job_accepted_response(job: dict[str, Any]) -> dict[str, Any]:
         "message": "Trabajo encolado y en procesamiento.",
         "status_url": f"/api/v1/executions/{job_id}",
     }
+
 
 PILOT_ALLOWED_VARIABLES = {
     "chlorophyll_a": "chlorophyll_a",
@@ -804,3 +987,199 @@ def calculate_pilot_metrics(
         r2=r2_val,
         limitations=limitations,
     )
+
+
+class PilotReportConflictError(RuntimeError):
+    """Error de dominio cuando el trabajo piloto no admite persistir un informe."""
+
+
+def _optional_uuid_string(value: Any) -> str | None:
+    if value is None:
+        return None
+    try:
+        return str(UUID(str(value).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+def prepare_pilot_report_persistence_payload(
+    *,
+    job: dict[str, Any],
+    organization_id: str,
+    created_by: str | None,
+    requested_report: PilotReport | dict[str, Any] | None = None,
+    requested_title: str | None = None,
+) -> dict[str, Any]:
+    """Valida el estado del trabajo piloto y prepara el registro persistible (S3-59)."""
+    if not isinstance(job, dict):
+        raise TypeError("job debe ser un diccionario.")
+
+    job_id = _optional_uuid_string(job.get("id") or job.get("job_id"))
+    if job_id is None:
+        raise ValueError("El trabajo científico no posee un identificador UUID válido.")
+
+    job_status = str(job.get("status", "")).strip().lower()
+    if job_status != ScientificJobStatusEnum.COMPLETED.value:
+        raise PilotReportConflictError(
+            "Solo se pueden guardar informes vinculados a trabajos piloto completados."
+        )
+
+    job_result = job.get("result") if isinstance(job.get("result"), dict) else {}
+    job_config = job.get("config") if isinstance(job.get("config"), dict) else {}
+    raw_report = job_result.get("pilot_report")
+    if raw_report is None:
+        raise PilotReportConflictError(
+            "El trabajo completado no contiene un informe piloto para guardar."
+        )
+    canonical_report = (
+        raw_report
+        if isinstance(raw_report, PilotReport)
+        else PilotReport.model_validate(raw_report)
+    )
+    validated_report = canonical_report
+    if requested_report is not None:
+        validated_report = (
+            requested_report
+            if isinstance(requested_report, PilotReport)
+            else PilotReport.model_validate(requested_report)
+        )
+        canonical_references = canonical_report.provenance.model_dump(mode="json")
+        requested_references = validated_report.provenance.model_dump(mode="json")
+        for field in (
+            "dataset_id",
+            "dataset_version_id",
+            "scene_id",
+            "scene_identifier",
+            "model_version_id",
+            "manifest",
+        ):
+            if requested_references[field] != canonical_references[field]:
+                raise ValueError(
+                    f"La referencia '{field}' no coincide con la ejecución piloto."
+                )
+        requested_execution_id = requested_references["execution_job_id"]
+        if requested_execution_id not in ("No informado", job_id):
+            raise ValueError(
+                "execution_job_id no coincide con la ejecución piloto vinculada."
+            )
+
+    job_dataset_version_id = _optional_uuid_string(
+        job.get("dataset_version_id")
+        or job_result.get("dataset_version_id")
+        or job_config.get("version_id")
+        or job_config.get("dataset_version_id")
+    )
+    report_dataset_version_id = _optional_uuid_string(
+        validated_report.provenance.dataset_version_id
+    )
+    if (
+        job_dataset_version_id is not None
+        and report_dataset_version_id is not None
+        and job_dataset_version_id != report_dataset_version_id
+    ):
+        raise ValueError(
+            "La versión del dataset del informe no coincide con la ejecución piloto vinculada."
+        )
+
+    job_provenance = job_result.get("provenance")
+    job_provenance = job_provenance if isinstance(job_provenance, dict) else {}
+    job_dataset_id = _optional_uuid_string(
+        job_config.get("dataset_id") or job_provenance.get("dataset_id")
+    )
+    report_dataset_id = _optional_uuid_string(validated_report.provenance.dataset_id)
+    if (
+        job_dataset_id is not None
+        and report_dataset_id is not None
+        and job_dataset_id != report_dataset_id
+    ):
+        raise ValueError(
+            "El dataset del informe no coincide con la ejecución piloto vinculada."
+        )
+
+    job_model_version_id = _optional_uuid_string(
+        job.get("model_version_id")
+        or job_result.get("model_version_id")
+        or job_config.get("model_version_id")
+    )
+    report_model_version_id = _optional_uuid_string(
+        validated_report.provenance.model_version_id
+    )
+    if (
+        job_model_version_id is not None
+        and report_model_version_id is not None
+        and job_model_version_id != report_model_version_id
+    ):
+        raise ValueError(
+            "La versión del modelo del informe no coincide con la ejecución piloto vinculada."
+        )
+
+    resolved_dataset_version_id = report_dataset_version_id or job_dataset_version_id
+    resolved_model_version_id = report_model_version_id or job_model_version_id
+    resolved_dataset_id = report_dataset_id or job_dataset_id
+
+    raw_scene_id = (
+        job.get("scene_id") or job_result.get("scene_id") or job_config.get("scene_id")
+    )
+    resolved_scene_id = _optional_uuid_string(raw_scene_id)
+    if raw_scene_id is not None and resolved_scene_id is None:
+        raise ValueError("scene_id de la ejecución no es un UUID válido.")
+    raw_scene_identifier = (
+        job_result.get("scene_identifier")
+        or job_config.get("scene_identifier")
+        or validated_report.provenance.scene_identifier
+    )
+    scene_identifier = (
+        raw_scene_identifier.strip()
+        if isinstance(raw_scene_identifier, str) and raw_scene_identifier.strip()
+        else "No informado"
+    )
+    job_type = str(job.get("job_type", "")).strip().lower()
+    if job_type not in {"training", "estimation"}:
+        raise ValueError(
+            "El informe piloto solo admite trabajos training o estimation."
+        )
+
+    persisted_report = PilotReport(
+        job_type=job_type,
+        status=job_status,
+        generated_at=datetime.now(UTC),
+        method=validated_report.method,
+        results=validated_report.results,
+        limitations=list(
+            dict.fromkeys(
+                [
+                    *canonical_report.limitations,
+                    *validated_report.limitations,
+                    *PILOT_REQUIRED_LIMITATIONS,
+                ]
+            )
+        ),
+        provenance=PilotReportProvenance(
+            dataset_id=resolved_dataset_id or "No informado",
+            dataset_version_id=resolved_dataset_version_id
+            or validated_report.provenance.dataset_version_id,
+            scene_id=resolved_scene_id or "No informado",
+            scene_identifier=scene_identifier,
+            model_version_id=resolved_model_version_id or "No informado",
+            execution_job_id=job_id,
+            manifest=validated_report.provenance.manifest,
+        ),
+    )
+
+    normalized_title = (
+        requested_title.strip()
+        if isinstance(requested_title, str) and requested_title.strip()
+        else f"Informe piloto — {validated_report.method.model} ({validated_report.provenance.dataset_version_id})"
+    )
+    if len(normalized_title) > 200:
+        normalized_title = normalized_title[:200].rstrip()
+
+    return {
+        "organization_id": str(organization_id),
+        "job_id": job_id,
+        "dataset_version_id": resolved_dataset_version_id,
+        "model_version_id": resolved_model_version_id,
+        "title": normalized_title,
+        "report": persisted_report.model_dump(mode="json"),
+        "created_by": _optional_uuid_string(created_by),
+    }

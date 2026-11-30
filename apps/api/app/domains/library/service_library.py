@@ -1,13 +1,15 @@
+import hashlib
 import logging
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
 from postgrest.exceptions import APIError
 
 from apps.api.app.core.config import Settings
+from apps.api.app.domains.library import domain_library
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_AUTH_PROVIDER,
     LIBRARY_MODULE_NAME,
@@ -16,16 +18,38 @@ from apps.api.app.domains.library.domain_library import (
     LIBRARY_STATUS_ROUTE,
     RESOURCE_CREATE_ROLES,
     REVIEW_ROLES,
+    LibraryAccessDeniedError,
+    LibraryFileValidationError,
+    LibraryResourceNotFoundError,
+    LibraryVersionNotFoundError,
     SelfReviewForbiddenError,
+    build_library_version_record,
+    can_create_library_version,
+    can_read_library_version,
     ensure_not_self_review,
     extract_authenticated_subject,
     is_library_route_registered,
+    reconstruct_library_version_response,
+    validate_library_upload,
 )
 from apps.api.app.domains.library.model_library import (
+    LIBRARY_STORAGE_BUCKET,
+    LibraryStorageError,
+    fetch_active_memberships,
+    fetch_active_organization_membership,
+    fetch_library_resource,
+    fetch_library_resource_by_id,
+    fetch_library_resource_version_by_id,
+    fetch_library_version,
     get_library_environment_snapshot,
+    insert_library_publication_event,
+    insert_library_resource_version,
+    publish_approved_library_version,
+    upload_library_file_to_storage,
 )
 from apps.api.app.domains.library.schemas_library import (
     LibraryAuthorizationInfo,
+    LibraryFileUploadResponse,
     LibraryResourceCreate,
     LibraryResourceCreated,
     LibraryResourceListItem,
@@ -33,10 +57,65 @@ from apps.api.app.domains.library.schemas_library import (
     LibraryResourceVersionDetails,
     LibraryResourceVersionPublished,
     LibraryStartupStatus,
+    LibraryVersionCreate,
     ReviewDecisionInput,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def upload_library_file_service(
+    client: Any,
+    *,
+    raw_filename: str | None,
+    content_type: str | None,
+    content: bytes,
+    uploaded_by: str,
+    max_bytes: int | None = None,
+) -> LibraryFileUploadResponse:
+    """Valida el archivo antes de subirlo y coordina el envío a Storage."""
+    effective_max_bytes = (
+        domain_library.MAX_LIBRARY_FILE_BYTES if max_bytes is None else max_bytes
+    )
+    try:
+        safe_name, extension, resolved_mime = validate_library_upload(
+            filename=raw_filename,
+            content_type=content_type,
+            size_bytes=len(content),
+            max_bytes=effective_max_bytes,
+        )
+    except LibraryFileValidationError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message,
+        ) from exc
+
+    digest = hashlib.sha256(content).hexdigest()[:16]
+    storage_path = f"{uploaded_by}/{uuid4()}-{digest}{extension}"
+
+    try:
+        stored = upload_library_file_to_storage(
+            client,
+            storage_path=storage_path,
+            content=content,
+            content_type=resolved_mime,
+            bucket=LIBRARY_STORAGE_BUCKET,
+        )
+    except LibraryStorageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    return LibraryFileUploadResponse(
+        filename=safe_name,
+        extension=extension,
+        content_type=resolved_mime,
+        size_bytes=len(content),
+        bucket=stored["bucket"],
+        storage_path=stored["storage_path"],
+        uploaded_by=uploaded_by,
+    )
 
 
 def collect_application_route_paths(
@@ -146,6 +225,67 @@ def verify_library_module_startup(
         startup_status.environment,
     )
     return startup_status
+
+
+def create_library_version_service(
+    client: Any,
+    payload: LibraryVersionCreate,
+    user_id: UUID,
+) -> dict[str, Any]:
+    resource = fetch_library_resource_by_id(client, payload.resource_id)
+    if resource is None:
+        raise LibraryResourceNotFoundError(
+            "No se encontró el recurso de biblioteca."
+        )
+
+    owner_org_id = str(resource.get("owner_organization_id") or "")
+    membership = fetch_active_organization_membership(client, owner_org_id, user_id)
+    if membership is None:
+        # Oculta existencia de recursos de otras organizaciones para evitar enumeración.
+        raise LibraryResourceNotFoundError(
+            "No se encontró el recurso de biblioteca."
+        )
+
+    if not can_create_library_version(membership.get("role")):
+        raise LibraryAccessDeniedError(
+            "No tienes permisos para crear versiones en este recurso de biblioteca."
+        )
+
+    record = build_library_version_record(payload, user_id)
+    inserted = insert_library_resource_version(client, record)
+    return reconstruct_library_version_response(inserted)
+
+
+def get_library_version_service(
+    client: Any,
+    version_id: UUID,
+    user_id: UUID,
+) -> dict[str, Any]:
+    row = fetch_library_resource_version_by_id(client, version_id)
+    if row is None:
+        raise LibraryVersionNotFoundError(
+            "Versión de biblioteca no encontrada."
+        )
+
+    resource_id = UUID(str(row["resource_id"]))
+    resource = fetch_library_resource_by_id(client, resource_id)
+    if resource is None:
+        raise LibraryVersionNotFoundError(
+            "Versión de biblioteca no encontrada."
+        )
+
+    owner_org_id = str(resource.get("owner_organization_id") or "")
+    membership = fetch_active_organization_membership(client, owner_org_id, user_id)
+    if not can_read_library_version(
+        resource_visibility=resource.get("visibility"),
+        version_status=row.get("status"),
+        has_active_membership=membership is not None,
+    ):
+        raise LibraryVersionNotFoundError(
+            "Versión de biblioteca no encontrada."
+        )
+
+    return reconstruct_library_version_response(row)
 
 
 def _validate_membership(
@@ -438,8 +578,6 @@ def get_library_resource_version_service(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La base de datos devolvió una versión con formato inválido.",
         ) from exc
-
-
 def list_library_resources_service(
     client,
     user_id: str,
@@ -531,3 +669,133 @@ def publish_library_resource_version_service(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="La base de datos devolvió una publicación con formato inválido.",
         ) from exc
+def publish_library_version_service(
+    client, version_id: UUID, actor_id: UUID
+) -> dict:
+    try:
+        version = fetch_library_version(client, str(version_id))
+    except Exception as exc:
+        logger.exception(
+            "No se pudo consultar la versión de biblioteca | version_id=%s",
+            version_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo consultar la versión de biblioteca.",
+        ) from exc
+
+    if version is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
+
+    try:
+        resource = fetch_library_resource(client, version["resource_id"])
+    except Exception as exc:
+        logger.exception(
+            "No se pudo consultar el recurso de biblioteca | version_id=%s",
+            version_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo consultar el recurso de biblioteca.",
+        ) from exc
+
+    if resource is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
+
+    organization_id = str(resource["owner_organization_id"])
+    try:
+        memberships = fetch_active_memberships(
+            client, str(actor_id), organization_id
+        )
+    except Exception as exc:
+        logger.exception(
+            "No se pudo comprobar la membresía de biblioteca | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo comprobar la membresía de biblioteca.",
+        ) from exc
+
+    if not memberships:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La versión de biblioteca no existe.",
+        )
+
+    if not any(
+        str(membership.get("role", "")).strip().lower() == "org_admin"
+        for membership in memberships
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permisos para publicar esta versión.",
+        )
+
+    if version.get("status") != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Solo se pueden publicar versiones aprobadas.",
+        )
+
+    try:
+        updated_versions = publish_approved_library_version(client, str(version_id))
+    except Exception as exc:
+        logger.exception(
+            "No se pudo publicar la versión de biblioteca | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="No se pudo publicar la versión de biblioteca.",
+        ) from exc
+
+    if not updated_versions:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="La versión cambió antes de poder publicarse.",
+        )
+
+    event_date = datetime.now(UTC)
+    event = {
+        "actor": str(actor_id),
+        "action": "publish",
+        "resource_type": "library_resource_version",
+        "resource_id": str(version_id),
+        "event_date": event_date.isoformat(),
+        "organization_id": organization_id,
+        "metadata": {"version": version["version"]},
+    }
+
+    try:
+        insert_library_publication_event(client, event)
+    except Exception as exc:
+        logger.exception(
+            "No se pudo registrar la auditoría de publicación | "
+            "version_id=%s organization_id=%s",
+            version_id,
+            organization_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="La versión se publicó, pero no se pudo registrar su auditoría.",
+        ) from exc
+
+    return {
+        "version_id": version_id,
+        "actor": actor_id,
+        "event_date": event_date,
+        "version": version["version"],
+        "operation": "publish",
+        "status": "published",
+    }
