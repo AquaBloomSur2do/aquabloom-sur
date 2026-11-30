@@ -1,7 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import type { FeatureCollection, Geometry } from 'geojson';
 import BaseMap from '../components/Map/BaseMap';
+import { PageState } from '../components/PageState';
+import {
+  ApiError,
+  getApiErrorCorrelationId,
+  isRetryableQueryError,
+} from '../services/apiClient';
 import { PilotReportPanel } from '../components/PilotReportPanel';
 import { executionsService } from '../services/executions';
 import {
@@ -9,7 +15,6 @@ import {
   resolvePilotReportId,
 } from '../services/pilotReports';
 import type { SavedPilotReport } from '../services/pilotReports';
-import { ApiError } from '../services/apiClient';
 import {
   buildPilotReportFilename,
   buildPilotReportMarkdown,
@@ -47,6 +52,12 @@ const statusPresentation: Record<
 
 interface ScientificJobDetailProps {
   pollIntervalMs?: number;
+}
+
+interface JobLoadError {
+  message: string;
+  correlationId: string | null;
+  retryable: boolean;
 }
 
 function isInProgressStatus(status: JobStatusResponse['status']): boolean {
@@ -306,12 +317,6 @@ function resolveLoadErrorMessage(
       : 'No se pudo cargar el detalle del trabajo.';
 }
 
-function resolveCorrelationId(error: unknown): string | null {
-  return error instanceof ApiError && error.correlationId
-    ? error.correlationId
-    : null;
-}
-
 function isPointPredictionList(
   predictions: number[] | PointPredictionItem[] | undefined
 ): predictions is PointPredictionItem[] {
@@ -456,20 +461,28 @@ export function ScientificJobDetail({
   const isEstimationRoute = pathname.startsWith('/estimations');
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<JobLoadError | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [retryRequest, setRetryRequest] = useState<{
+    jobId: string;
+    token: number;
+  } | null>(null);
+  const handledRetryTokenRef = useRef(0);
   const [reportPanelOpen, setReportPanelOpen] = useState(false);
   const [savedPilotReport, setSavedPilotReport] =
     useState<SavedPilotReport | null>(null);
   const [pilotReportLoading, setPilotReportLoading] = useState(false);
   const [pilotReportError, setPilotReportError] = useState<string | null>(null);
   const [pilotReportReloadTick, setPilotReportReloadTick] = useState(0);
-  const [errorCorrelationId, setErrorCorrelationId] = useState<string | null>(
-    null
-  );
 
   useEffect(() => {
     if (!jobId) return;
 
+    const isManualRetry = Boolean(
+      retryRequest &&
+        retryRequest.jobId === jobId &&
+        retryRequest.token > handledRetryTokenRef.current
+    );
     let active = true;
     let activeController = new AbortController();
     let pollTimer: number | null = null;
@@ -480,14 +493,17 @@ export function ScientificJobDetail({
       pollAttempts += 1;
 
       if (isInitialLoad) {
-        setLoading(true);
-        setError(null);
-        setErrorCorrelationId(null);
-        setJob(null);
-        setReportPanelOpen(false);
-        setSavedPilotReport(null);
-        setPilotReportLoading(false);
-        setPilotReportError(null);
+        if (isManualRetry) {
+          setIsRetrying(true);
+        } else {
+          setLoading(true);
+          setError(null);
+          setJob(null);
+          setReportPanelOpen(false);
+          setSavedPilotReport(null);
+          setPilotReportLoading(false);
+          setPilotReportError(null);
+        }
       }
 
       activeController = new AbortController();
@@ -501,13 +517,15 @@ export function ScientificJobDetail({
 
         setJob(response);
         setError(null);
-        setErrorCorrelationId(null);
 
         if (isInProgressStatus(response.status)) {
           if (pollAttempts >= MAX_POLL_ATTEMPTS) {
-            setError(
-              'El sondeo automático se detuvo después de 40 consultas. Vuelve a cargar la vista para consultar el estado actualizado.'
-            );
+            setError({
+              message:
+                'El sondeo automático se detuvo después de 40 consultas. Vuelve a cargar la vista para consultar el estado actualizado.',
+              correlationId: null,
+              retryable: true,
+            });
             return;
           }
 
@@ -517,12 +535,22 @@ export function ScientificJobDetail({
         }
       } catch (loadError) {
         if (active && !activeController.signal.aborted) {
-          setError(resolveLoadErrorMessage(loadError, isEstimationRoute));
-          setErrorCorrelationId(resolveCorrelationId(loadError));
+          setError({
+            message: resolveLoadErrorMessage(loadError, isEstimationRoute),
+            correlationId: getApiErrorCorrelationId(loadError),
+            retryable: isRetryableQueryError(loadError),
+          });
         }
       } finally {
         if (active && isInitialLoad) {
+          // Se marca como atendido solo al completar la carga activa: en
+          // StrictMode el primer montaje se aborta y el segundo debe seguir
+          // reconociendo el mismo token como reintento manual.
+          if (isManualRetry && retryRequest) {
+            handledRetryTokenRef.current = retryRequest.token;
+          }
           setLoading(false);
+          setIsRetrying(false);
         }
       }
     };
@@ -536,7 +564,18 @@ export function ScientificJobDetail({
         window.clearTimeout(pollTimer);
       }
     };
-  }, [jobId, pollIntervalMs, isEstimationRoute]);
+  }, [jobId, pollIntervalMs, isEstimationRoute, retryRequest, setError]);
+
+  const handleRetry = () => {
+    if (!jobId || isRetrying) return;
+    setIsRetrying(true);
+    setRetryRequest((current) => ({
+      jobId,
+      // Monotónico entre trabajos: reiniciarlo por jobId haría `1 > 1` falso
+      // tras navegar y el reintento limpiaría la ficha (setJob(null)).
+      token: (current?.token ?? 0) + 1,
+    }));
+  };
 
   const isEstimationView = job
     ? job.job_type === 'estimation'
@@ -788,23 +827,52 @@ export function ScientificJobDetail({
             : 'Cargando detalle del trabajo...'}
         </p>
       ) : error && !job ? (
-        <div className="status-banner danger" role="alert">
-          <span>{error}</span>
-          {errorCorrelationId && (
-            <span className="card-note">
-              Referencia de correlación: {errorCorrelationId}
-            </span>
-          )}
-        </div>
+        <PageState
+          variant="error"
+          title={
+            isEstimationView
+              ? 'No se pudo consultar la estimación'
+              : 'No se pudo consultar el trabajo'
+          }
+          message={error.message}
+          onRetry={error.retryable ? handleRetry : undefined}
+          isRetrying={isRetrying}
+          correlationId={error.correlationId}
+        />
       ) : job ? (
         <main className="grid">
           {error && (
-            <div className="status-banner danger detail-full" role="alert">
-              <span>{error}</span>
-              {errorCorrelationId && (
-                <span className="card-note">
-                  Referencia de correlación: {errorCorrelationId}
-                </span>
+            <div
+              className={`status-banner ${
+                error.retryable ? 'warning' : 'danger'
+              } detail-full`}
+              role="alert"
+              aria-busy={isRetrying || undefined}
+            >
+              <div>
+                <p>{error.message}</p>
+                {error.correlationId && (
+                  <p className="card-note">
+                    Referencia de correlación:{' '}
+                    <span className="code-pill">{error.correlationId}</span>
+                  </p>
+                )}
+                {!error.retryable && (
+                  <p className="card-note">
+                    Este error no admite reintento automático.
+                  </p>
+                )}
+              </div>
+              {error.retryable && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleRetry}
+                  disabled={isRetrying}
+                  aria-busy={isRetrying || undefined}
+                >
+                  {isRetrying ? 'Reintentando...' : 'Reintentar'}
+                </button>
               )}
             </div>
           )}

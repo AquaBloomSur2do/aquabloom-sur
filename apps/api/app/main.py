@@ -40,6 +40,9 @@ from apps.api.app.domains.internal.controller_internal import (
 from apps.api.app.domains.library.controller_library import (
     router as library_router,
 )
+from apps.api.app.domains.library.review_requests_controller_library import (
+    router as library_review_requests_router,
+)
 from apps.api.app.domains.library.version_reviews_controller_library import (
     router as library_version_reviews_router,
 )
@@ -199,6 +202,7 @@ app.include_router(dataset_router, responses=COMMON_RESPONSES)
 app.include_router(execution_router)
 app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
+app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
 app.include_router(library_version_reviews_router, responses=COMMON_RESPONSES)
 
 app.add_middleware(
