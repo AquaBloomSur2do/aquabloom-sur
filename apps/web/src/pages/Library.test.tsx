@@ -176,6 +176,39 @@ describe('Library pages', () => {
     ).toBeInTheDocument();
   });
 
+  it('muestra aviso no bloqueante si falla la carga de lagos pero mantiene los recursos', async () => {
+    vi.mocked(fetchActiveLibraryLakes).mockRejectedValueOnce(
+      new Error('Error al cargar lagos')
+    );
+    vi.mocked(listLibraryResources).mockResolvedValueOnce([villarricaResource]);
+
+    renderLibraryApp('/library');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Error al cargar lagos'
+    );
+    expect(
+      screen.getByRole('link', { name: 'Guía del Lago Villarrica' })
+    ).toBeInTheDocument();
+  });
+
+  it('muestra mensaje vacío contextual cuando no hay recursos para el lago seleccionado', async () => {
+    vi.mocked(listLibraryResources).mockImplementation(async (options) => {
+      const lakeId =
+        options && !(options instanceof AbortSignal) ? options.lakeId : undefined;
+      if (lakeId === 'lake-2') {
+        return [];
+      }
+      return [villarricaResource, llanquihueResource];
+    });
+
+    renderLibraryApp('/library?lake_id=lake-2');
+
+    expect(
+      await screen.findByText('No hay recursos visibles para el lago seleccionado.')
+    ).toBeInTheDocument();
+  });
+
   it('permite registrar una decisión para una versión enviada a revisión', async () => {
     const submittedVersion: LibraryVersion = {
       ...currentVersion,
@@ -209,11 +242,61 @@ describe('Library pages', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
 
-    await waitFor(() => expect(reviewLibraryVersion).toHaveBeenCalledWith('version-1', {
+    await waitFor(() =>
+      expect(reviewLibraryVersion).toHaveBeenCalledWith('version-1', {
+        decision: 'approved',
+        reason: 'Aprobado tras revisión técnica',
+      })
+    );
+    expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
+  });
+
+  it('registra una decisión para una solicitud de revisión existente', async () => {
+    const reviewRequest = {
+      id: 'rev-1',
+      resource_version_id: 'version-1',
+      organization_id: 'org-1',
+      author_id: 'user-1',
+      status: 'submitted' as const,
+      decision: null,
+      reason: null,
+      submitted_at: '2026-11-29T01:00:00Z',
+      decided_by: null,
+      decided_at: null,
+    };
+    const submittedVersion: LibraryVersion = {
+      ...currentVersion,
+      status: 'submitted',
+      review_request: reviewRequest,
+    };
+    vi.mocked(getLibraryResource).mockResolvedValue({
+      ...villarricaResource,
+      version: submittedVersion,
+    });
+    vi.mocked(listLibraryResourceVersions).mockResolvedValue([submittedVersion]);
+    vi.mocked(decideLibraryReviewRequest).mockResolvedValue({
+      ...reviewRequest,
+      status: 'approved',
       decision: 'approved',
       reason: 'Aprobado tras revisión técnica',
-    }));
-    expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
+      decided_by: 'reviewer-1',
+      decided_at: '2026-11-29T02:00:00Z',
+    });
+
+    renderLibraryApp('/library/resource-1');
+
+    fireEvent.change(await screen.findByLabelText('Motivo de la decisión'), {
+      target: { value: 'Aprobado tras revisión técnica' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
+
+    await waitFor(() =>
+      expect(decideLibraryReviewRequest).toHaveBeenCalledWith('rev-1', {
+        decision: 'approved',
+        reason: 'Aprobado tras revisión técnica',
+      })
+    );
+    expect(reviewLibraryVersion).not.toHaveBeenCalled();
   });
 
   it('muestra los datos de la versión y permite seleccionar otra', async () => {

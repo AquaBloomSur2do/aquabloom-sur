@@ -171,10 +171,14 @@ export async function listLibraryResources(
   if (!organizationId) {
     throw new Error('No se pudo determinar la organización activa.');
   }
-  const resources = await apiClient.get<LibraryResource[]>('library/resources', {
-    signal,
-    headers: { 'X-Organization-ID': organizationId },
-  });
+  const query = lakeId ? `?lake_id=${encodeURIComponent(lakeId)}` : '';
+  const resources = await apiClient.get<LibraryResource[]>(
+    `library/resources${query}`,
+    {
+      signal,
+      headers: { 'X-Organization-ID': organizationId },
+    }
+  );
 
   if (!lakeId) {
     return resources;
@@ -213,6 +217,21 @@ export async function reviewLibraryVersion(
     `library/versions/${encodeURIComponent(versionId)}/reviews`,
     { decision: input.decision, reason: trimmedReason },
     { signal }
+  );
+}
+
+export async function submitLibraryVersionForReview(
+  versionId: string,
+  signal?: AbortSignal
+): Promise<LibraryReviewRequest> {
+  const organizationId = await getActiveOrganizationId(signal);
+  if (!organizationId) {
+    throw new Error('No se pudo determinar la organización activa.');
+  }
+  return apiClient.post<LibraryReviewRequest>(
+    `library/versions/${encodeURIComponent(versionId)}/review-requests`,
+    undefined,
+    { signal, headers: { 'X-Organization-ID': organizationId } }
   );
 }
 
