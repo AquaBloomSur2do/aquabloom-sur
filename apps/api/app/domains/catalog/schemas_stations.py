@@ -45,14 +45,6 @@ class StationCreate(BaseModel):
         assert cleaned is not None
         return cleaned
 
-    @field_validator("status")
-    @classmethod
-    def require_non_null_status(cls, value: str | None) -> str:
-        if value is None:
-            raise ValueError("status debe ser 'active' o 'inactive'.")
-        return value
-
-
 class CoordinatesUpdate(BaseModel):
     latitude: float = Field(..., ge=-90.0, le=90.0)
     longitude: float = Field(..., ge=-180.0, le=180.0)

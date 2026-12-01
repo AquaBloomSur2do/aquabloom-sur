@@ -28,10 +28,6 @@ class StationOutsideLakeError(ValueError):
     """El punto de la estación queda fuera del polígono del lago."""
 
 
-class StationFieldValidationError(ValueError):
-    """Campos de estación inválidos."""
-
-
 class StationCodeConflictError(Exception):
     """El código ya está usado por otra estación del lago."""
 
@@ -117,11 +113,15 @@ def update_station(station_id: UUID, data: StationUpdate, *, actor_id: UUID | st
             updated = model_stations.update_station(connection, station_id, changes)
             if updated is None:
                 raise StationNotFoundError(str(station_id))
-            model_stations.insert_station_audit_event(
-                connection, actor_id=actor_id, action="update",
-                station_id=station_id, organization_id=station["organization_id"],
-                changed_fields=sorted(changes),
-            )
+            if changes:
+                model_stations.insert_station_audit_event(
+                    connection,
+                    actor_id=actor_id,
+                    action="update",
+                    station_id=station_id,
+                    organization_id=station["organization_id"],
+                    changed_fields=sorted(changes),
+                )
             return updated
     except UniqueViolation as exc:
         _raise_if_duplicate_code(exc)

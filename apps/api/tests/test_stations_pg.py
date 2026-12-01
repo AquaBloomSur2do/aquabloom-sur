@@ -422,7 +422,7 @@ def test_patch_actualiza_campos_parciales(
     assert database.fetch_one(
         "SELECT code FROM public.stations WHERE id = %s", (station["id"],)
     )["code"].startswith("UPD-")
-    pg_cleanup.audit_station_ids.append(station["id"])
+    pg_cleanup.audit_station_ids.append(str(station["id"]))
     audit_count = database.fetch_one(
         """
         SELECT count(*) AS total FROM public.audit_events
@@ -593,3 +593,126 @@ def test_patch_sin_catalog_update_da_403(
 
     assert response.status_code == 403
     _assert_correlation(response)
+
+
+def test_post_con_status_null_crea_estacion_activa(
+    api_client, create_pg_user, create_pg_lake, pg_cleanup
+):
+    user = create_pg_user(role="investigador")
+    lake = create_pg_lake()
+
+    response = api_client.post(
+        STATIONS_PATH.format(lake_id=lake["id"]),
+        json={
+            "code": f"NULLST-{_tag()}",
+            "name": "Estación con status nulo",
+            "latitude": -39.25,
+            "longitude": -72.05,
+            "status": None,
+        },
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 201
+    station_id = response.json()["id"]
+    pg_cleanup.station_ids.append(station_id)
+    stored = database.fetch_one(
+        "SELECT status FROM public.stations WHERE id = %s", (station_id,)
+    )
+    assert stored["status"] == "active"
+    audit = database.fetch_one(
+        """
+        SELECT metadata FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station_id,),
+    )
+    assert "status" in audit["metadata"]["changed_fields"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"source": "DGA", "activity": "Monitoreo"}],
+    ids=["cuerpo-vacio", "solo-campos-ignorados"],
+)
+def test_patch_sin_cambios_no_registra_auditoria(
+    api_client, create_pg_user, create_pg_lake, insert_station, payload
+):
+    user = create_pg_user(role="administrador")
+    lake = create_pg_lake()
+    station = insert_station(lake["id"])
+
+    before = database.fetch_one(
+        """
+        SELECT count(*) AS total FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station["id"],),
+    )["total"]
+
+    response = api_client.patch(
+        f"/api/v1/stations/{station['id']}",
+        json=payload,
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(station["id"])
+    assert response.json()["name"] == station["name"]
+    after = database.fetch_one(
+        """
+        SELECT count(*) AS total FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station["id"],),
+    )["total"]
+    assert after == before
+
+
+def test_patch_con_cambios_registra_un_evento_update(
+    api_client,
+    create_pg_user,
+    create_pg_organization,
+    create_pg_lake,
+    insert_station,
+):
+    user = create_pg_user(role="administrador")
+    organization = create_pg_organization()
+    lake = create_pg_lake(organization_id=organization["id"])
+    station = insert_station(lake["id"])
+
+    before = database.fetch_one(
+        """
+        SELECT count(*) AS total FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station["id"],),
+    )["total"]
+
+    response = api_client.patch(
+        f"/api/v1/stations/{station['id']}",
+        json={"name": "Estación renombrada"},
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 200
+    after = database.fetch_one(
+        """
+        SELECT count(*) AS total FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station["id"],),
+    )["total"]
+    event = database.fetch_one(
+        """
+        SELECT actor, action, organization_id, metadata
+        FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station["id"],),
+    )
+    assert after - before == 1
+    assert event["actor"] == user["id"]
+    assert event["action"] == "update"
+    assert event["organization_id"] == organization["id"]
+    assert event["metadata"] == {"changed_fields": ["name"]}

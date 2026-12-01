@@ -127,13 +127,14 @@ class PgCleanup:
         self.user_ids.append(str(user_id))
 
     def purge(self) -> None:
-        if self.audit_station_ids:
+        station_audit_ids = sorted(set(self.station_ids) | set(self.audit_station_ids))
+        if station_audit_ids:
             database.execute(
                 """
                 DELETE FROM public.audit_events
                 WHERE resource_type = 'station' AND resource_id = ANY(%s::uuid[])
                 """,
-                (self.audit_station_ids,),
+                (station_audit_ids,),
             )
         steps = (
             ("public.samples", self.sample_ids),

@@ -70,11 +70,6 @@ def create_station(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
-    except service_stations.StationFieldValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from None
     except service_stations.StationCodeConflictError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -114,11 +109,6 @@ def patch_station(
             detail=str(exc),
         ) from None
     except service_stations.StationOutsideLakeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from None
-    except service_stations.StationFieldValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
