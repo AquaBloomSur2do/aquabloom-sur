@@ -19,7 +19,12 @@ import jwt
 import pytest
 
 from apps.api.app.core import database
-from apps.api.app.core.auth import hash_refresh_token, verify_jwt
+from apps.api.app.core.auth import (
+    create_auth_session,
+    create_user_with_profile,
+    hash_refresh_token,
+    verify_jwt,
+)
 from apps.api.app.core.config import settings
 
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
@@ -188,6 +193,43 @@ def test_register_acepta_password_de_15_y_256_caracteres(register_user):
     assert register_user(password="p" * 256).status_code == 201
 
 
+def test_alta_y_sesion_en_la_misma_transaccion_se_revierten_juntas(pg_cleanup):
+    """Si algo falla después del alta (p. ej. la sesión), no queda usuario huérfano."""
+    email = _email()
+    with (
+        pytest.raises(RuntimeError, match="falla simulada"),
+        database.get_db_connection() as connection,
+    ):
+        user = create_user_with_profile(
+            email, STRONG_PASSWORD, "Ana Rollback", connection=connection
+        )
+        pg_cleanup.track_user(user["id"])
+        create_auth_session(user["id"], connection=connection)
+        raise RuntimeError("falla simulada después de crear usuario y sesión")
+
+    assert database.fetch_one(
+        "SELECT 1 FROM public.users WHERE email = %s", (email,)
+    ) is None
+    assert database.fetch_one(
+        "SELECT 1 FROM public.profiles WHERE email = %s", (email,)
+    ) is None
+    assert database.fetch_one(
+        "SELECT 1 FROM public.auth_sessions WHERE user_id = %s", (user["id"],)
+    ) is None
+
+
+def test_register_reintento_tras_rollback_no_da_409(register_user):
+    """El correo de un alta revertida queda libre para registrarse de nuevo."""
+    email = _email()
+    with (
+        pytest.raises(RuntimeError, match="falla simulada"),
+        database.get_db_connection() as connection,
+    ):
+        create_user_with_profile(email, STRONG_PASSWORD, "Ana", connection=connection)
+        raise RuntimeError("falla simulada")
+    assert register_user(email=email).status_code == 201
+
+
 def test_register_correo_duplicado_da_409_sin_importar_mayusculas(register_user):
     email = _email()
     assert register_user(email=email).status_code == 201
@@ -315,6 +357,9 @@ def test_login_con_bd_caida_da_503(api_client, restore_pg_pool):
     body = response.json()
     assert body["error"] == "ServiceUnavailable"
     assert "postgresql://" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
+    assert response.headers["x-correlation-id"] == body["correlation_id"]
 
 
 # --- POST /auth/refresh --------------------------------------------------------------
@@ -491,3 +536,66 @@ def test_me_rechaza_token_ausente_invalido_o_usuario_inactivo(
     response = api_client.get("/auth/me", headers=inactive["headers"])
     assert response.status_code == 401
     assert response.json()["details"] == {"code": "INACTIVE_USER"}
+
+
+# --- Cabeceras anti-caché también en errores -------------------------------------------
+
+
+def test_errores_de_auth_salen_con_no_store_y_correlation(
+    api_client, create_pg_user, register_user, monkeypatch
+):
+    user = create_pg_user()
+    duplicated = _email()
+    assert register_user(email=duplicated).status_code == 201
+
+    session_errors = {
+        "register 409": lambda: register_user(email=duplicated),
+        "register 422": lambda: register_user(password="corta"),
+        "login 401": lambda: _login(api_client, user["email"], "clave-incorrecta"),
+        "login 422": lambda: api_client.post("/auth/login", json={"email": "a@b.cl"}),
+        "refresh 401": lambda: api_client.post(
+            "/auth/refresh", json={"refresh_token": "no-existe"}
+        ),
+        "refresh 422": lambda: api_client.post("/auth/refresh", json={}),
+    }
+    other_errors = {
+        "logout 401": lambda: api_client.post("/auth/logout"),
+        "logout 401 sin sid": lambda: api_client.post(
+            "/auth/logout", headers=user["headers"]
+        ),
+        "me 401": lambda: api_client.get("/auth/me"),
+    }
+    expected = {
+        "register 409": 409,
+        "register 422": 422,
+        "login 401": 401,
+        "login 422": 422,
+        "refresh 401": 401,
+        "refresh 422": 422,
+        "logout 401": 401,
+        "logout 401 sin sid": 401,
+        "me 401": 401,
+    }
+
+    for name, call in {**session_errors, **other_errors}.items():
+        response = call()
+        assert response.status_code == expected[name], name
+        assert response.headers["cache-control"] == "no-store", name
+        body = response.json()
+        assert set(body) >= {"error", "message", "correlation_id"}, name
+        assert response.headers["x-correlation-id"] == body["correlation_id"], name
+        if name in session_errors:
+            assert response.headers["pragma"] == "no-cache", name
+
+    monkeypatch.setattr(settings, "allow_registration", False)
+    forbidden = api_client.post("/auth/register", json={})
+    assert forbidden.status_code == 403
+    assert forbidden.headers["cache-control"] == "no-store"
+    assert forbidden.headers["pragma"] == "no-cache"
+
+
+def test_401_de_auth_conserva_www_authenticate(api_client):
+    response = api_client.post("/auth/refresh", json={"refresh_token": "no-existe"})
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.json()["error"] == "Unauthorized"

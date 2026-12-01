@@ -176,12 +176,16 @@ def create_user_with_profile(
     full_name: str,
     *,
     role: str = DEFAULT_USER_ROLE,
+    connection: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Inserta `public.users` y `public.profiles` en UNA transacción.
 
     Si falla el perfil, el usuario se revierte. El endpoint público de registro NO
     debe aceptar `role` desde el cuerpo de la solicitud (usar el valor por defecto).
     Lanza `EmailAlreadyRegisteredError` si el correo ya existe.
+
+    Pasar `connection` para hacer el alta dentro de la transacción del llamador (p. ej.
+    registro + sesión inicial): si algo falla después, el usuario también se revierte.
     """
     normalized = normalize_email(email)
     name = full_name.strip()
@@ -193,24 +197,33 @@ def create_user_with_profile(
         raise ValueError("Rol no permitido.")
     password_hash = hash_password(password)
 
+    def insert_user_and_profile(
+        conn: psycopg.Connection,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        user = conn.execute(
+            """
+            INSERT INTO public.users (email, password_hash, role)
+            VALUES (%s, %s, %s)
+            RETURNING id, email, role, status, created_at
+            """,
+            (normalized, password_hash, role),
+        ).fetchone()
+        profile = conn.execute(
+            """
+            INSERT INTO public.profiles (id, name, email)
+            VALUES (%s, %s, %s)
+            RETURNING name
+            """,
+            (user["id"], name, normalized),
+        ).fetchone()
+        return user, profile
+
     try:
-        with get_db_connection() as connection:
-            user = connection.execute(
-                """
-                INSERT INTO public.users (email, password_hash, role)
-                VALUES (%s, %s, %s)
-                RETURNING id, email, role, status, created_at
-                """,
-                (normalized, password_hash, role),
-            ).fetchone()
-            profile = connection.execute(
-                """
-                INSERT INTO public.profiles (id, name, email)
-                VALUES (%s, %s, %s)
-                RETURNING name
-                """,
-                (user["id"], name, normalized),
-            ).fetchone()
+        if connection is not None:
+            user, profile = insert_user_and_profile(connection)
+        else:
+            with get_db_connection() as own_connection:
+                user, profile = insert_user_and_profile(own_connection)
     except UniqueViolation as exc:
         if exc.diag.constraint_name == USERS_EMAIL_UNIQUE_CONSTRAINT:
             raise EmailAlreadyRegisteredError(normalized) from None

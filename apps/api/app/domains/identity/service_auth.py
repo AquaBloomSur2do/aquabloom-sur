@@ -64,15 +64,20 @@ def build_session_response(
 
 
 def register(data: RegisterInput) -> dict[str, Any]:
-    """Alta pública como `auditor` y sesión inicial.
+    """Alta pública como `auditor` y sesión inicial en UNA transacción.
 
+    Si la sesión no se puede crear, el usuario y su perfil se revierten (no quedan
+    cuentas sin sesión que bloqueen un reintento con 409).
     Lanza `EmailAlreadyRegisteredError` si el correo ya existe (el controller → 409).
     """
-    user = create_user_with_profile(data.email, data.password, data.full_name)
-    session, refresh_token = create_auth_session(user["id"])
-    access_token = create_access_token(
-        user["id"], user["email"], user["role"], session["id"]
-    )
+    with get_db_connection() as connection:
+        user = create_user_with_profile(
+            data.email, data.password, data.full_name, connection=connection
+        )
+        session, refresh_token = create_auth_session(user["id"], connection=connection)
+        access_token = create_access_token(
+            user["id"], user["email"], user["role"], session["id"]
+        )
     return build_session_response(user, access_token, refresh_token)
 
 
