@@ -22,6 +22,7 @@ from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_catalog import (
     router as catalog_router,
 )
+from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.dataset.controller_dataset import (
     router as dataset_router,
 )
@@ -182,6 +183,7 @@ app.include_router(gateway_router)
 if executions_bridge_router is not None:
     app.include_router(executions_bridge_router)
 app.include_router(identity_router)
+app.include_router(lakes_router)
 app.include_router(catalog_router)
 app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)

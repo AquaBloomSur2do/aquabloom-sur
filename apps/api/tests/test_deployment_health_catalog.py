@@ -15,7 +15,7 @@ os.environ.setdefault("SUPABASE_KEY", "test-key")
 
 from apps.api.app.core.config import Settings
 from apps.api.app.core.system import get_system_settings
-from apps.api.app.domains.catalog import controller_catalog
+from apps.api.app.domains.catalog import service_lakes
 from apps.api.app.gateway.health_gateway import (
     get_database_health_checker,
     get_health_http_client_factory,
@@ -334,7 +334,9 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
     def fake_db_checker() -> dict[str, Any]:
         return {"status": "ok", "detail": "Conectado"}
 
-    def fake_get_lakes_repository(*_args, **_kwargs) -> dict[str, Any]:
+    # Esta prueba verifica el script post-despliegue, no la consulta SQL del catálogo
+    # (cubierta contra PostgreSQL real en `test_lakes_pg.py`).
+    def fake_list_lakes(*_args, **_kwargs) -> dict[str, Any]:
         return {
             "items": [
                 {
@@ -351,11 +353,7 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
             "total": 1,
         }
 
-    monkeypatch.setattr(
-        controller_catalog,
-        "get_lakes_repository",
-        fake_get_lakes_repository,
-    )
+    monkeypatch.setattr(service_lakes, "list_lakes", fake_list_lakes)
     original_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_system_settings] = lambda: candidate_settings
     app.dependency_overrides[get_health_settings] = lambda: candidate_settings

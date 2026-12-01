@@ -1,52 +1,12 @@
-import json
 from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from shapely.geometry import mapping
-from shapely.wkt import loads as parse_wkt
+from pydantic import BaseModel, ConfigDict, Field
 
 # --- Esquemas de Lake ---
-
-
-class LakeBase(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    region: str = Field(..., min_length=1, max_length=255)
-    description: str | None = Field(None)
-
-    @field_validator("name", "region")
-    @classmethod
-    def validate_not_empty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("El campo no puede estar vacío.")
-        return v
-
-
-class LakeCreate(LakeBase):
-    geom: dict[str, Any] = Field(..., description="Geometría GeoJSON Polygon")
-
-    @field_validator("geom")
-    @classmethod
-    def validate_geom(cls, v: dict[str, Any] | str) -> dict[str, Any]:
-        if not isinstance(v, dict):
-            if isinstance(v, str):
-                v_str = v.strip()
-                if v_str.startswith("{"):
-                    try:
-                        v = json.loads(v_str)
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        pass
-                if isinstance(v, str):
-                    try:
-                        v = mapping(parse_wkt(v_str))
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        raise ValueError(f"No se pudo parsear la geometría: {v}") from None
-            else:
-                raise TypeError("La geometría debe ser un objeto JSON estructurado.")
-        if v.get("type") != "Polygon":
-            raise ValueError("La geometría debe ser un Polygon GeoJSON.")
-        return v
+# LakeCreate, LakeSummary, LakeDetail y PaginatedLakes viven en `schemas_lakes.py`.
+# LakeUpdate queda aquí hasta que PATCH /api/v1/lakes/{lake_id} migre (Tanda 2).
 
 
 class LakeUpdate(BaseModel):
@@ -55,27 +15,6 @@ class LakeUpdate(BaseModel):
     description: str | None = None
     geom: dict[str, Any] | None = None
     status: str | None = Field(None, min_length=1, max_length=50)
-
-
-class LakeSummary(LakeBase):
-    id: UUID
-    status: str
-    stations_count: int = 0
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class LakeDetail(LakeSummary):
-    geom: dict[str, Any]
-    created_at: datetime
-    updated_at: datetime
-
-
-class PaginatedLakes(BaseModel):
-    items: list[LakeSummary]
-    page: int
-    page_size: int
-    total: int
 
 
 # --- Esquemas de Station ---

@@ -7,13 +7,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from apps.api.app.core.auth import (
-    optional_verify_supabase_jwt,
     require_catalog_create_permission,
     require_catalog_disable_permission,
     require_catalog_update_permission,
 )
 from apps.api.app.core.database import supabase
-from apps.api.app.core.permissions import CATALOG_ACTIONS, has_permission
 from apps.api.app.core.responses import COMMON_ERRORS
 from apps.api.app.domains.catalog.domain_catalog import (
     convert_polygon_to_wkt,
@@ -23,9 +21,7 @@ from apps.api.app.domains.catalog.domain_catalog import (
 from apps.api.app.domains.catalog.model_catalog import (
     get_lake_geom_by_id,
     get_lake_stations_from_db,
-    get_lakes_repository,
     get_station_by_id_from_db,
-    insert_lake_in_db,
     insert_station_in_db,
     query_lake_scenes_from_db,
     station_code_exists_in_lake,
@@ -33,15 +29,13 @@ from apps.api.app.domains.catalog.model_catalog import (
     update_station_in_db,
 )
 from apps.api.app.domains.catalog.schemas_catalog import (
-    LakeCreate,
-    LakeDetail,
     LakeUpdate,
-    PaginatedLakes,
     PaginatedScenes,
     StationCreate,
     StationOut,
     StationUpdate,
 )
+from apps.api.app.domains.catalog.schemas_lakes import LakeDetail
 from apps.api.app.domains.catalog.service_catalog import disable_lake, get_lake_by_id
 from apps.api.app.domains.identity.service_identity import log_audit_event
 
@@ -52,48 +46,8 @@ logger = logging.getLogger(__name__)
 
 
 # --- Endpoints de Lakes ---
-
-
-@lakes_router.get("", response_model=PaginatedLakes, responses={**COMMON_ERRORS})
-def get_lakes(
-    text: str | None = Query(
-        None,
-        min_length=3,
-        strip_whitespace=True,
-        description="Filtro de búsqueda por nombre",
-    ),
-    region: str | None = Query(None, description="Filtro exacto por región"),
-    status_filter: str | None = Query(
-        None, alias="status", description="Filtro exacto por estado"
-    ),
-    page: int = Query(1, ge=1, description="Número de página actual"),
-    limit: int = Query(
-        10, ge=1, le=100, description="Límite máximo de ítems por página"
-    ),
-    current_user: dict | None = Depends(optional_verify_supabase_jwt),  # noqa: B008
-):
-    """Recupera el catálogo de lagos con soporte para filtros combinados y paginación."""
-    if status_filter == "inactive" and not has_permission(
-        current_user, CATALOG_ACTIONS["DISABLE"]
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permisos para consultar lagos inactivos.",
-        )
-    try:
-        return get_lakes_repository(
-            supabase,
-            text=text,
-            region=region,
-            status_filter=status_filter,
-            page=page,
-            limit=limit,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error en el motor de base de datos al recuperar el catálogo: {exc}",
-        ) from exc
+# GET /api/v1/lakes, GET /api/v1/lakes/{lake_id} y POST /api/v1/lakes viven en
+# `controller_lakes.py` (PostgreSQL). Aquí quedan PATCH y DELETE hasta la Tanda 2.
 
 
 @lakes_router.get("/{lake_id}/scenes", response_model=PaginatedScenes)
@@ -154,70 +108,6 @@ def list_lake_scenes(
         page_size=page_size,
         total=total,
     )
-
-
-@lakes_router.get("/{lake_id}", response_model=LakeDetail, responses={**COMMON_ERRORS})
-def get_lake(lake_id: UUID):
-    if supabase is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="El servicio de base de datos no está disponible",
-        )
-
-    try:
-        return get_lake_by_id(supabase=supabase, lake_id=lake_id)
-    except LookupError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-
-
-@lakes_router.post(
-    "",
-    response_model=LakeDetail,
-    status_code=status.HTTP_201_CREATED,
-    responses={**COMMON_ERRORS},
-)
-def create_lake(
-    lake_create: LakeCreate,
-    _payload: dict = Depends(require_catalog_create_permission),  # noqa: B008
-):
-    if supabase is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="El servicio de base de datos no está disponible.",
-        )
-
-    lake_data = lake_create.model_dump()
-    geom = lake_data.get("geom")
-    if geom:
-        lake_data["geom"] = convert_polygon_to_wkt(geom)
-
-    try:
-        created_lake = insert_lake_in_db(supabase, lake_data)
-        if not created_lake:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Error interno al persistir el registro del lago (respuesta vacía).",
-            )
-
-        actor_id = _payload.get("sub", "system")
-        log_audit_event(
-            supabase, actor_id, "CREATE", "lake", created_lake["id"], lake_data
-        )
-
-        if isinstance(created_lake.get("geom"), str):
-            created_lake["geom"] = convert_wkt_to_polygon(created_lake["geom"])
-        return created_lake
-
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error en el motor de base de datos al crear el lago: {exc}",
-        ) from exc
 
 
 @lakes_router.patch("/{lake_id}", response_model=LakeDetail, responses={**COMMON_ERRORS})
