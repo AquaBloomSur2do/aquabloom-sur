@@ -12,7 +12,6 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
-from apps.api.app.domains.catalog import controller_catalog
 from apps.api.app.gateway import executions_bridge
 from apps.api.app.main import app as api_app
 from apps.api.tests.test_openapi_contracts import (
@@ -40,7 +39,6 @@ CONTRACTS_DIR = Path(__file__).resolve().parents[3] / "contracts" / "openapi"
 USER_ID = "11111111-1111-4111-8111-111111111111"
 ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 LAKE_ID = "33333333-3333-4333-8333-333333333333"
-STATION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SCENE_ID = "44444444-4444-4444-8444-444444444444"
 DATASET_ID = "55555555-5555-4555-8555-555555555555"
 VERSION_ID = "66666666-6666-4666-8666-666666666666"
@@ -213,40 +211,6 @@ def test_scientific_candidate_schema_matches_live_service(contract_documents):
             assert field in live[schema_name]["properties"], (
                 f"El campo {field} de {schema_name} no existe en el contrato servido"
             )
-
-
-def test_catalog_responses_match_gateway_openapi(monkeypatch):
-    # GET /api/v1/lakes y GET /api/v1/lakes/{lake_id} se validan contra el OpenAPI con
-    # PostgreSQL real en `test_lakes_pg.py`; aquí queda la ruta heredada de estaciones.
-    now = datetime.now(UTC).isoformat()
-    station = {
-        "id": STATION_ID,
-        "lake_id": LAKE_ID,
-        "code": "EST-01",
-        "name": "Estación Centro",
-        "point": {"type": "Point", "coordinates": [-72.5, -38.7]},
-        "description": "Estación de monitoreo",
-        "status": "active",
-        "created_at": now,
-        "updated_at": now,
-    }
-
-    monkeypatch.setattr(controller_catalog, "supabase", object())
-    monkeypatch.setattr(
-        controller_catalog,
-        "get_lake_stations_from_db",
-        lambda *_args, **_kwargs: [station],
-    )
-
-    stations_response = api_client.get(f"/api/v1/lakes/{LAKE_ID}/stations")
-    assert stations_response.status_code == 200
-    assert_response_matches_openapi(
-        api_client,
-        "/api/v1/lakes/{lake_id}/stations",
-        "get",
-        200,
-        stations_response.json(),
-    )
 
 
 def test_scene_response_matches_satellite_openapi(monkeypatch):

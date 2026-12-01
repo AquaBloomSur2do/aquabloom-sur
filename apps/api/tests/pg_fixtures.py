@@ -118,6 +118,7 @@ class PgCleanup:
 
     sample_ids: list[str] = field(default_factory=list)
     station_ids: list[str] = field(default_factory=list)
+    audit_station_ids: list[str] = field(default_factory=list)
     lake_ids: list[str] = field(default_factory=list)
     organization_ids: list[str] = field(default_factory=list)
     user_ids: list[str] = field(default_factory=list)
@@ -126,6 +127,15 @@ class PgCleanup:
         self.user_ids.append(str(user_id))
 
     def purge(self) -> None:
+        station_audit_ids = sorted(set(self.station_ids) | set(self.audit_station_ids))
+        if station_audit_ids:
+            database.execute(
+                """
+                DELETE FROM public.audit_events
+                WHERE resource_type = 'station' AND resource_id = ANY(%s::uuid[])
+                """,
+                (station_audit_ids,),
+            )
         steps = (
             ("public.samples", self.sample_ids),
             ("public.stations", self.station_ids),

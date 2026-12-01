@@ -24,6 +24,7 @@ from apps.api.app.domains.catalog.controller_catalog import (
 )
 from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.catalog.controller_scenes import router as scenes_router
+from apps.api.app.domains.catalog.controller_stations import router as stations_router
 from apps.api.app.domains.dataset.controller_dataset import (
     router as dataset_router,
 )
@@ -187,6 +188,7 @@ app.include_router(gateway_router)
 if executions_bridge_router is not None:
     app.include_router(executions_bridge_router)
 app.include_router(identity_router)
+app.include_router(stations_router)
 app.include_router(lakes_router)
 app.include_router(scenes_router)
 app.include_router(estimates_router)
