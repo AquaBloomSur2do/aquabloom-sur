@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError } from '../services/apiClient';
 import { apiClient } from '../services/apiClient';
 import { useAuth } from '../contexts/useAuth';
+import { AUTH_BASE_URL } from '../services/authSession';
 
 interface UserProfile {
   name: string;
@@ -28,12 +29,7 @@ interface CurrentUserResponse {
 
 export default function Profile() {
   const { user } = useAuth();
-  const fullName = user?.user_metadata?.full_name;
-  const displayName = user?.user_metadata?.name;
-  const metadataName = [fullName, displayName].find(
-    (value): value is string => typeof value === 'string' && value.trim().length > 0
-  )?.trim();
-  const metadataRole = user?.user_metadata?.role;
+  const metadataRole = user?.app_metadata?.role;
   const fallbackRole = typeof metadataRole === 'string' ? metadataRole : '';
   const fallbackEmail = user?.email ?? '';
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -48,7 +44,10 @@ export default function Profile() {
         if (isMounted) setIsLoading(true);
         if (isMounted) setError('');
 
-        const data = await apiClient.get<CurrentUserResponse>('auth/me');
+        // URL absoluta aunque VITE_API_URL sea relativa (/api/v1): así apiClient
+        // no le antepone /api/v1 y se conserva su renovación de sesión ante 401.
+        const meUrl = new URL(`${AUTH_BASE_URL}/auth/me`, window.location.origin).href;
+        const data = await apiClient.get<CurrentUserResponse>(meUrl);
         const membership = Array.isArray(data.memberships)
           ? data.memberships[0]
           : undefined;
@@ -57,7 +56,6 @@ export default function Profile() {
         if (isMounted) {
           setProfile({
             name:
-              (typeof metadataName === 'string' && metadataName.trim()) ||
               email.split('@')[0] ||
               'Usuario',
             email: email || 'Sin correo',
@@ -87,7 +85,7 @@ export default function Profile() {
     return () => {
       isMounted = false;
     };
-  }, [fallbackEmail, fallbackRole, metadataName]);
+  }, [fallbackEmail, fallbackRole]);
 
   if (isLoading) {
     return (

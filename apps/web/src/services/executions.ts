@@ -188,6 +188,14 @@ export interface JobStatusResponse {
   updated_at: string | null;
 }
 
+export function clearActiveOrganizationId(): void {
+  try {
+    window.sessionStorage.removeItem(ACTIVE_ORG_STORAGE_KEY);
+  } catch {
+    // Ignorar restricciones de almacenamiento en entornos sin sessionStorage.
+  }
+}
+
 export function setActiveOrganizationId(organizationId: string): void {
   const normalized = organizationId.trim();
   if (!normalized) return;

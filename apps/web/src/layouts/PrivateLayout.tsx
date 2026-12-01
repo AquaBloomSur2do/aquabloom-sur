@@ -52,7 +52,8 @@ const MENU_ITEMS = [
 export const PrivateLayout = () => {
   const navigate = useNavigate();
   const { user, isLoading, logout } = useAuth();
-  const role = user?.user_metadata?.role;
+  // Rol global emitido por el servidor (no editable por el usuario).
+  const role = user?.app_metadata?.role;
   const userRole = typeof role === 'string' ? role : null;
 
   const handleLogout = async () => {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/useAuth';
+import { describeLoginError } from '../services/loginErrors';
 
 export const Login = () => {
   const [email, setEmail] = useState('');
@@ -19,7 +20,7 @@ export const Login = () => {
       await login({ email, password });
       navigate('/dashboard', { replace: true });
     } catch (authError) {
-      setError('Credenciales inválidas. Verifica tu correo y contraseña.');
+      setError(describeLoginError(authError));
       console.error(authError);
     } finally {
       setIsLoading(false);
@@ -89,6 +90,10 @@ export const Login = () => {
             {isLoading ? 'Verificando...' : 'Ingresar'}
           </button>
         </form>
+
+        <p className="access-switch">
+          ¿No tienes una cuenta? <Link to="/register">Crear cuenta</Link>
+        </p>
       </div>
     </section>
   );

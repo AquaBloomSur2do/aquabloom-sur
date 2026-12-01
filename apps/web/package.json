@@ -13,7 +13,6 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.116.0",
     "leaflet": "^1.9.4",
     "maplibre-gl": "^6.11.2",
     "react": "^19.2.8",

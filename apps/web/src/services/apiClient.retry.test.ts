@@ -1,14 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn().mockResolvedValue({
-        data: { session: { access_token: 'test-access-token' } },
-      }),
-      signOut: vi.fn(),
-    },
-  },
+vi.mock('./authSession', () => ({
+  getAccessToken: () => 'test-access-token',
+  getSession: () => null,
+  refreshSession: vi.fn().mockResolvedValue(null),
+  setSession: vi.fn(),
+  AUTH_BASE_URL: 'http://localhost:8000',
 }));
 
 describe('apiClient retry handling', () => {
