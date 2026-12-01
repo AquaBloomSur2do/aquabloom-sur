@@ -241,13 +241,8 @@ def test_token_vencido(client):
     assert response.json()["message"] == "Token expired"
 
 
-def test_permiso_correcto(client, create_pg_user):
-    admin = create_pg_user(role="administrador")
-    response = client.post(
-        "/api/v1/lakes", json=dummy_payload, headers=admin["headers"]
-    )
-    assert response.status_code == 201
-    assert response.json()["name"] == dummy_payload["name"]
+# El alta exitosa con permiso `catalog:create` se prueba contra PostgreSQL real en
+# `test_lakes_pg.py` (POST /api/v1/lakes ya no usa el cliente heredado).
 
 
 def test_permiso_insuficiente(client, create_pg_user):

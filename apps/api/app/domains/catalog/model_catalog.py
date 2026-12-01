@@ -4,16 +4,11 @@ from uuid import UUID
 
 from apps.api.app.core.database import supabase
 from apps.api.app.domains.catalog.domain_catalog import (
-    PUBLIC_LAKE_FIELDS,
     clean_lake_row,
     coerce_geom_to_geojson,
     coerce_station_point_to_geojson,
 )
-from apps.api.app.domains.catalog.schemas_catalog import (
-    LakeDetail,
-    LakeSummary,
-    PaginatedLakes,
-)
+from apps.api.app.domains.catalog.schemas_lakes import LakeDetail
 from supabase import Client
 
 
@@ -41,39 +36,6 @@ def get_active_lakes(client: Client) -> list[LakeDetail]:
     return active_lakes
 
 
-def get_lakes_repository(
-    client: Client,
-    *,
-    text: str | None = None,
-    region: str | None = None,
-    status_filter: str | None = None,
-    page: int = 1,
-    limit: int = 10,
-) -> PaginatedLakes:
-    """Recupera lagos con filtros combinados y paginación."""
-    fields = ", ".join(PUBLIC_LAKE_FIELDS)
-    query = client.table("lakes").select(f"{fields}, stations(count)", count="exact")
-
-    if text:
-        query = query.ilike("name", f"%{text}%")
-    if region:
-        query = query.eq("region", region)
-    query = query.eq("status", status_filter or "active")
-
-    start = (page - 1) * limit
-    response = query.range(start, start + limit - 1).execute()
-    rows = response.data or []
-
-    items = [LakeSummary.model_validate(clean_lake_row(row)) for row in rows]
-
-    return PaginatedLakes(
-        items=items,
-        page=page,
-        page_size=limit,
-        total=response.count or 0,
-    )
-
-
 def get_lake_by_id(client: Client, lake_id: str | UUID) -> dict[str, Any]:
     """Devuelve un lago por id completo, normalizando su geometría."""
     lake_id_str = str(lake_id)
@@ -88,11 +50,6 @@ def get_lake_by_id(client: Client, lake_id: str | UUID) -> dict[str, Any]:
             "coordinates": [],
         }
     return lake
-
-
-def insert_lake_in_db(client: Client, lake_data: dict[str, Any]) -> dict[str, Any] | None:
-    response = client.table("lakes").insert(lake_data).execute()
-    return response.data[0] if response.data else None
 
 
 def update_lake_in_db(

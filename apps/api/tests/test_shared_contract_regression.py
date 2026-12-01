@@ -6,14 +6,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
-from apps.api.app.core.auth import optional_verify_supabase_jwt
 from apps.api.app.domains.catalog import controller_catalog
 from apps.api.app.gateway import executions_bridge
 from apps.api.app.main import app as api_app
@@ -218,32 +216,9 @@ def test_scientific_candidate_schema_matches_live_service(contract_documents):
 
 
 def test_catalog_responses_match_gateway_openapi(monkeypatch):
+    # GET /api/v1/lakes y GET /api/v1/lakes/{lake_id} se validan contra el OpenAPI con
+    # PostgreSQL real en `test_lakes_pg.py`; aquí queda la ruta heredada de estaciones.
     now = datetime.now(UTC).isoformat()
-    lake_summary = {
-        "id": LAKE_ID,
-        "name": "Lago Panguipulli",
-        "region": "Los Ríos",
-        "description": "Lago de origen glaciar",
-        "status": "active",
-        "stations_count": 1,
-    }
-    lake_detail = {
-        **lake_summary,
-        "geom": {
-            "type": "Polygon",
-            "coordinates": [
-                [
-                    [-72.1, -39.6],
-                    [-72.2, -39.6],
-                    [-72.2, -39.7],
-                    [-72.1, -39.7],
-                    [-72.1, -39.6],
-                ]
-            ],
-        },
-        "created_at": now,
-        "updated_at": now,
-    }
     station = {
         "id": STATION_ID,
         "lake_id": LAKE_ID,
@@ -259,39 +234,8 @@ def test_catalog_responses_match_gateway_openapi(monkeypatch):
     monkeypatch.setattr(controller_catalog, "supabase", object())
     monkeypatch.setattr(
         controller_catalog,
-        "get_lakes_repository",
-        lambda *_args, **_kwargs: {
-            "items": [lake_summary],
-            "page": 1,
-            "page_size": 10,
-            "total": 1,
-        },
-    )
-    monkeypatch.setattr(
-        controller_catalog,
-        "get_lake_by_id",
-        lambda *_args, **_kwargs: lake_detail,
-    )
-    monkeypatch.setattr(
-        controller_catalog,
         "get_lake_stations_from_db",
         lambda *_args, **_kwargs: [station],
-    )
-
-    list_response = api_client.get("/api/v1/lakes")
-    assert list_response.status_code == 200
-    assert_response_matches_openapi(
-        api_client, "/api/v1/lakes", "get", 200, list_response.json()
-    )
-
-    detail_response = api_client.get(f"/api/v1/lakes/{LAKE_ID}")
-    assert detail_response.status_code == 200
-    assert_response_matches_openapi(
-        api_client,
-        "/api/v1/lakes/{lake_id}",
-        "get",
-        200,
-        detail_response.json(),
     )
 
     stations_response = api_client.get(f"/api/v1/lakes/{LAKE_ID}/stations")
@@ -733,34 +677,20 @@ def test_job_error_codes_are_declared_in_contracts(contract_documents):
 
 
 def test_runtime_error_codes_use_safe_envelope_and_correlation_id(monkeypatch):
-    def unauthorized():
-        raise HTTPException(status_code=401, detail="Token inválido")
-
-    monkeypatch.setitem(
-        api_app.dependency_overrides, optional_verify_supabase_jwt, unauthorized
+    # Token alterado: 401 antes de consultar la base.
+    response = api_client.get(
+        "/api/v1/lakes?status=inactive",
+        headers={"Authorization": "Bearer token-alterado"},
     )
-    response = api_client.get("/api/v1/lakes?status=inactive")
     assert response.status_code == 401
     assert response.headers["x-correlation-id"]
     assert {"error", "message"} <= set(response.json())
 
-    monkeypatch.setitem(
-        api_app.dependency_overrides,
-        optional_verify_supabase_jwt,
-        lambda: {"sub": USER_ID, "user_metadata": {}},
-    )
+    # Anónimo pidiendo inactivos: 403 antes de consultar la base. El 403 con un
+    # usuario real sin permiso y el 404 se prueban contra PostgreSQL en
+    # `test_lakes_pg.py`.
     response = api_client.get("/api/v1/lakes?status=inactive")
     assert response.status_code == 403
-    assert response.headers["x-correlation-id"]
-    assert {"error", "message"} <= set(response.json())
-
-    def missing_lake(*_args, **_kwargs):
-        raise LookupError("El lago no existe.")
-
-    monkeypatch.setattr(controller_catalog, "supabase", object())
-    monkeypatch.setattr(controller_catalog, "get_lake_by_id", missing_lake)
-    response = api_client.get(f"/api/v1/lakes/{LAKE_ID}")
-    assert response.status_code == 404
     assert response.headers["x-correlation-id"]
     assert {"error", "message"} <= set(response.json())
 

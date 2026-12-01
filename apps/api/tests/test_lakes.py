@@ -174,13 +174,9 @@ def client_with_unauthorized_lakes(monkeypatch, create_pg_user):
     yield TestClient(app, headers=auditor["headers"])
 
 
-def test_get_lakes_list_excludes_inactive(client_with_authorized_lakes):
-    response = client_with_authorized_lakes.get("/api/v1/lakes")
-
-    assert response.status_code == 200
-    items = response.json()["items"]
-    assert all(item["status"] != "inactive" for item in items)
-    assert not any(item["name"] == "Lago inactivo" for item in items)
+# GET /api/v1/lakes, GET /api/v1/lakes/{lake_id} y POST /api/v1/lakes ya usan
+# PostgreSQL real: sus pruebas están en `test_lakes_pg.py`. Aquí quedan PATCH, DELETE
+# y estaciones, que siguen sobre el cliente heredado hasta la Tanda 2.
 
 
 def test_get_active_lakes_filters_and_transforms_entities():
@@ -260,40 +256,6 @@ def test_get_active_lakes_filters_and_transforms_entities():
     assert result[1].geom["coordinates"]
 
 
-def test_get_lake_by_id_returns_active_lake(client_with_authorized_lakes):
-    lake_id = "11111111-1111-1111-1111-111111111111"
-    response = client_with_authorized_lakes.get(f"/api/v1/lakes/{lake_id}")
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["id"] == lake_id
-    assert data["name"] == "Lago activo"
-    assert data["status"] == "active"
-
-
-def test_create_lake_requires_permission_and_persists(client_with_authorized_lakes):
-    payload = {
-        "name": "Lago nuevo",
-        "region": "Cusco",
-        "description": "Lago recién creado",
-        "geom": {
-            "type": "Polygon",
-            "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 0]]],
-        },
-    }
-
-    response = client_with_authorized_lakes.post("/api/v1/lakes", json=payload)
-
-    assert response.status_code == 201
-    created = response.json()
-    assert created["name"] == "Lago nuevo"
-    assert created["status"] == "active"
-
-    persisted = client_with_authorized_lakes.get(f"/api/v1/lakes/{created['id']}")
-    assert persisted.status_code == 200
-    assert persisted.json()["name"] == "Lago nuevo"
-
-
 def test_update_lake_changes_name_and_persists(client_with_authorized_lakes):
     lake_id = "11111111-1111-1111-1111-111111111111"
     payload = {"name": "Nombre actualizado", "description": "Descripción actualizada"}
@@ -307,9 +269,8 @@ def test_update_lake_changes_name_and_persists(client_with_authorized_lakes):
     assert data["name"] == "Nombre actualizado"
     assert data["description"] == "Descripción actualizada"
 
-    persisted = client_with_authorized_lakes.get(f"/api/v1/lakes/{lake_id}")
-    assert persisted.status_code == 200
-    assert persisted.json()["name"] == "Nombre actualizado"
+    stored = next(row for row in lakes_module.supabase.lakes if row["id"] == lake_id)
+    assert stored["name"] == "Nombre actualizado"
 
 
 def test_delete_lake_soft_deletes_and_excludes_from_list(client_with_authorized_lakes):
@@ -324,13 +285,8 @@ def test_delete_lake_soft_deletes_and_excludes_from_list(client_with_authorized_
     assert repeated_delete.status_code == 200
     assert repeated_delete.json()["status"] == "inactive"
 
-    after_delete = client_with_authorized_lakes.get(f"/api/v1/lakes/{lake_id}")
-    assert after_delete.status_code == 200
-    assert after_delete.json()["status"] == "inactive"
-
-    list_response = client_with_authorized_lakes.get("/api/v1/lakes")
-    assert list_response.status_code == 200
-    assert all(item["id"] != lake_id for item in list_response.json()["items"])
+    stored = next(row for row in lakes_module.supabase.lakes if row["id"] == lake_id)
+    assert stored["status"] == "inactive"
 
 
 def test_lake_crud_rejects_unauthorized_users(client_with_unauthorized_lakes):
@@ -364,59 +320,6 @@ def test_supervisor_cannot_disable_lake(create_pg_user):
     )
 
     assert response.status_code == 403
-
-
-def test_public_cannot_filter_inactive_lakes(monkeypatch):
-    monkeypatch.setattr(lakes_module, "supabase", FakeSupabase())
-
-    response = TestClient(app).get("/api/v1/lakes?status=inactive")
-
-    assert response.status_code == 403
-
-
-def test_lakes_pagination_counts_all_active_rows_before_range(monkeypatch):
-    active_lakes = [
-        {
-            "id": str(uuid.uuid4()),
-            "name": f"Lago activo {index}",
-            "region": "Lima",
-            "description": "Activo",
-            "geom": {
-                "type": "Polygon",
-                "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]],
-            },
-            "status": "active",
-            "created_at": "2024-01-01T00:00:00Z",
-            "updated_at": "2024-01-01T00:00:00Z",
-        }
-        for index in range(5)
-    ]
-    rows = active_lakes + [
-        {
-            **active_lakes[0],
-            "id": str(uuid.uuid4()),
-            "name": "Lago inactivo",
-            "status": "inactive",
-        }
-    ]
-    monkeypatch.setattr(lakes_module, "supabase", FakeSupabase(rows))
-    test_client = TestClient(app)
-
-    first_page = test_client.get("/api/v1/lakes?page=1&limit=2").json()
-    second_page = test_client.get("/api/v1/lakes?page=2&limit=2").json()
-    last_page = test_client.get("/api/v1/lakes?page=3&limit=2").json()
-
-    assert first_page["total"] == second_page["total"] == last_page["total"] == 5
-    assert [
-        len(first_page["items"]),
-        len(second_page["items"]),
-        len(last_page["items"]),
-    ] == [2, 2, 1]
-    assert all(
-        item["status"] == "active"
-        for page in (first_page, second_page, last_page)
-        for item in page["items"]
-    )
 
 
 def test_get_lake_stations_returns_500_when_lake_query_fails(monkeypatch):
