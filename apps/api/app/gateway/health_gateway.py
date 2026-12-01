@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from apps.api.app.core.config import Settings, settings
-from apps.api.app.core.database import check_supabase_connection
+from apps.api.app.core.database import check_database_connection
+from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 
 HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
 SATELLITE_HEALTH_PATH = "/health"
@@ -18,6 +20,8 @@ SCIENTIFIC_HEALTH_PATH = "/api/v1/health"
 
 DatabaseChecker = Callable[[], dict[str, Any]]
 HttpClientFactory = Callable[[float], httpx.AsyncClient]
+
+router = APIRouter(tags=["System"])
 
 
 class DependencyHealth(BaseModel):
@@ -51,8 +55,8 @@ def get_health_settings() -> Settings:
 
 
 def get_database_health_checker() -> DatabaseChecker:
-    """Proveedor inyectable del diagnóstico de base de datos."""
-    return check_supabase_connection
+    """Proveedor inyectable del diagnóstico de PostgreSQL."""
+    return check_database_connection
 
 
 def _default_http_client_factory(timeout_seconds: float) -> httpx.AsyncClient:
@@ -230,3 +234,35 @@ async def check_pilot_dependencies(
         name for name, state in dependencies.items() if not state.healthy
     ]
     return db_status, dependencies, unhealthy_dependencies
+
+
+@router.get(
+    "/api/v1/health/dependencies",
+    response_model=GatewayHealthResponse,
+    summary="Salud agregada: PostgreSQL, satellite y scientific (S3-28)",
+)
+async def health_dependencies(
+    request: Request,
+    config: Annotated[Settings, Depends(get_health_settings)],
+    db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
+    http_client_factory: Annotated[
+        HttpClientFactory, Depends(get_health_http_client_factory)
+    ],
+) -> GatewayHealthResponse:
+    correlation_id = getattr(request.state, "correlation_id", None)
+    db_status, dependencies, unhealthy = await check_pilot_dependencies(
+        db_checker=db_checker,
+        satellite_url=config.satellite_service_url,
+        scientific_url=config.scientific_service_url,
+        correlation_id=correlation_id,
+        http_client_factory=http_client_factory,
+    )
+    return GatewayHealthResponse(
+        service=SERVICE_NAME,
+        version=API_VERSION,
+        commit=config.deployed_commit,
+        status="ok" if not unhealthy else "degraded",
+        database=db_status,
+        dependencies=dependencies,
+        unhealthy_dependencies=unhealthy,
+    )

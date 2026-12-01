@@ -2,22 +2,20 @@ import importlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 
-from apps.api.app.core.config import Settings, settings
+from apps.api.app.core.config import settings
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import (
     DatabaseNotConfiguredError,
     close_db_pool,
     init_db_pool,
 )
-from apps.api.app.core.dependencies import require_permission
+from apps.api.app.core.dependencies import require_admin
 from apps.api.app.core.handlers import register_exception_handlers
-from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.catalog.controller_scenes import router as scenes_router
@@ -59,15 +57,7 @@ from apps.api.app.domains.observations.controller_observations import (
 )
 from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
-from apps.api.app.gateway.health_gateway import (
-    DatabaseChecker,
-    GatewayHealthResponse,
-    HttpClientFactory,
-    check_pilot_dependencies,
-    get_database_health_checker,
-    get_health_http_client_factory,
-    get_health_settings,
-)
+from apps.api.app.gateway.health_gateway import router as health_gateway_router
 
 tags_metadata = [
     {"name": "System", "description": "Endpoints del sistema."},
@@ -192,6 +182,7 @@ register_exception_handlers(app)
 app.include_router(auth_router)
 app.include_router(mfa_router)
 app.include_router(system_router)
+app.include_router(health_gateway_router)
 app.include_router(gateway_router)
 if executions_bridge_router is not None:
     app.include_router(executions_bridge_router)
@@ -254,41 +245,8 @@ async def correlation_middleware(request: Request, call_next):
 
 
 @app.get(
-    "/api/v1/health/dependencies",
-    response_model=GatewayHealthResponse,
-    tags=["System"],
-    summary="Salud agregada: PostgreSQL, satellite y scientific (S3-28)",
-)
-async def health_dependencies(
-    request: Request,
-    config: Annotated[Settings, Depends(get_health_settings)],
-    db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
-    http_client_factory: Annotated[
-        HttpClientFactory, Depends(get_health_http_client_factory)
-    ],
-) -> GatewayHealthResponse:
-    correlation_id = getattr(request.state, "correlation_id", None)
-    db_status, dependencies, unhealthy = await check_pilot_dependencies(
-        db_checker=db_checker,
-        satellite_url=config.satellite_service_url,
-        scientific_url=config.scientific_service_url,
-        correlation_id=correlation_id,
-        http_client_factory=http_client_factory,
-    )
-    return GatewayHealthResponse(
-        service=SERVICE_NAME,
-        version=API_VERSION,
-        commit=config.deployed_commit,
-        status="ok" if not unhealthy else "degraded",
-        database=db_status,
-        dependencies=dependencies,
-        unhealthy_dependencies=unhealthy,
-    )
-
-
-@app.get(
     "/api/test-permission",
-    dependencies=[Depends(require_permission("admin"))],
+    dependencies=[Depends(require_admin)],
     tags=["System"],
 )
 def test_permission_route() -> dict:
