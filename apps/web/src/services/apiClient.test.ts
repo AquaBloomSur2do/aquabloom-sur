@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./authSession', () => ({
   getAccessToken: () => 'test-access-token',
+  getSession: () => null,
   refreshSession: vi.fn().mockResolvedValue(null),
   setSession: vi.fn(),
   AUTH_BASE_URL: 'http://localhost:8000',

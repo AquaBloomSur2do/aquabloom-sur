@@ -73,4 +73,63 @@ describe('SatelliteQueryPanel', () => {
       expect(screen.getByText(/escena-1/i)).toBeTruthy();
     });
   });
+
+  it('con la respuesta real de GET /scenes (sin nubosidad) no inventa "Descartado" ni "%"', async () => {
+    mockedApiClientGet.mockResolvedValue({
+      items: [
+        {
+          id: '72f8e867-c9e0-492f-bf2a-f9c0a510f210',
+          lake_id: mockLakeId,
+          scene_identifier: 'S2B_MSIL2A_20261111',
+          acquisition_date: '2026-11-11',
+          created_at: '2026-12-01T21:59:15.571006Z',
+        },
+        {
+          id: '0b6a1c55-1111-4c2e-9a77-3f0d2d1e9a10',
+          lake_id: mockLakeId,
+          scene_identifier: 'S2A_MSIL2A_20261028',
+          acquisition_date: '2026-10-28',
+          created_at: '2026-12-01T21:59:16.000000Z',
+        },
+      ],
+      page: 1,
+      page_size: 100,
+      total: 2,
+    });
+    const { container } = render(<SatelliteQueryPanel lakeId={mockLakeId} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Escena S2B_MSIL2A_20261111')).toBeTruthy();
+    });
+    expect(screen.getByText('Escena S2A_MSIL2A_20261028')).toBeTruthy();
+    expect(screen.getAllByText('Nubosidad no disponible')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/descartado/i);
+    expect(container.textContent).not.toContain('%');
+    expect(container.textContent).not.toContain('72f8e867-c9e0-492f-bf2a-f9c0a510f210');
+  });
+
+  it('si la escena trae nubosidad, muestra la insignia y el porcentaje', async () => {
+    mockedApiClientGet.mockResolvedValue({
+      items: [
+        {
+          id: 'escena-nubosa',
+          lake_id: mockLakeId,
+          scene_identifier: 'S2A_NUBOSA',
+          acquisition_date: '2026-10-01',
+          created_at: '2026-10-02T00:00:00Z',
+          cloud_cover_percentage: 45,
+        },
+      ],
+      page: 1,
+      page_size: 100,
+      total: 1,
+    });
+    render(<SatelliteQueryPanel lakeId={mockLakeId} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('45%')).toBeTruthy();
+    });
+    expect(screen.getByText(/nuboso/i)).toBeTruthy();
+    expect(screen.queryByText('Nubosidad no disponible')).toBeNull();
+  });
 });

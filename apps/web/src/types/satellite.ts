@@ -13,10 +13,11 @@ export interface SatelliteScene {
   lake_id: string;
   scene_identifier: string;
   acquisition_date: string;          // Fecha de captura (ISO 8601 UTC)
-  cloud_cover_percentage: number;
-  quality_status: SceneQuality;
-  metadata: Record<string, unknown>; // Cambio: unknown en vez de any
-  file_references: Record<string, unknown>[]; // Cambio: unknown en vez de any
+  // `GET /api/v1/scenes` (SceneOut) no trae estos campos: son opcionales.
+  cloud_cover_percentage?: number | null;
+  quality_status?: SceneQuality;
+  metadata?: Record<string, unknown>;
+  file_references?: Record<string, unknown>[];
   created_at: string;
 }
 

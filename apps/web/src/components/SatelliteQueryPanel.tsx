@@ -151,21 +151,33 @@ export function SatelliteQueryPanel({
         ) : scenes.length > 0 ? (
           <div className="grid">
             {scenes.map((scene) => {
-              const badge = getCloudBadge(scene.cloud_cover_percentage);
+              // `GET /api/v1/scenes` no trae nubosidad: sin dato no se clasifica la escena.
+              const cloud =
+                typeof scene.cloud_cover_percentage === 'number' &&
+                Number.isFinite(scene.cloud_cover_percentage)
+                  ? scene.cloud_cover_percentage
+                  : null;
+              const badge = cloud === null ? null : getCloudBadge(cloud);
               return (
                 <div className="lake-row" key={scene.id}>
                   <div>
-                    <div className="lake-name">Escena {scene.id}</div>
+                    <div className="lake-name">
+                      Escena {scene.scene_identifier || scene.id}
+                    </div>
                     <div className="lake-meta">
                       Fecha: {scene.acquisition_date}
                     </div>
                   </div>
-                  <span className={badge.className}>
-                    {badge.icon} {badge.text}
-                  </span>
-                  <strong className="metric-mini">
-                    {scene.cloud_cover_percentage}%
-                  </strong>
+                  {badge ? (
+                    <>
+                      <span className={badge.className}>
+                        {badge.icon} {badge.text}
+                      </span>
+                      <strong className="metric-mini">{cloud}%</strong>
+                    </>
+                  ) : (
+                    <span className="lake-meta">Nubosidad no disponible</span>
+                  )}
                 </div>
               );
             })}

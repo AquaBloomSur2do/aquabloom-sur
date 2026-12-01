@@ -149,8 +149,12 @@ export function refreshSession(): Promise<AuthSession | null> {
         setSession(session);
         return session;
       })
-      .catch(() => {
-        setSession(null);
+      .catch((error: unknown) => {
+        // Solo un rechazo de la API (4xx: refresh vencido, revocado o reutilizado)
+        // cierra la sesión. Un corte de red o un 5xx la conservan para reintentar.
+        if (error instanceof AuthRequestError && error.status >= 400 && error.status < 500) {
+          setSession(null);
+        }
         return null;
       })
       .finally(() => {

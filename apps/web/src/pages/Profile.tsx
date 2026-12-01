@@ -44,7 +44,10 @@ export default function Profile() {
         if (isMounted) setIsLoading(true);
         if (isMounted) setError('');
 
-        const data = await apiClient.get<CurrentUserResponse>(`${AUTH_BASE_URL}/auth/me`);
+        // URL absoluta aunque VITE_API_URL sea relativa (/api/v1): así apiClient
+        // no le antepone /api/v1 y se conserva su renovación de sesión ante 401.
+        const meUrl = new URL(`${AUTH_BASE_URL}/auth/me`, window.location.origin).href;
+        const data = await apiClient.get<CurrentUserResponse>(meUrl);
         const membership = Array.isArray(data.memberships)
           ? data.memberships[0]
           : undefined;

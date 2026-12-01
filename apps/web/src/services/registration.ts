@@ -1,7 +1,7 @@
 // Reglas y mensajes del registro (POST /auth/register), compartidos por la vista.
 import { AuthRequestError } from './authSession';
 
-// Mismas reglas que la API (apps/api/app/passwords.py y RegisterInput).
+// Mismas reglas que la API (RegisterInput en apps/api/app/domains/identity/schemas_auth.py).
 export const PASSWORD_MIN_LENGTH = 15;
 const PASSWORD_MAX_LENGTH = 256;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

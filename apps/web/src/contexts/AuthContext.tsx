@@ -14,6 +14,7 @@ import {
   type AuthSession,
 } from '../services/authSession';
 import { clearActiveOrganizationId } from '../services/executions';
+import { MFA_REQUIRED_MESSAGE } from '../services/loginErrors';
 
 interface AuthProviderProps {
   children: ReactNode;
@@ -84,10 +85,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     const session = await loginWithPassword(email, password, secondFactor);
     if (session.mfa_required) {
       await logoutSession();
-      throw new AuthRequestError(
-        'Esta cuenta requiere segundo factor (MFA). Ingresa el código de tu aplicación de autenticación.',
-        403
-      );
+      throw new AuthRequestError(MFA_REQUIRED_MESSAGE, 403);
     }
     clearActiveOrganizationId();
     setUser(await fetchCurrentUser(session));

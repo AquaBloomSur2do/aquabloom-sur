@@ -1,4 +1,4 @@
-import { getAccessToken, refreshSession, setSession } from './authSession';
+import { getAccessToken, getSession, refreshSession, setSession } from './authSession';
 import type { DatasetVersionPublication } from '../types/dataset';
 
 // Lightweight fetch-based API client for Vite + TypeScript
@@ -203,6 +203,14 @@ async function request<T = unknown>(
         const renewed = await refreshSession();
         if (renewed) {
           return request<T>(path, options, true);
+        }
+        // El refresh falló sin que la API lo rechazara (red o 5xx): la sesión
+        // sigue guardada, así que no se cierra ni se redirige al login.
+        if (getSession()) {
+          throw createApiError('NETWORK_ERROR', 'No se pudo renovar la sesión. Inténtalo nuevamente.', 0, {
+            correlationId: responseCorrelationId,
+            isNetworkError: true,
+          });
         }
       }
       setSession(null);

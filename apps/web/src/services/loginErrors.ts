@@ -5,7 +5,7 @@ export const INVALID_CREDENTIALS_MESSAGE =
   'Credenciales inválidas. Verifica tu correo y contraseña.';
 
 export const MFA_REQUIRED_MESSAGE =
-  'Esta cuenta tiene verificación en dos pasos (MFA) activa. Ingresa el código de tu aplicación de autenticación.';
+  'Esta cuenta tiene verificación en dos pasos (MFA) activa. El ingreso con verificación en dos pasos aún no está disponible en la web.';
 
 /** Código de error de la API: cuerpo `{error, message, details: {code}}`. */
 function apiErrorCode(error: AuthRequestError): string | undefined {
