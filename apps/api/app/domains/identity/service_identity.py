@@ -3,9 +3,6 @@ from uuid import UUID
 from fastapi import HTTPException, status
 
 from apps.api.app.domains.identity.model_identity import (
-    count_active_lakes,
-    count_active_stations,
-    count_visible_organizations,
     get_active_membership_for_user,
     get_active_memberships,
     get_organization_by_id,
@@ -16,31 +13,15 @@ from apps.api.app.domains.identity.model_identity import (
     is_admin_in_other_organization,
     list_all_profiles_ordered,
     list_organization_memberships,
-    list_user_organizations_from_db,
     membership_exists,
     profile_exists,
     upsert_user_profile,
 )
-from apps.api.app.domains.identity.schemas_identity import DashboardSummaryResponse
 from supabase import Client
-
-
-def get_dashboard_summary(
-    supabase: Client, user_data: dict
-) -> DashboardSummaryResponse:
-    return DashboardSummaryResponse(
-        active_lakes_count=count_active_lakes(supabase),
-        active_stations_count=count_active_stations(supabase),
-        visible_organizations_count=count_visible_organizations(supabase, user_data),
-    )
 
 
 def get_all_profiles_service(supabase: Client) -> list[dict]:
     return list_all_profiles_ordered(supabase)
-
-
-def get_user_organizations_service(supabase: Client, user_id: str) -> list[dict]:
-    return list_user_organizations_from_db(supabase, user_id)
 
 
 def get_current_user_profile(client: Client, user_id: UUID, email: str | None) -> dict:

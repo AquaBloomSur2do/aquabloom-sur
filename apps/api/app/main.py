@@ -25,6 +25,9 @@ from apps.api.app.domains.catalog.controller_catalog import (
 from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.catalog.controller_scenes import router as scenes_router
 from apps.api.app.domains.catalog.controller_stations import router as stations_router
+from apps.api.app.domains.dashboard.controller_dashboard import (
+    router as dashboard_router,
+)
 from apps.api.app.domains.dataset.controller_dataset import (
     router as dataset_router,
 )
@@ -34,6 +37,9 @@ from apps.api.app.domains.estimates.controller_estimates import (
 from apps.api.app.domains.identity.controller_auth import router as auth_router
 from apps.api.app.domains.identity.controller_identity import (
     router as identity_router,
+)
+from apps.api.app.domains.identity.controller_organizations import (
+    router as organizations_router,
 )
 from apps.api.app.domains.ingestion.controller_ingestion import (
     router as ingestion_router,
@@ -187,6 +193,8 @@ app.include_router(system_router)
 app.include_router(gateway_router)
 if executions_bridge_router is not None:
     app.include_router(executions_bridge_router)
+app.include_router(organizations_router)
+app.include_router(dashboard_router)
 app.include_router(identity_router)
 app.include_router(stations_router)
 app.include_router(lakes_router)
