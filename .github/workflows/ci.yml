@@ -31,13 +31,34 @@ jobs:
         run: pnpm run build
 
   api-ci:
-    name: Validar API
+    name: Validar API (PostgreSQL 17.12 real)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Misma versión que el entorno desplegado. Credenciales SOLO de este
+        # servicio efímero de CI: no sirven fuera de GitHub Actions.
+        image: postgres:17.12
+        env:
+          POSTGRES_USER: aquabloom_test
+          POSTGRES_PASSWORD: ci-test-only-password
+          POSTGRES_DB: aquabloom_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aquabloom_test -d aquabloom_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
       PYTHONPATH: .
       SUPABASE_URL: https://example.supabase.co
       SUPABASE_KEY: test-key
       JWT_SECRET: ci-secret-de-al-menos-32-caracteres-xx
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql://aquabloom_test:ci-test-only-password@127.0.0.1:5432/aquabloom_test
+      TEST_DATABASE_URL: postgresql://aquabloom_test:ci-test-only-password@127.0.0.1:5432/aquabloom_test
+      # Sin BD real las pruebas de integración FALLAN (nunca se saltan).
+      REQUIRE_PG_INTEGRATION: "1"
     steps:
       - name: Checkout del código
         uses: actions/checkout@v4
@@ -52,6 +73,18 @@ jobs:
           pip install pytest ruff redis rasterio pyjwt httpx
       - name: Ejecutar Linter
         run: ruff check apps/api/
+      - name: Cargar esquema real (solo DDL, sin datos)
+        run: psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -o /dev/null -f apps/api/tests/schema_pg_real.sql
+      - name: Validar precondiciones de esquema
+        run: python -m apps.api.app.core.database
+      - name: Pruebas de integración PostgreSQL (0 skipped)
+        shell: bash
+        run: |
+          pytest apps/api/tests/test_pg_core_base.py -v -rs | tee pg-integration.log
+          if grep -Eq "SKIPPED|[0-9]+ skipped" pg-integration.log; then
+            echo "::error::Hay pruebas de integración PostgreSQL omitidas."
+            exit 1
+          fi
       - name: Ejecutar pruebas
         run: pytest apps/api/tests/ -v
 

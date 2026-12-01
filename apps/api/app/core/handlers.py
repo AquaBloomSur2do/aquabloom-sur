@@ -17,14 +17,20 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg.errors import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.correlation import resolve_correlation_id
+from apps.api.app.core.database import (
+    DatabaseUnavailableError,
+    classify_constraint_violation,
+)
 
 logger = logging.getLogger(__name__)
 
 INTERNAL_ERROR_MESSAGE = "Error interno del servidor."
+DATABASE_UNAVAILABLE_MESSAGE = "La base de datos no está disponible. Intenta más tarde."
 CORRELATION_HEADER = "X-Correlation-ID"
 
 
@@ -131,6 +137,35 @@ async def auth_exception_handler(request: Request, exc: AuthException):
     )
 
 
+async def database_unavailable_handler(request: Request, exc: DatabaseUnavailableError):
+    """PostgreSQL realmente inalcanzable o pool agotado: 503 (no 500 ni 409)."""
+    _log_internal_error(request, 503, type(exc).__name__)
+    return build_error_response(
+        request,
+        status_code=503,
+        error="ServiceUnavailable",
+        message=DATABASE_UNAVAILABLE_MESSAGE,
+    )
+
+
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    """Respaldo para restricciones que el dominio no capturó: 409/422, nunca 503.
+
+    Solo se publica un código estable; jamás SQL, parámetros ni el detalle de
+    PostgreSQL (que puede incluir valores de la fila).
+    """
+    violation = classify_constraint_violation(exc)
+    if violation is None:
+        return await global_exception_handler(request, exc)
+    return build_error_response(
+        request,
+        status_code=violation.http_status,
+        error="Conflict" if violation.http_status == 409 else "Validation Error",
+        message=violation.message,
+        details={"code": violation.code},
+    )
+
+
 async def global_exception_handler(request: Request, exc: Exception):
     _log_internal_error(request, 500, type(exc).__name__)
     return build_error_response(
@@ -142,8 +177,10 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    """Registra los cuatro handlers del formato uniforme en la aplicación."""
+    """Registra los handlers del formato uniforme en la aplicación."""
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(AuthException, auth_exception_handler)
+    app.add_exception_handler(DatabaseUnavailableError, database_unavailable_handler)
+    app.add_exception_handler(IntegrityError, integrity_error_handler)
     app.add_exception_handler(Exception, global_exception_handler)

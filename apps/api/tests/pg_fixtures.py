@@ -1,27 +1,29 @@
-"""Fixtures reutilizables para pruebas contra PostgreSQL + PostGIS REAL.
+"""Fixtures reutilizables para pruebas contra PostgreSQL 17.12 REAL (esquema desplegado).
 
 Sin FakeSupabase, sin FakeDatabase, sin MagicMock de BD y sin dependency_overrides:
 las pruebas usan el mismo pool (`apps.api.app.core.database`) que la API en vivo.
 
-Uso en un archivo de pruebas de Tanda 1:
+Registro en un archivo de pruebas de Tanda 1:
 
-    from apps.api.tests.pg_fixtures import *  # noqa: F403  (registra las fixtures)
+    pytest_plugins = ("apps.api.tests.pg_fixtures",)
 
-    def test_algo(api_client, pg_cleanup, create_pg_user):
-        user = create_pg_user(role="administrador")
+    def test_algo(api_client, create_pg_user, create_pg_organization, create_pg_lake):
+        user = create_pg_user(role="investigador")
+        org = create_pg_organization(members=[(user, "supervisor")])
+        lake = create_pg_lake(organization_id=org["id"])
         response = api_client.get("/api/v1/...", headers=user["headers"])
 
-Requisitos: `TEST_DATABASE_URL` apuntando a un PostgreSQL 17 + PostGIS 3.5 con
-`database/staging/bootstrap_isolated_supabase.sql` y las migraciones 000-041 ya
-aplicadas. Si la variable no existe las pruebas se marcan SKIPPED (nunca pasan en
-falso); si la base existe pero no está migrada, fallan con un mensaje claro.
+Requisitos: `TEST_DATABASE_URL` apuntando a una base DESECHABLE con
+`apps/api/tests/schema_pg_real.sql` aplicado. Con `REQUIRE_PG_INTEGRATION=1` (CI)
+la ausencia de `TEST_DATABASE_URL` FALLA; sin esa variable, se marca SKIPPED (nunca
+pasa en verde). Todos los datos son sintéticos y se borran al terminar, en orden de
+claves foráneas, solo por id (sin TRUNCATE ni CASCADE masivo).
 """
 
 from __future__ import annotations
 
 import os
-import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,104 +34,63 @@ import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.app.core import database
-from apps.api.app.core.auth import create_access_token, hash_password
+from apps.api.app.core.auth import (
+    create_access_token,
+    create_auth_session,
+    hash_password,
+)
+from apps.api.app.core.database import Jsonb
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-MIGRATIONS_DIR = REPO_ROOT / "database" / "migrations"
-BOOTSTRAP_PATH = REPO_ROOT / "database" / "staging" / "bootstrap_isolated_supabase.sql"
-MIGRATION_FILENAME_RE = re.compile(r"^(\d+)_([A-Za-z0-9_.-]+)\.sql$")
+SCHEMA_PATH = Path(__file__).resolve().parent / "schema_pg_real.sql"
 TEST_EMAIL_DOMAIN = "pytest.aquabloom.test"
+TRUE_VALUES = {"1", "true", "yes"}
 
-# Relaciones mínimas que la base de pruebas debe tener (bootstrap + 000-041).
-REQUIRED_RELATIONS: tuple[str, ...] = (
-    "auth.users",
-    "auth.refresh_sessions",
-    "public.profiles",
-    "public.organizations",
-    "public.memberships",
-    "public.lakes",
-    "public.stations",
-    "public.samples",
-    "public.audit_events",
-    "satellite.scenes",
-)
-REQUIRED_AUTH_USER_COLUMNS: tuple[str, ...] = (
-    "password_hash",
-    "full_name",
-    "is_active",
-    "last_login_at",
-)
+# Geometrías SINTÉTICAS (no representan límites reales).
+SYNTHETIC_POLYGON: dict[str, Any] = {
+    "type": "Polygon",
+    "coordinates": [[[-72.1, -39.2], [-72.0, -39.2], [-72.0, -39.3], [-72.1, -39.2]]],
+}
+SYNTHETIC_POINT: dict[str, Any] = {"type": "Point", "coordinates": [-72.05, -39.25]}
 
 
-def ordered_migration_files(migrations_dir: Path = MIGRATIONS_DIR) -> list[Path]:
-    """Mismo orden que `scripts/run_staging_migrations.py`: (prefijo, nombre)."""
-    files: list[tuple[int, str, Path]] = []
-    for path in migrations_dir.glob("*.sql"):
-        match = MIGRATION_FILENAME_RE.match(path.name)
-        if match is None:
-            raise ValueError(f"Nombre de migración inválido: {path.name}")
-        files.append((int(match.group(1)), path.name, path))
-    return [path for _, _, path in sorted(files)]
+def integration_required() -> bool:
+    return os.environ.get("REQUIRE_PG_INTEGRATION", "").strip().lower() in TRUE_VALUES
 
 
-def apply_sql_file(connection: psycopg.Connection, path: Path) -> None:
-    """Ejecuta un archivo SQL completo (sin parámetros) en una conexión autocommit."""
-    connection.execute(path.read_text(encoding="utf-8"))
-
-
-def missing_schema_objects(conninfo: str) -> list[str]:
-    """Lista relaciones o columnas requeridas que faltan en la base indicada."""
-    missing: list[str] = []
-    with psycopg.connect(conninfo, connect_timeout=5) as connection:
-        for relation in REQUIRED_RELATIONS:
-            row = connection.execute(
-                "SELECT to_regclass(%s) IS NOT NULL", (relation,)
-            ).fetchone()
-            if not row[0]:
-                missing.append(relation)
-        columns = {
-            row[0]
-            for row in connection.execute(
-                """
-                SELECT column_name FROM information_schema.columns
-                WHERE table_schema = 'auth' AND table_name = 'users'
-                """
-            ).fetchall()
-        }
-        missing.extend(
-            f"auth.users.{column}"
-            for column in REQUIRED_AUTH_USER_COLUMNS
-            if column not in columns
-        )
-    return missing
+def apply_schema(conninfo: str, schema_path: Path = SCHEMA_PATH) -> None:
+    """Aplica el DDL completo en una base vacía (conexión autocommit propia)."""
+    with psycopg.connect(conninfo, autocommit=True) as connection:
+        connection.execute(schema_path.read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="session")
 def pg_conninfo() -> str:
-    """URL de la base real de pruebas; verifica conexión y migraciones aplicadas."""
+    """URL de la base real de pruebas, verificada con `verify_schema_preconditions()`."""
     conninfo = os.environ.get("TEST_DATABASE_URL", "").strip()
     if not conninfo:
-        pytest.skip(
+        message = (
             "TEST_DATABASE_URL no definida: estas pruebas requieren PostgreSQL real."
         )
+        if integration_required():
+            pytest.fail(f"REQUIRE_PG_INTEGRATION=1 y {message}")
+        pytest.skip(message)
     try:
-        missing = missing_schema_objects(conninfo)
-    except psycopg.OperationalError as exc:
+        database.init_db_pool(conninfo)
+        result = database.verify_schema_preconditions()
+    except database.DatabaseUnavailableError as exc:
+        pytest.fail(f"No se pudo conectar a TEST_DATABASE_URL: {exc}")
+    if result["status"] != "ok":
         pytest.fail(
-            "No se pudo conectar a TEST_DATABASE_URL "
-            f"({type(exc).__name__}). ¿Está levantado el contenedor PostGIS?"
-        )
-    if missing:
-        pytest.fail(
-            "La base de pruebas no tiene las migraciones 000-041 aplicadas. "
-            f"Faltan: {', '.join(missing)}"
+            "La base de pruebas no coincide con el esquema desplegado "
+            f"(aplicar apps/api/tests/schema_pg_real.sql): {result}"
         )
     return conninfo
 
 
 @pytest.fixture(scope="session")
 def pg_pool(pg_conninfo: str) -> Iterator[None]:
-    """Apunta el pool global de la API a la base real de pruebas."""
+    """Pool global de la API apuntando a la base real de pruebas."""
     database.init_db_pool(pg_conninfo)
     yield
     database.close_db_pool()
@@ -137,7 +98,7 @@ def pg_pool(pg_conninfo: str) -> Iterator[None]:
 
 @pytest.fixture
 def restore_pg_pool(pg_conninfo: str, pg_pool: None) -> Iterator[None]:
-    """Para pruebas que reemplazan el pool (p. ej. BD inalcanzable): lo restaura."""
+    """Para pruebas que reemplazan el pool (BD inalcanzable, base temporal)."""
     yield
     database.init_db_pool(pg_conninfo)
 
@@ -153,29 +114,34 @@ def api_client(pg_pool: None) -> TestClient:
 
 @dataclass
 class PgCleanup:
-    """Registra filas creadas por la prueba y las borra al terminar (orden seguro)."""
+    """Ids creados por la prueba; se borran en orden seguro de claves foráneas."""
 
-    user_ids: list[str] = field(default_factory=list)
-    organization_ids: list[str] = field(default_factory=list)
     sample_ids: list[str] = field(default_factory=list)
+    station_ids: list[str] = field(default_factory=list)
+    lake_ids: list[str] = field(default_factory=list)
+    organization_ids: list[str] = field(default_factory=list)
+    user_ids: list[str] = field(default_factory=list)
+
+    def track_user(self, user_id: Any) -> None:
+        self.user_ids.append(str(user_id))
 
     def purge(self) -> None:
-        if self.sample_ids:
-            database.execute(
-                "DELETE FROM public.samples WHERE id = ANY(%s::uuid[])",
-                (self.sample_ids,),
-            )
-        if self.organization_ids:
-            database.execute(
-                "DELETE FROM public.organizations WHERE id = ANY(%s::uuid[])",
-                (self.organization_ids,),
-            )
-        if self.user_ids:
-            # ON DELETE CASCADE elimina profiles, memberships y refresh_sessions.
-            database.execute(
-                "DELETE FROM auth.users WHERE id = ANY(%s::uuid[])",
-                (self.user_ids,),
-            )
+        steps = (
+            ("public.samples", self.sample_ids),
+            ("public.stations", self.station_ids),
+            ("public.lakes", self.lake_ids),
+            # memberships: ON DELETE CASCADE desde organizations y users.
+            ("public.organizations", self.organization_ids),
+            # profiles, auth_sessions, user_mfa, mfa_recovery_codes: CASCADE.
+            ("public.users", self.user_ids),
+        )
+        with database.get_db_connection() as connection:
+            for table, ids in steps:
+                if ids:
+                    connection.execute(
+                        f"DELETE FROM {table} WHERE id = ANY(%s::uuid[])",
+                        (ids,),
+                    )
 
 
 @pytest.fixture
@@ -187,30 +153,35 @@ def pg_cleanup(pg_pool: None) -> Iterator[PgCleanup]:
 
 @pytest.fixture
 def create_pg_user(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
-    """Crea un usuario real en `auth.users` (perfil por trigger) y su access token."""
+    """Inserta `public.users` + `public.profiles` en UNA transacción (datos sintéticos)."""
 
     def factory(
         *,
-        password: str = "contrasena-de-prueba-segura",
+        password: str = "contrasena-sintetica-de-prueba",
         full_name: str = "Usuario Pytest",
         role: str = "investigador",
-        is_active: bool = True,
+        status: str = "active",
     ) -> dict[str, Any]:
         email = f"pytest+{uuid4().hex}@{TEST_EMAIL_DOMAIN}"
-        user = database.fetch_one(
-            """
-            INSERT INTO auth.users (email, password_hash, full_name, is_active)
-            VALUES (%s, %s, %s, %s)
-            RETURNING id, email, full_name, is_active
-            """,
-            (email, hash_password(password), full_name, is_active),
-        )
-        pg_cleanup.user_ids.append(str(user["id"]))
+        with database.get_db_connection() as connection:
+            user = connection.execute(
+                """
+                INSERT INTO public.users (email, password_hash, role, status)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id, email, role, status
+                """,
+                (email, hash_password(password), role, status),
+            ).fetchone()
+            connection.execute(
+                "INSERT INTO public.profiles (id, name, email) VALUES (%s, %s, %s)",
+                (user["id"], full_name, email),
+            )
+        pg_cleanup.track_user(user["id"])
         token = create_access_token(user["id"], email, role)
         return {
             **user,
+            "full_name": full_name,
             "password": password,
-            "role": role,
             "token": token,
             "headers": {"Authorization": f"Bearer {token}"},
         }
@@ -219,20 +190,131 @@ def create_pg_user(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
 
 
 @pytest.fixture
-def create_pg_organization(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
-    """Crea una organización real; las membresías se borran en cascada."""
+def create_pg_session() -> Callable[..., dict[str, Any]]:
+    """Sesión real en `public.auth_sessions` + access token con `sid`.
 
-    def factory(*, name: str | None = None, status: str = "active") -> dict[str, Any]:
-        suffix = uuid4().hex[:12]
-        organization = database.fetch_one(
-            """
-            INSERT INTO public.organizations (name, identifier, status)
-            VALUES (%s, %s, %s)
-            RETURNING id, name, identifier, status
-            """,
-            (name or f"Org Pytest {suffix}", f"pytest-{suffix}", status),
+    Se borra en cascada junto con el usuario (creado con `create_pg_user`).
+    """
+
+    def factory(
+        user: dict[str, Any],
+        *,
+        mfa_verified: bool = False,
+        ttl_seconds: int | None = None,
+    ) -> dict[str, Any]:
+        session, refresh_token = create_auth_session(
+            user["id"], mfa_verified=mfa_verified, ttl_seconds=ttl_seconds
         )
+        token = create_access_token(
+            user["id"], user["email"], user["role"], session["id"]
+        )
+        return {
+            **session,
+            "refresh_token": refresh_token,
+            "access_token": token,
+            "headers": {"Authorization": f"Bearer {token}"},
+        }
+
+    return factory
+
+
+@pytest.fixture
+def create_pg_organization(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
+    """Inserta `public.organizations` (name + identifier) y membresías opcionales.
+
+    `members`: iterable de `(usuario, rol)` o `(usuario, rol, estado_membresía)`.
+    """
+
+    def factory(
+        *,
+        name: str | None = None,
+        status: str = "active",
+        members: Iterable[tuple[Any, ...]] = (),
+    ) -> dict[str, Any]:
+        suffix = uuid4().hex[:12]
+        with database.get_db_connection() as connection:
+            organization = connection.execute(
+                """
+                INSERT INTO public.organizations (name, identifier, status)
+                VALUES (%s, %s, %s)
+                RETURNING id, name, identifier, status
+                """,
+                (name or f"Org Pytest {suffix}", f"pytest-{suffix}", status),
+            ).fetchone()
+            for member in members:
+                user, role, *rest = member
+                connection.execute(
+                    """
+                    INSERT INTO public.memberships (user_id, organization_id, role, status)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (
+                        user["id"],
+                        organization["id"],
+                        role,
+                        rest[0] if rest else "active",
+                    ),
+                )
         pg_cleanup.organization_ids.append(str(organization["id"]))
         return organization
+
+    return factory
+
+
+@pytest.fixture
+def create_pg_lake(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
+    """Inserta `public.lakes` con GeoJSON Polygon en JSONB (`Jsonb`, sin json.dumps)."""
+
+    def factory(
+        *,
+        organization_id: Any = None,
+        geom: dict[str, Any] | None = None,
+        status: str = "active",
+    ) -> dict[str, Any]:
+        lake = database.fetch_one(
+            """
+            INSERT INTO public.lakes (name, region, geom, status, organization_id)
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING id, name, region, geom, status, is_active, organization_id
+            """,
+            (
+                f"Lago Pytest {uuid4().hex[:12]}",
+                "Región Sintética",
+                Jsonb(geom or SYNTHETIC_POLYGON),
+                status,
+                organization_id,
+            ),
+        )
+        pg_cleanup.lake_ids.append(str(lake["id"]))
+        return lake
+
+    return factory
+
+
+@pytest.fixture
+def create_pg_station(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
+    """Inserta `public.stations` con GeoJSON Point en JSONB."""
+
+    def factory(
+        lake_id: Any,
+        *,
+        code: str | None = None,
+        point: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        station = database.fetch_one(
+            """
+            INSERT INTO public.stations (lake_id, code, name, point)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id, lake_id, code, name, point, status
+            """,
+            (
+                lake_id,
+                code or f"PY-{uuid4().hex[:8]}",
+                "Estación Pytest",
+                Jsonb(point or SYNTHETIC_POINT),
+            ),
+        )
+        pg_cleanup.station_ids.append(str(station["id"]))
+        return station
 
     return factory
