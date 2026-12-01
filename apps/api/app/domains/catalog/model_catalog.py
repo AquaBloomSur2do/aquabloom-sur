@@ -2,10 +2,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from apps.api.app.domains.catalog.domain_catalog import (
-    clean_lake_row,
-    coerce_geom_to_geojson,
-)
+from apps.api.app.domains.catalog.domain_catalog import clean_lake_row
 from apps.api.app.domains.catalog.schemas_lakes import LakeDetail
 from supabase import Client
 
@@ -32,52 +29,6 @@ def get_active_lakes(client: Client) -> list[LakeDetail]:
             active_lakes.append(LakeDetail.model_validate(clean_row))
 
     return active_lakes
-
-
-def get_lake_by_id(client: Client, lake_id: str | UUID) -> dict[str, Any]:
-    """Devuelve un lago por id completo, normalizando su geometría."""
-    lake_id_str = str(lake_id)
-    response = client.table("lakes").select("*").eq("id", lake_id_str).execute()
-    if not response.data:
-        raise LookupError(f"Lago con id {lake_id_str} no existe.")
-
-    lake = response.data[0]
-    if "geom" in lake:
-        lake["geom"] = coerce_geom_to_geojson(lake["geom"]) or {
-            "type": "Polygon",
-            "coordinates": [],
-        }
-    return lake
-
-
-def update_lake_in_db(
-    client: Client, lake_id: str | UUID, update_data: dict[str, Any]
-) -> dict[str, Any] | None:
-    response = (
-        client.table("lakes").update(update_data).eq("id", str(lake_id)).execute()
-    )
-    return response.data[0] if response.data else None
-
-
-def soft_delete_lake(client: Client, lake_id: str | UUID) -> dict[str, Any]:
-    """Desactiva un lago sin borrarlo físicamente."""
-    lake_id_str = str(lake_id)
-    response = (
-        client.table("lakes")
-        .update({"status": "inactive"})
-        .eq("id", lake_id_str)
-        .execute()
-    )
-    if not response.data:
-        raise LookupError(f"Lago con id {lake_id_str} no existe.")
-
-    lake = response.data[0]
-    if "geom" in lake:
-        lake["geom"] = coerce_geom_to_geojson(lake["geom"]) or {
-            "type": "Polygon",
-            "coordinates": [],
-        }
-    return lake
 
 
 def get_lake_geom_by_id(client: Client, lake_id: str | UUID) -> dict[str, Any] | None:

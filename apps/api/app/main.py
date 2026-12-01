@@ -19,9 +19,6 @@ from apps.api.app.core.dependencies import require_permission
 from apps.api.app.core.handlers import register_exception_handlers
 from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 from apps.api.app.core.system import router as system_router
-from apps.api.app.domains.catalog.controller_catalog import (
-    router as catalog_router,
-)
 from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.catalog.controller_scenes import router as scenes_router
 from apps.api.app.domains.catalog.controller_stations import router as stations_router
@@ -202,7 +199,6 @@ app.include_router(stations_router)
 app.include_router(lakes_router)
 app.include_router(scenes_router)
 app.include_router(estimates_router)
-app.include_router(catalog_router)
 app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)

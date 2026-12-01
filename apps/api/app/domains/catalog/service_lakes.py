@@ -1,18 +1,24 @@
-"""Reglas de negocio de `/api/v1/lakes`: listado, detalle y alta."""
+"""Reglas de negocio de `/api/v1/lakes`: listado, detalle, alta, edición y desactivación."""
 
 from __future__ import annotations
 
 from typing import Any
 from uuid import UUID
 
+import psycopg
 from psycopg.errors import UniqueViolation
 
 from apps.api.app.core.database import get_db_connection
 from apps.api.app.domains.catalog import domain_geo, model_lakes
-from apps.api.app.domains.catalog.schemas_lakes import LakeCreate
+from apps.api.app.domains.catalog.schemas_lakes import LakeCreate, LakeUpdate
 
 ACTIVE_STATUS = "active"
 INACTIVE_STATUS = "inactive"
+# Acciones de `public.audit_events` del dominio de lagos (mismo formato que CREATE).
+AUDIT_ACTION_UPDATE = "UPDATE"
+AUDIT_ACTION_DEACTIVATE = "DEACTIVATE"
+
+
 class InvalidLakeGeometryError(ValueError):
     """La geometría no es un GeoJSON Polygon válido (se responde 422)."""
 
@@ -23,6 +29,10 @@ class LakeNotFoundError(LookupError):
 
 class LakeNameConflictError(Exception):
     """Ya existe un lago con ese nombre (`lakes_name_key`, se responde 409)."""
+
+
+class LakeStatusChangeForbiddenError(PermissionError):
+    """Cambiar `status` por PATCH exige `catalog:disable` (se responde 403)."""
 
 
 def _lake_geometry_error(
@@ -114,7 +124,110 @@ def create_lake(data: LakeCreate, *, actor_id: UUID | str) -> dict[str, Any]:
                 metadata={"name": name, "region": region},
             )
     except UniqueViolation as exc:
-        if exc.diag.constraint_name == model_lakes.LAKES_NAME_UNIQUE_CONSTRAINT:
-            raise LakeNameConflictError(name) from None
-        raise
+        _raise_if_name_conflict(exc, name)
     return {**lake, "stations_count": 0}
+
+
+def _raise_if_name_conflict(exc: UniqueViolation, name: str | None) -> None:
+    if exc.diag.constraint_name == model_lakes.LAKES_NAME_UNIQUE_CONSTRAINT:
+        raise LakeNameConflictError(name) from None
+    raise exc
+
+
+def _write_audit(
+    connection: psycopg.Connection,
+    *,
+    action: str,
+    actor_id: UUID | str,
+    lake: dict[str, Any],
+    previous: dict[str, Any],
+    changed_fields: list[str],
+) -> None:
+    """Auditoría sin copiar valores completos: los campos tocados y, si cambió, el
+    estado anterior y el nuevo (la geometría puede ser grande y no aporta al evento).
+    """
+    metadata: dict[str, Any] = {"changed_fields": changed_fields}
+    if "status" in changed_fields:
+        metadata["status"] = {"from": previous["status"], "to": lake["status"]}
+    model_lakes.insert_lake_audit_event(
+        connection,
+        actor_id=actor_id,
+        action=action,
+        lake_id=lake["id"],
+        organization_id=lake["organization_id"],
+        metadata=metadata,
+    )
+
+
+def update_lake(
+    lake_id: UUID,
+    data: LakeUpdate,
+    *,
+    actor_id: UUID | str,
+    can_change_status: bool,
+) -> dict[str, Any]:
+    """PATCH parcial de un lago (activo o inactivo) con su auditoría en UNA transacción.
+
+    - Solo se escriben los campos enviados cuyo valor realmente cambia; `{}` o un cuerpo
+      igual al actual devuelve el lago sin escribir ni auditar.
+    - `geom` se valida igual que en el alta (422).
+    - Cambiar `status` (desactivar o reactivar) exige `catalog:disable`: sin él, un
+      `catalog:update` (supervisor) podría saltarse el permiso del DELETE.
+    - `updated_at` se renueva en cada escritura real.
+    """
+    requested = data.model_dump(exclude_unset=True)
+    if "geom" in requested:
+        requested["geom"] = validate_lake_polygon(requested["geom"])
+
+    try:
+        with get_db_connection() as connection:
+            current = model_lakes.lock_lake(connection, lake_id)
+            if current is None:
+                raise LakeNotFoundError(str(lake_id))
+            changes = {
+                column: value
+                for column, value in requested.items()
+                if current[column] != value
+            }
+            if "status" in changes and not can_change_status:
+                raise LakeStatusChangeForbiddenError(str(lake_id))
+            if not changes:
+                return current
+            lake = model_lakes.update_lake(connection, lake_id, changes)
+            _write_audit(
+                connection,
+                action=AUDIT_ACTION_UPDATE,
+                actor_id=actor_id,
+                lake=lake,
+                previous=current,
+                changed_fields=sorted(changes),
+            )
+            return lake
+    except UniqueViolation as exc:
+        _raise_if_name_conflict(exc, requested.get("name"))
+
+
+def disable_lake(lake_id: UUID, *, actor_id: UUID | str) -> dict[str, Any]:
+    """Borrado lógico: `status = 'inactive'` (y `is_active` se recalcula solo).
+
+    Es idempotente: un lago ya inactivo se devuelve tal cual, sin escribir ni
+    duplicar el evento de auditoría.
+    """
+    with get_db_connection() as connection:
+        current = model_lakes.lock_lake(connection, lake_id)
+        if current is None:
+            raise LakeNotFoundError(str(lake_id))
+        if current["status"] == INACTIVE_STATUS:
+            return current
+        lake = model_lakes.update_lake(
+            connection, lake_id, {"status": INACTIVE_STATUS}
+        )
+        _write_audit(
+            connection,
+            action=AUDIT_ACTION_DEACTIVATE,
+            actor_id=actor_id,
+            lake=lake,
+            previous=current,
+            changed_fields=["status"],
+        )
+        return lake

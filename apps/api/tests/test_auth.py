@@ -15,7 +15,6 @@ os.environ.setdefault("SUPABASE_JWT_SECRET", "test-secret")
 from supabase.client import Client as SupabaseClient
 
 from apps.api.app.core import auth
-from apps.api.app.domains.catalog import controller_catalog as lakes_module
 from apps.api.app.main import app
 
 # Usuarios reales en PostgreSQL: los permisos salen de public.users (get_current_user).
@@ -76,9 +75,6 @@ def client(monkeypatch):
     # PARCHE MAESTRO: Intercepta cualquier uso de Supabase en todo el proyecto
     # garantizando que ninguna prueba intente conectarse a internet.
     monkeypatch.setattr(SupabaseClient, "table", lambda self, name: MagicSupabaseMock())
-    # El núcleo ya no crea un cliente Supabase (`supabase = None`). Hasta que Tanda 1
-    # migre catálogo a PostgreSQL, se inyecta el mismo fake en el controlador.
-    monkeypatch.setattr(lakes_module, "supabase", MagicSupabaseMock())
 
     app.dependency_overrides.clear()
     with TestClient(app) as test_client:

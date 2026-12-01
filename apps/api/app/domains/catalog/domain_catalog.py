@@ -23,17 +23,6 @@ def convert_wkt_to_polygon(wkt_str: str) -> dict[str, Any]:
         raise ValueError(f"Error de integridad en geometría WKT: {exc}") from exc
 
 
-def convert_polygon_to_wkt(geom: dict) -> str | None:
-    """Convierte un diccionario GeoJSON Polygon a una cadena WKT para PostGIS."""
-    if not geom or geom.get("type") != "Polygon":
-        return None
-    rings = []
-    for ring in geom.get("coordinates", []):
-        points = ", ".join([f"{lon} {lat}" for lon, lat in ring])
-        rings.append(f"({points})")
-    return f"POLYGON({', '.join(rings)})"
-
-
 def coerce_station_point_to_geojson(value: Any) -> dict[str, Any]:
     """Normaliza el punto de PostGIS al GeoJSON esperado por los clientes."""
     if isinstance(value, dict):

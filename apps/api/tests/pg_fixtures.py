@@ -157,6 +157,15 @@ class PgCleanup:
                 """,
                 (station_audit_ids,),
             )
+        if self.lake_ids:
+            # Eventos de alta, edición y desactivación de lagos (sin FK hacia lakes).
+            database.execute(
+                """
+                DELETE FROM public.audit_events
+                WHERE resource_type = 'lake' AND resource_id = ANY(%s::uuid[])
+                """,
+                (self.lake_ids,),
+            )
         steps = (
             ("public.samples", self.sample_ids),
             ("public.stations", self.station_ids),
