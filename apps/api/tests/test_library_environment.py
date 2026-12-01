@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Generator
 from contextlib import ExitStack
-from typing import Any
 
 import pytest
 from fastapi import APIRouter, FastAPI
@@ -14,7 +13,7 @@ from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
-from apps.api.app.core.auth import AuthException, verify_supabase_jwt
+from apps.api.app.core.auth import AuthException, create_access_token
 from apps.api.app.core.config import Settings
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.handlers import auth_exception_handler
@@ -37,6 +36,9 @@ from apps.api.app.domains.library.service_library import (
     verify_library_module_startup,
 )
 
+# Usuarios reales en PostgreSQL: los permisos salen de public.users (get_current_user).
+pytest_plugins = ("apps.api.tests.pg_fixtures",)
+
 
 def _build_settings(
     *,
@@ -57,7 +59,6 @@ def _create_isolated_library_app(
     *,
     enabled: bool,
     environment: str = "test",
-    user_payload: dict[str, Any] | None = None,
 ) -> FastAPI:
     isolated_settings = _build_settings(
         enabled=enabled,
@@ -90,10 +91,6 @@ def _create_isolated_library_app(
     isolated_app.dependency_overrides[get_library_settings] = (
         lambda: isolated_settings
     )
-    if user_payload is not None:
-        isolated_app.dependency_overrides[verify_supabase_jwt] = (
-            lambda: user_payload
-        )
     return isolated_app
 
 
@@ -108,12 +105,10 @@ def isolated_client_factory() -> Generator[
             *,
             enabled: bool,
             environment: str = "test",
-            user_payload: dict[str, Any] | None = None,
         ) -> TestClient:
             test_app = _create_isolated_library_app(
                 enabled=enabled,
                 environment=environment,
-                user_payload=user_payload,
             )
             return stack.enter_context(TestClient(test_app))
 
@@ -143,43 +138,39 @@ def test_library_module_requires_core_authentication_when_enabled(
     assert response.json()["message"] == "Not authenticated"
 
 
-def test_library_module_rejects_unauthorized_core_role(
+def test_library_module_rejects_forged_claims_without_active_user(
     isolated_client_factory,
+    create_pg_user,
 ):
-    client = isolated_client_factory(
-        enabled=True,
-        user_payload={"sub": "user-sin-permisos", "role": "invitado"},
+    """El rol o los permisos del JWT no autorizan: manda public.users (401)."""
+    client = isolated_client_factory(enabled=True)
+    forged = create_access_token(
+        "00000000-0000-4000-8000-000000000000", "fantasma@example.test", "administrador"
     )
+    inactive = create_pg_user(role="administrador", status="inactive")
 
-    response = client.get(LIBRARY_STATUS_ROUTE)
-
-    assert response.status_code == 403
-    assert response.json()["message"] == "Permisos insuficientes"
+    for token in (forged, inactive["token"]):
+        response = client.get(
+            LIBRARY_STATUS_ROUTE, headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 401
+        assert response.json()["details"] == {"code": "INACTIVE_USER"}
 
 
 @pytest.mark.parametrize(
-    "user_payload",
-    [
-        {"sub": "admin-1", "role": "administrador"},
-        {"sub": "sup-1", "role": "supervisor"},
-        {"sub": "inv-1", "role": "investigador"},
-        {"sub": "aud-1", "role": "auditor"},
-        {"sub": "explicit-1", "permissions": [LIBRARY_READ_PERMISSION]},
-    ],
+    "role", ["administrador", "supervisor", "investigador", "auditor"]
 )
 def test_library_module_accepts_core_authorized_users_and_reports_startup(
     isolated_client_factory,
-    user_payload,
+    create_pg_user,
+    role,
 ):
-    client = isolated_client_factory(
-        enabled=True,
-        environment="test",
-        user_payload=user_payload,
-    )
+    user = create_pg_user(role=role)
+    client = isolated_client_factory(enabled=True, environment="test")
 
     response = client.get(
         LIBRARY_STATUS_ROUTE,
-        headers={"X-Correlation-ID": "trace-library-s304"},
+        headers={"X-Correlation-ID": "trace-library-s304", **user["headers"]},
     )
 
     assert response.status_code == 200
@@ -192,7 +183,7 @@ def test_library_module_accepts_core_authorized_users_and_reports_startup(
     assert data["authorization"] == {
         "provider": "core_supabase_jwt_rbac",
         "required_permission": LIBRARY_READ_PERMISSION,
-        "authenticated_subject": user_payload["sub"],
+        "authenticated_subject": str(user["id"]),
     }
     assert LIBRARY_STATUS_ROUTE in data["routes"]
 

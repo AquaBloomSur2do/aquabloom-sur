@@ -464,6 +464,139 @@ def test_get_user_memberships_solo_devuelve_membresias_efectivas(
     assert memberships[0]["organization_identifier"] == org_ok["identifier"]
 
 
+# --- 4b. Permisos SIEMPRE desde PostgreSQL (revisión PR #352, punto 2) -------------
+
+PERMISSION_PATH = "/api/test-permission"
+SYNTHETIC_LAKE = {
+    "name": "Lago Sintético",
+    "region": "Región Sintética",
+    "geom": SYNTHETIC_POLYGON,
+}
+
+
+@pytest.fixture
+def admin_with_session(create_pg_user, create_pg_session):
+    """Administrador real con sesión real: el access token lleva `sid`."""
+
+    def factory() -> tuple[dict, dict]:
+        admin = create_pg_user(role="administrador")
+        return admin, create_pg_session(admin)
+
+    return factory
+
+
+def test_admin_con_sesion_vigente_tiene_permiso(api_client, admin_with_session):
+    _, session = admin_with_session()
+
+    response = api_client.get(PERMISSION_PATH, headers=session["headers"])
+
+    assert response.status_code == 200
+    principal = auth.get_current_principal(
+        auth.get_current_user(auth.verify_jwt(session["access_token"]))
+    )
+    assert principal["role"] == "administrador"
+    assert auth.require_catalog_create_permission(principal) is principal
+    assert auth.require_catalog_disable_permission(principal) is principal
+
+
+def test_rol_degradado_en_bd_da_403_aunque_el_token_diga_administrador(
+    api_client, admin_with_session
+):
+    admin, session = admin_with_session()
+    database.execute(
+        "UPDATE public.users SET role = 'auditor' WHERE id = %s", (admin["id"],)
+    )
+
+    denied = api_client.get(PERMISSION_PATH, headers=session["headers"])
+    create = api_client.post(
+        "/api/v1/lakes", json=SYNTHETIC_LAKE, headers=session["headers"]
+    )
+    update = api_client.patch(
+        f"/api/v1/lakes/{uuid4()}", json={"name": "x"}, headers=session["headers"]
+    )
+    disable = api_client.delete(f"/api/v1/lakes/{uuid4()}", headers=session["headers"])
+
+    assert [r.status_code for r in (denied, create, update, disable)] == [403] * 4
+    assert denied.json()["message"] == "Permisos insuficientes"
+    assert create.json()["message"] == "No tienes permisos para crear lagos."
+    _assert_correlation(denied)
+
+
+def test_sesion_borrada_logout_da_401(api_client, admin_with_session):
+    admin, session = admin_with_session()
+    assert auth.revoke_auth_session(session["id"], admin["id"]) is True
+
+    response = api_client.get(PERMISSION_PATH, headers=session["headers"])
+    create = api_client.post(
+        "/api/v1/lakes", json=SYNTHETIC_LAKE, headers=session["headers"]
+    )
+
+    assert response.status_code == 401
+    assert response.json()["details"] == {"code": "SESSION_REVOKED"}
+    assert create.status_code == 401
+    _assert_correlation(response)
+
+
+def test_usuario_inactivo_en_bd_da_401(api_client, admin_with_session):
+    admin, session = admin_with_session()
+    database.execute(
+        "UPDATE public.users SET status = 'inactive' WHERE id = %s", (admin["id"],)
+    )
+
+    response = api_client.get(PERMISSION_PATH, headers=session["headers"])
+    disable = api_client.delete(f"/api/v1/lakes/{uuid4()}", headers=session["headers"])
+
+    assert response.status_code == 401
+    assert response.json()["details"] == {"code": "INACTIVE_USER"}
+    assert disable.status_code == 401
+    _assert_correlation(response)
+
+
+def test_claims_de_rol_y_permisos_del_jwt_no_conceden_acceso(
+    api_client, create_pg_user
+):
+    auditor = create_pg_user(role="auditor")
+    forged = _signed_token(
+        sub=str(auditor["id"]),
+        role="administrador",
+        user_metadata={"role": "administrador"},
+        app_metadata={"role": "administrador"},
+        permissions=["admin", "catalog:create"],
+    )
+
+    response = api_client.get(
+        PERMISSION_PATH, headers={"Authorization": f"Bearer {forged}"}
+    )
+
+    assert response.status_code == 403
+    principal = auth.get_current_principal(
+        auth.get_current_user(auth.verify_jwt(forged))
+    )
+    assert principal["role"] == "auditor"
+    assert not {"user_metadata", "app_metadata", "permissions"} & set(principal)
+
+
+def test_sin_database_url_un_endpoint_con_get_current_user_responde_503(
+    api_client, admin_with_session, monkeypatch, restore_pg_pool
+):
+    _, session = admin_with_session()
+    database.close_db_pool()
+    monkeypatch.setattr(settings, "database_url", None)
+
+    response = api_client.get(
+        PERMISSION_PATH,
+        headers={**session["headers"], "X-Correlation-ID": "sin-database-url"},
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": "ServiceUnavailable",
+        "message": "La base de datos no está disponible. Intenta más tarde.",
+        "correlation_id": "sin-database-url",
+    }
+    assert response.headers["X-Correlation-ID"] == "sin-database-url"
+
+
 # --- 5. Lagos, estaciones y muestras (GeoJSON en JSONB) ----------------------------
 
 
@@ -896,6 +1029,20 @@ def test_settings_funciona_sin_variables_de_supabase(monkeypatch):
     assert cfg.jwt_issuer == "aquabloom-sur"
     assert cfg.access_token_ttl_seconds == 1200
     assert cfg.refresh_token_ttl_seconds == 604800
+
+
+def test_allow_registration_es_false_por_defecto_y_solo_se_habilita_por_env(
+    monkeypatch,
+):
+    monkeypatch.setenv("JWT_SECRET", "secreto-de-prueba-de-al-menos-32-caracteres")
+    monkeypatch.delenv("ALLOW_REGISTRATION", raising=False)
+    assert Settings(_env_file=None).allow_registration is False
+
+    monkeypatch.setenv("ALLOW_REGISTRATION", "true")
+    assert Settings(_env_file=None).allow_registration is True
+
+    monkeypatch.setenv("ALLOW_REGISTRATION", "false")
+    assert Settings(_env_file=None).allow_registration is False
 
 
 def test_settings_rechaza_jwt_secret_corto(monkeypatch):

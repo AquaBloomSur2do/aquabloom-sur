@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import (
+    DatabaseNotConfiguredError,
     DatabaseUnavailableError,
     classify_constraint_violation,
 )
@@ -137,8 +138,10 @@ async def auth_exception_handler(request: Request, exc: AuthException):
     )
 
 
-async def database_unavailable_handler(request: Request, exc: DatabaseUnavailableError):
-    """PostgreSQL realmente inalcanzable o pool agotado: 503 (no 500 ni 409)."""
+async def database_unavailable_handler(
+    request: Request, exc: DatabaseUnavailableError | DatabaseNotConfiguredError
+):
+    """PostgreSQL inalcanzable, pool agotado o `DATABASE_URL` ausente: 503 (no 500)."""
     _log_internal_error(request, 503, type(exc).__name__)
     return build_error_response(
         request,
@@ -182,5 +185,6 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(AuthException, auth_exception_handler)
     app.add_exception_handler(DatabaseUnavailableError, database_unavailable_handler)
+    app.add_exception_handler(DatabaseNotConfiguredError, database_unavailable_handler)
     app.add_exception_handler(IntegrityError, integrity_error_handler)
     app.add_exception_handler(Exception, global_exception_handler)

@@ -407,7 +407,8 @@ class Settings(BaseSettings):
     jwt_audience: str = "aquabloom-api"
     access_token_ttl_seconds: int = 1200
     refresh_token_ttl_seconds: int = 604800
-    allow_registration: bool = True
+    # Seguro por defecto: el registro público solo se abre con ALLOW_REGISTRATION=true.
+    allow_registration: bool = False
 
     # Legado Supabase: opcional y sin uso en el núcleo; se elimina al terminar Tanda 1.
     supabase_url: str | None = None

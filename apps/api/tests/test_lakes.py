@@ -7,11 +7,13 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 
-from apps.api.app.core import auth
 from apps.api.app.domains.catalog import controller_catalog as lakes_module
 from apps.api.app.domains.catalog import model_catalog as repositories_module
 from apps.api.app.domains.catalog.model_catalog import get_active_lakes
 from apps.api.app.main import app
+
+# Usuarios reales en PostgreSQL: los permisos salen de public.users (get_current_user).
+pytest_plugins = ("apps.api.tests.pg_fixtures",)
 
 
 class FakeResponse:
@@ -140,7 +142,7 @@ class FakeSupabase:
 
 
 @pytest.fixture
-def client_with_authorized_lakes(monkeypatch):
+def client_with_authorized_lakes(monkeypatch, create_pg_user):
     fake_db = FakeSupabase(
         [
             {
@@ -159,33 +161,17 @@ def client_with_authorized_lakes(monkeypatch):
         ]
     )
     monkeypatch.setattr(lakes_module, "supabase", fake_db)
-
-    def fake_authenticated_admin():
-        return {"user_metadata": {"role": "administrador"}}
-
-    app.dependency_overrides[auth.verify_supabase_jwt] = fake_authenticated_admin
-    app.dependency_overrides[auth.optional_verify_supabase_jwt] = (
-        fake_authenticated_admin
-    )
-    try:
-        yield TestClient(app)
-    finally:
-        app.dependency_overrides.clear()
+    admin = create_pg_user(role="administrador")
+    yield TestClient(app, headers=admin["headers"])
 
 
 @pytest.fixture
-def client_with_unauthorized_lakes(monkeypatch):
+def client_with_unauthorized_lakes(monkeypatch, create_pg_user):
     fake_db = FakeSupabase([])
     monkeypatch.setattr(lakes_module, "supabase", fake_db)
-
-    def fake_authenticated_user():
-        return {"user_metadata": {"role": "usuario"}}
-
-    app.dependency_overrides[auth.verify_supabase_jwt] = fake_authenticated_user
-    try:
-        yield TestClient(app)
-    finally:
-        app.dependency_overrides.clear()
+    # "auditor" solo tiene catalog:read en public.users.
+    auditor = create_pg_user(role="auditor")
+    yield TestClient(app, headers=auditor["headers"])
 
 
 def test_get_lakes_list_excludes_inactive(client_with_authorized_lakes):
@@ -370,17 +356,12 @@ def test_lake_crud_rejects_unauthorized_users(client_with_unauthorized_lakes):
     assert delete_response.status_code == 403
 
 
-def test_supervisor_cannot_disable_lake(monkeypatch):
-    def fake_authenticated_supervisor():
-        return {"user_metadata": {"role": "supervisor"}}
-
-    app.dependency_overrides[auth.verify_supabase_jwt] = fake_authenticated_supervisor
-    try:
-        response = TestClient(app).delete(
-            "/api/v1/lakes/11111111-1111-1111-1111-111111111111"
-        )
-    finally:
-        app.dependency_overrides.clear()
+def test_supervisor_cannot_disable_lake(create_pg_user):
+    supervisor = create_pg_user(role="supervisor")
+    response = TestClient(app).delete(
+        "/api/v1/lakes/11111111-1111-1111-1111-111111111111",
+        headers=supervisor["headers"],
+    )
 
     assert response.status_code == 403
 

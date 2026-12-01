@@ -42,7 +42,7 @@ from uuid import UUID, uuid4
 
 import jwt
 import psycopg
-from fastapi import APIRouter, Header, HTTPException, Security, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
 from pydantic import BaseModel
@@ -448,6 +448,9 @@ def get_current_user(
     - Si el token trae `sid`, la sesión debe seguir vigente (logout lo invalida) y,
       si el usuario tiene MFA habilitada, estar verificada (`mfa_verified`).
     """
+    _require_uuid_claim(payload, "sub", "INVALID_SUB")
+    if payload.get("sid") is not None:
+        _require_uuid_claim(payload, "sid", "INVALID_TOKEN")
     user = fetch_one(
         """
         SELECT u.id, u.email, u.role, u.status, p.name AS full_name,
@@ -486,6 +489,36 @@ def get_current_user(
         "session_id": user["session_id"],
         "claims": payload,
     }
+
+
+def get_current_principal(
+    current_user: dict = Depends(get_current_user),  # noqa: B008
+) -> dict[str, Any]:
+    """Identidad AUTORIZADA para las dependencias de permisos.
+
+    Se construye SOLO con datos vigentes de PostgreSQL (`get_current_user`): el
+    `role` es el de `public.users` y se descartan `user_metadata`, `app_metadata`,
+    `permissions` y `role` del token, de modo que `has_permission` no puede leer
+    privilegios del JWT crudo. Mantiene `sub` para los dominios que lo usan.
+    """
+    session_id = current_user["session_id"]
+    return {
+        "sub": str(current_user["id"]),
+        "user_id": current_user["id"],
+        "email": current_user["email"],
+        "role": current_user["role"],
+        "status": current_user["status"],
+        "full_name": current_user["full_name"],
+        "sid": str(session_id) if session_id is not None else None,
+    }
+
+
+def _require_principal_permission(
+    principal: dict[str, Any], permission: str, message: str
+) -> dict[str, Any]:
+    if not has_permission(principal, permission):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=message)
+    return principal
 
 
 def get_user_memberships(user_id: UUID | str) -> list[dict[str, Any]]:
@@ -573,43 +606,37 @@ def read_current_user(payload: dict = Security(verify_supabase_jwt)):  # noqa: B
         ) from exc
 
 
-def require_admin(payload: dict = Security(verify_supabase_jwt)) -> dict:  # noqa: B008
-    if not has_permission(payload, "admin"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo los administradores pueden realizar esta acción.",
-        )
-    return payload
+def require_admin(
+    principal: dict = Depends(get_current_principal),  # noqa: B008
+) -> dict:
+    return _require_principal_permission(
+        principal, "admin", "Solo los administradores pueden realizar esta acción."
+    )
 
 
 def require_catalog_create_permission(
-    payload: dict = Security(verify_supabase_jwt),  # noqa: B008
+    principal: dict = Depends(get_current_principal),  # noqa: B008
 ) -> dict:
-    if not has_permission(payload, CATALOG_ACTIONS["CREATE"]):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permisos para crear lagos.",
-        )
-    return payload
+    return _require_principal_permission(
+        principal, CATALOG_ACTIONS["CREATE"], "No tienes permisos para crear lagos."
+    )
 
 
 def require_catalog_update_permission(
-    payload: dict = Security(verify_supabase_jwt),  # noqa: B008
+    principal: dict = Depends(get_current_principal),  # noqa: B008
 ) -> dict:
-    if not has_permission(payload, CATALOG_ACTIONS["UPDATE"]):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permisos para actualizar lagos.",
-        )
-    return payload
+    return _require_principal_permission(
+        principal,
+        CATALOG_ACTIONS["UPDATE"],
+        "No tienes permisos para actualizar lagos.",
+    )
 
 
 def require_catalog_disable_permission(
-    payload: dict = Security(verify_supabase_jwt),  # noqa: B008
+    principal: dict = Depends(get_current_principal),  # noqa: B008
 ) -> dict:
-    if not has_permission(payload, CATALOG_ACTIONS["DISABLE"]):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes permisos para desactivar lagos.",
-        )
-    return payload
+    return _require_principal_permission(
+        principal,
+        CATALOG_ACTIONS["DISABLE"],
+        "No tienes permisos para desactivar lagos.",
+    )
