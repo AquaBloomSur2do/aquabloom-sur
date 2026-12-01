@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 
-from apps.api.app.core.auth import router as auth_router
 from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import (
@@ -26,6 +25,7 @@ from apps.api.app.domains.catalog.controller_catalog import (
 from apps.api.app.domains.dataset.controller_dataset import (
     router as dataset_router,
 )
+from apps.api.app.domains.identity.controller_auth import router as auth_router
 from apps.api.app.domains.identity.controller_identity import (
     router as identity_router,
 )
