@@ -126,7 +126,7 @@ def test_gateway_health_ok_when_all_pilot_dependencies_respond(
 
     client = gateway_health_client(handler=handler)
     response = client.get(
-        "/api/v1/health",
+        "/api/v1/health/dependencies",
         headers={"X-Correlation-ID": "corr-s3-28-ok"},
     )
 
@@ -159,7 +159,7 @@ def test_gateway_health_reports_only_satellite_when_satellite_is_down(
         return httpx.Response(404)
 
     client = gateway_health_client(handler=handler)
-    response = client.get("/api/v1/health")
+    response = client.get("/api/v1/health/dependencies")
 
     assert response.status_code == 200
     data = response.json()
@@ -183,7 +183,7 @@ def test_gateway_health_reports_only_scientific_on_timeout(
         return httpx.Response(404)
 
     client = gateway_health_client(handler=handler)
-    response = client.get("/api/v1/health")
+    response = client.get("/api/v1/health/dependencies")
 
     assert response.status_code == 200
     data = response.json()
@@ -209,7 +209,7 @@ def test_gateway_health_reports_only_database_when_supabase_fails(
         },
         handler=handler,
     )
-    response = client.get("/api/v1/health")
+    response = client.get("/api/v1/health/dependencies")
 
     assert response.status_code == 200
     data = response.json()
@@ -238,7 +238,7 @@ def test_gateway_health_handles_unexpected_db_exception_and_invalid_json(
         db_checker=failing_db_checker,
         handler=handler,
     )
-    response = client.get("/api/v1/health")
+    response = client.get("/api/v1/health/dependencies")
 
     assert response.status_code == 200
     data = response.json()
@@ -262,7 +262,7 @@ def test_gateway_health_reports_multiple_failures_and_degraded_payload(
         return httpx.Response(404)
 
     client = gateway_health_client(handler=handler)
-    response = client.get("/api/v1/health")
+    response = client.get("/api/v1/health/dependencies")
 
     assert response.status_code == 200
     data = response.json()
@@ -287,7 +287,7 @@ def test_gateway_health_does_not_leak_internal_urls_or_secrets(
         )
 
     client = gateway_health_client(handler=handler, config=test_settings)
-    response = client.get("/api/v1/health")
+    response = client.get("/api/v1/health/dependencies")
 
     assert response.status_code == 200
     raw_body = response.text

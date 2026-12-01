@@ -24,6 +24,13 @@ UNKNOWN_REPORT_ID = "00000000-0000-4000-8000-000000000404"
 NOT_FOUND_BODY = {"error": "Not Found", "message": "El reporte no existe."}
 
 
+def _without_correlation_id(response) -> dict:
+    """Cuerpo de error sin `correlation_id`, verificando que coincide con el header."""
+    body = response.json()
+    assert body.pop("correlation_id") == response.headers["X-Correlation-ID"]
+    return body
+
+
 class FakeQuery:
     def __init__(self, database, table_name):
         self.database = database
@@ -201,7 +208,7 @@ def assert_hidden(ctx, report):
 
     detail = get(ctx, f"/api/v1/reports/{report['id']}")
     assert detail.status_code == 404
-    assert detail.json() == NOT_FOUND_BODY
+    assert _without_correlation_id(detail) == NOT_FOUND_BODY
     assert detail.headers["X-Correlation-ID"] == CORRELATION_ID
     for sensitive in (report["reason"], "Detalle sensible", "reported_by", str(ctx.reporter)):
         assert sensitive not in detail.text
@@ -259,7 +266,11 @@ def test_hidden_and_missing_reports_are_indistinguishable(ctx):
     missing = get(ctx, f"/api/v1/reports/{uuid4()}")
 
     assert hidden.status_code == missing.status_code == 404
-    assert hidden.json() == missing.json() == NOT_FOUND_BODY
+    assert (
+        _without_correlation_id(hidden)
+        == _without_correlation_id(missing)
+        == NOT_FOUND_BODY
+    )
 
 
 # --- RF-04: moderación validada en BD, no en claims del JWT ------------------------
@@ -340,7 +351,7 @@ def test_reporter_with_forged_claim_cannot_resolve_own_report(ctx):
     )
 
     assert response.status_code == 403
-    assert response.json() == {
+    assert _without_correlation_id(response) == {
         "error": "HTTP Error",
         "message": "Solo un moderador puede resolver reportes.",
     }
@@ -364,7 +375,7 @@ def test_missing_or_invalid_subject_returns_401_without_querying_database(ctx, p
     response = get(ctx, path)
 
     assert response.status_code == 401
-    assert response.json() == {
+    assert _without_correlation_id(response) == {
         "error": "HTTP Error",
         "message": "Token sin un identificador de usuario válido.",
     }
@@ -404,7 +415,7 @@ def test_missing_database_client_returns_503(ctx, monkeypatch):
     for path in ("/api/v1/reports", f"/api/v1/reports/{uuid4()}"):
         response = get(ctx, path)
         assert response.status_code == 503
-        assert response.json() == {
+        assert _without_correlation_id(response) == {
             "error": "InternalServerError",
             "message": "Error interno del servidor.",
         }

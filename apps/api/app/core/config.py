@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from pydantic import SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REDACTED_VALUE = "[REDACTED]"
@@ -15,6 +15,7 @@ ALLOWED_URL_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 STRICT_STARTUP_ENVIRONMENTS: frozenset[str] = frozenset(
     {"staging", "production"}
 )
+JWT_SECRET_MIN_LENGTH = 32
 SENSITIVE_QUERY_KEYS: frozenset[str] = frozenset(
     {
         "apikey",
@@ -87,11 +88,11 @@ def redact_sensitive_text(text: str, secret_values: Iterable[str] = ()) -> str:
 
 
 def sanitize_url_for_diagnostic(
-    raw_url: str,
+    raw_url: str | None,
     secret_values: Iterable[str] = (),
 ) -> str:
     """Sanitiza una URL para diagnóstico sin exponer credenciales ni tokens."""
-    stripped = raw_url.strip()
+    stripped = (raw_url or "").strip()
     if not stripped:
         return "<vacía>"
 
@@ -184,7 +185,13 @@ def validate_dependency_url(
 
 def _collect_secret_values(cfg: Settings) -> list[str]:
     secrets: list[str] = []
-    for attr in ("supabase_key", "supabase_jwt_secret", "internal_service_token"):
+    for attr in (
+        "database_url",
+        "jwt_secret",
+        "supabase_key",
+        "supabase_jwt_secret",
+        "internal_service_token",
+    ):
         secret_obj = getattr(cfg, attr, None)
         if isinstance(secret_obj, SecretStr):
             raw = secret_obj.get_secret_value().strip()
@@ -213,10 +220,11 @@ def build_startup_diagnostic(
             return "missing"
         return REDACTED_VALUE
 
+    database_url = (
+        cfg.database_url.get_secret_value() if cfg.database_url is not None else None
+    )
     dependencies: dict[str, str] = {
-        "SUPABASE_URL": sanitize_url_for_diagnostic(
-            cfg.supabase_url, secret_values
-        ),
+        "DATABASE_URL": sanitize_url_for_diagnostic(database_url, secret_values),
         "SATELLITE_SERVICE_URL": sanitize_url_for_diagnostic(
             cfg.satellite_service_url, secret_values
         ),
@@ -228,12 +236,18 @@ def build_startup_diagnostic(
         dependencies["CORE_API_URL"] = sanitize_url_for_diagnostic(
             cfg.core_api_url, secret_values
         )
+    if cfg.supabase_url is not None:
+        dependencies["SUPABASE_URL"] = sanitize_url_for_diagnostic(
+            cfg.supabase_url, secret_values
+        )
 
     return {
         "environment": cfg.environment,
         "status": "invalid" if issues else "ok",
         "dependencies": dependencies,
         "credentials": {
+            "DATABASE_URL": _credential_status(cfg.database_url),
+            "JWT_SECRET": _credential_status(cfg.jwt_secret),
             "SUPABASE_KEY": _credential_status(cfg.supabase_key),
             "SUPABASE_JWT_SECRET": _credential_status(cfg.supabase_jwt_secret),
             "INTERNAL_SERVICE_TOKEN": _credential_status(
@@ -299,12 +313,13 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
     issues: list[ConfigValidationIssue] = []
 
     url_checks: list[tuple[str, str | None]] = [
-        ("SUPABASE_URL", cfg.supabase_url),
         ("SATELLITE_SERVICE_URL", cfg.satellite_service_url),
         ("SCIENTIFIC_SERVICE_URL", cfg.scientific_service_url),
     ]
     if cfg.core_api_url is not None:
         url_checks.append(("CORE_API_URL", cfg.core_api_url))
+    if cfg.supabase_url is not None:
+        url_checks.append(("SUPABASE_URL", cfg.supabase_url))
 
     for env_var, raw_url in url_checks:
         issue = validate_dependency_url(
@@ -315,16 +330,21 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
         if issue is not None:
             issues.append(issue)
 
-    if not cfg.supabase_key.get_secret_value().strip():
+    if cfg.database_url is None or not cfg.database_url.get_secret_value().strip():
         issues.append(
             ConfigValidationIssue(
-                variable="SUPABASE_KEY",
-                reason="credencial obligatoria vacía.",
+                variable="DATABASE_URL",
+                reason="conexión PostgreSQL obligatoria no definida.",
                 sanitized_value=REDACTED_VALUE,
             )
         )
 
     optional_secrets: tuple[tuple[str, SecretStr | None, str], ...] = (
+        (
+            "SUPABASE_KEY",
+            cfg.supabase_key,
+            "credencial legada definida pero vacía.",
+        ),
         (
             "INTERNAL_SERVICE_TOKEN",
             cfg.internal_service_token,
@@ -372,19 +392,48 @@ class Settings(BaseSettings):
     git_sha: str | None = None
     app_version: str | None = None
     library_module_enabled: bool = False
+    app_revision: str = Field(
+        default="",
+        validation_alias=AliasChoices("APP_REVISION", "GIT_SHA"),
+    )
     gateway_upstream_timeout_seconds: float = 10.0
     gateway_connect_timeout_seconds: float = 3.0
     gateway_max_request_body_bytes: int = 10 * 1024 * 1024
 
-    # Variables obligatorias (sin valor por defecto)
-    supabase_url: str
-    supabase_key: SecretStr
+    # PostgreSQL + PostGIS propio y JWT propio (RNF-03: solo desde el entorno).
+    database_url: SecretStr | None = None
+    jwt_secret: SecretStr
+    jwt_issuer: str = "aquabloom-sur"
+    jwt_audience: str = "aquabloom-api"
+    access_token_ttl_seconds: int = 1200
+    refresh_token_ttl_seconds: int = 604800
+    allow_registration: bool = True
+
+    # Legado Supabase: opcional y sin uso en el núcleo; se elimina al terminar Tanda 1.
+    supabase_url: str | None = None
+    supabase_key: SecretStr | None = None
     supabase_jwt_secret: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=(".env", "apps/api/.env", "../../.env"),
         extra="ignore",
     )
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def _validate_jwt_secret(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value().strip()) < JWT_SECRET_MIN_LENGTH:
+            raise ValueError(
+                f"JWT_SECRET debe tener al menos {JWT_SECRET_MIN_LENGTH} caracteres."
+            )
+        return value
+
+    @field_validator("access_token_ttl_seconds", "refresh_token_ttl_seconds")
+    @classmethod
+    def _validate_positive_ttl(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("la duración del token debe ser mayor a 0 segundos.")
+        return value
 
     def model_post_init(self, _context: Any) -> None:
         if self.environment.strip().lower() in STRICT_STARTUP_ENVIRONMENTS:
@@ -397,7 +446,7 @@ class Settings(BaseSettings):
     @property
     def deployed_commit(self) -> str:
         """Resuelve el commit o versión desplegada desde Settings."""
-        for candidate in (self.git_sha, self.app_version):
+        for candidate in (self.app_revision, self.git_sha, self.app_version):
             if candidate is not None and candidate.strip():
                 return candidate.strip()
         return "unknown"

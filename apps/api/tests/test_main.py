@@ -9,12 +9,16 @@ client = TestClient(app)
 
 
 def test_health_check():
-    """Prueba GET /health comprobando código 200 y cuerpo básico."""
+    """GET /api/v1/health respeta el contrato (200 ok / 503 degraded según PostgreSQL).
+
+    El caso 200 contra PostgreSQL real se prueba en `test_pg_core_base.py`.
+    """
     response = client.get("/api/v1/health")
-    assert response.status_code == 200
+    assert response.status_code in (200, 503)
     data = response.json()
-    assert isinstance(data, dict)
-    assert len(data) > 0
+    assert set(data) == {"service", "version", "revision", "status", "database"}
+    assert data["database"]["engine"] == "postgresql"
+    assert data["status"] == ("ok" if response.status_code == 200 else "degraded")
 
 
 def test_404_format():
@@ -70,7 +74,8 @@ def test_cors_allows_and_exposes_correlation_headers():
 
 
 def test_missing_configuration(monkeypatch):
-    """Verifica que el sistema falle rápido si faltan variables de entorno."""
+    """Verifica que el sistema falle rápido si falta JWT_SECRET (Supabase es opcional)."""
+    monkeypatch.delenv("JWT_SECRET", raising=False)
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_KEY", raising=False)
     monkeypatch.delenv("SUPABASE_JWT_SECRET", raising=False)

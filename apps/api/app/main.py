@@ -1,25 +1,23 @@
+import importlib
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
-from apps.api.app.core.auth import AuthException
 from apps.api.app.core.auth import router as auth_router
 from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.correlation import resolve_correlation_id
-from apps.api.app.core.dependencies import require_permission
-from apps.api.app.core.handlers import (
-    INTERNAL_ERROR_MESSAGE,
-    auth_exception_handler,
-    global_exception_handler,
-    resolve_request_correlation_id,
+from apps.api.app.core.database import (
+    DatabaseNotConfiguredError,
+    close_db_pool,
+    init_db_pool,
 )
+from apps.api.app.core.dependencies import require_permission
+from apps.api.app.core.handlers import register_exception_handlers
 from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.catalog.controller_catalog import (
@@ -48,9 +46,6 @@ from apps.api.app.domains.library.version_reviews_controller_library import (
 )
 from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
-from apps.api.app.gateway.executions_bridge import (
-    router as executions_bridge_router,
-)
 from apps.api.app.gateway.health_gateway import (
     DatabaseChecker,
     GatewayHealthResponse,
@@ -59,9 +54,6 @@ from apps.api.app.gateway.health_gateway import (
     get_database_health_checker,
     get_health_http_client_factory,
     get_health_settings,
-)
-from apps.scientific.app.domains.execution.controller_execution import (
-    router as execution_router,
 )
 
 tags_metadata = [
@@ -92,12 +84,56 @@ tags_metadata = [
 
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Abre el pool PostgreSQL al iniciar y lo cierra al apagar.
+
+    Si PostgreSQL no responde la API igual arranca y `/api/v1/health` informa 503.
+    """
+    try:
+        init_db_pool()
+    except DatabaseNotConfiguredError:
+        logger.warning("DATABASE_URL no configurada: la API arranca sin base de datos.")
+    try:
+        yield
+    finally:
+        close_db_pool()
+
+
+def _load_optional_router(module_path: str) -> APIRouter | None:
+    """Monta routers que aún dependen de configuración Supabase de otro servicio.
+
+    Compatibilidad temporal: `apps/scientific` exige SUPABASE_URL/SUPABASE_KEY al
+    importarse. Sin esas variables el router se omite (404) en vez de impedir que
+    el Gateway arranque. Se elimina cuando el microservicio migre a PostgreSQL.
+    """
+    try:
+        module = importlib.import_module(module_path)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Router opcional deshabilitado | module=%s | exception_type=%s",
+            module_path,
+            type(exc).__name__,
+        )
+        return None
+    return module.router
+
+
+executions_bridge_router = _load_optional_router(
+    "apps.api.app.gateway.executions_bridge"
+)
+execution_router = _load_optional_router(
+    "apps.scientific.app.domains.execution.controller_execution"
+)
+
 app = FastAPI(
     title="AquaBloom Sur API",
     description="API REST para el manejo de usuarios, control de roles y catálogo de lagos.",
     version="v1",
     servers=[{"url": "http://localhost:8000"}],
     openapi_tags=tags_metadata,
+    lifespan=lifespan,
 )
 
 COMMON_RESPONSES = {
@@ -138,68 +174,20 @@ COMMON_RESPONSES = {
 }
 
 
-@app.exception_handler(StarletteHTTPException)
-async def http_exception_handler(request, exc):
-    if exc.status_code >= 500:
-        correlation_id = resolve_request_correlation_id(request)
-        logger.error(
-            "Error HTTP interno | correlation_id=%s | status_code=%s | method=%s | path=%s",
-            correlation_id,
-            exc.status_code,
-            request.method,
-            request.url.path,
-            extra={
-                "correlation_id": correlation_id,
-                "status_code": exc.status_code,
-            },
-        )
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={
-                "error": "InternalServerError",
-                "message": INTERNAL_ERROR_MESSAGE,
-            },
-            headers={"X-Correlation-ID": correlation_id},
-        )
-    content = {
-        "error": "Not Found" if exc.status_code == 404 else "HTTP Error",
-        "message": str(exc.detail),
-    }
-    error_code = (exc.headers or {}).get("X-Error-Code")
-    if error_code:
-        content["code"] = error_code
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=content,
-        headers=exc.headers,
-    )
-
-
-@app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request, exc):
-    return JSONResponse(
-        status_code=422,
-        content={
-            "error": "Validation Error",
-            "message": "Parámetros de entrada inválidos",
-            "details": jsonable_encoder(exc.errors()),
-        },
-    )
-
-
-app.add_exception_handler(AuthException, auth_exception_handler)
-app.add_exception_handler(Exception, global_exception_handler)
+register_exception_handlers(app)
 
 app.include_router(auth_router)
 app.include_router(system_router)
 app.include_router(gateway_router)
-app.include_router(executions_bridge_router)
+if executions_bridge_router is not None:
+    app.include_router(executions_bridge_router)
 app.include_router(identity_router)
 app.include_router(catalog_router)
 app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)
-app.include_router(execution_router)
+if execution_router is not None:
+    app.include_router(execution_router)
 app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
 app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
@@ -245,13 +233,13 @@ async def correlation_middleware(request: Request, call_next):
     return response
 
 
-@app.get("/")
-def read_root():
-    return {"message": f"API inicializada en ambiente: {settings.environment}"}
-
-
-@app.get("/api/v1/health", response_model=GatewayHealthResponse, tags=["System"])
-async def health_check(
+@app.get(
+    "/api/v1/health/dependencies",
+    response_model=GatewayHealthResponse,
+    tags=["System"],
+    summary="Salud agregada: PostgreSQL, satellite y scientific (S3-28)",
+)
+async def health_dependencies(
     request: Request,
     config: Annotated[Settings, Depends(get_health_settings)],
     db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],

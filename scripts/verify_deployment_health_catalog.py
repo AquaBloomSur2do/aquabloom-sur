@@ -2,7 +2,7 @@
 
 Comprueba contra una URL HTTPS desplegada de la revisión candidata:
 1. `GET /api/v1/version`: servicio, versión de API y commit desplegado.
-2. `GET /api/v1/health`: disponibilidad del Gateway y sus dependencias.
+2. `GET /api/v1/health/dependencies`: disponibilidad del Gateway y sus dependencias.
 3. `GET /api/v1/lakes`: listado paginado del catálogo verificando la presencia
    de Panguipulli (sin inventar datos ni omitir páginas).
 
@@ -35,7 +35,7 @@ DEFAULT_PAGE_LIMIT = 100
 MAX_CATALOG_PAGES = 20
 
 VERSION_PATH = "/api/v1/version"
-HEALTH_PATH = "/api/v1/health"
+HEALTH_PATH = "/api/v1/health/dependencies"
 LAKES_PATH = "/api/v1/lakes"
 
 

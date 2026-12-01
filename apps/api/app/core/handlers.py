@@ -1,15 +1,31 @@
-import logging
+"""Formato uniforme y seguro de errores (RNF-25 / RNF-48 / RF-82).
 
-from fastapi import Request
+Toda respuesta de error tiene la forma:
+
+    {"error": "...", "message": "...", "details": ..., "correlation_id": "..."}
+
+(`details` solo aparece cuando hay información adicional permitida)
+
+y repite el `correlation_id` en el header `X-Correlation-ID`. Los 5xx nunca
+exponen stack traces, SQL ni mensajes crudos de PostgreSQL.
+"""
+
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from apps.api.app.core.auth import AuthException
 from apps.api.app.core.correlation import resolve_correlation_id
-from apps.api.app.domains.identity.schemas_identity import ErrorResponse
 
 logger = logging.getLogger(__name__)
 
 INTERNAL_ERROR_MESSAGE = "Error interno del servidor."
+CORRELATION_HEADER = "X-Correlation-ID"
 
 
 def resolve_request_correlation_id(request: Request) -> str:
@@ -23,31 +39,111 @@ def resolve_request_correlation_id(request: Request) -> str:
     )
 
 
-async def global_exception_handler(request: Request, exc: Exception):
+def build_error_response(
+    request: Request,
+    *,
+    status_code: int,
+    error: str,
+    message: str,
+    details: Any = None,
+    headers: dict[str, str] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> JSONResponse:
+    """Construye el JSON de error estándar con `correlation_id` en body y header."""
+    correlation_id = resolve_request_correlation_id(request)
+    content: dict[str, Any] = {"error": error, "message": message}
+    if details is not None:
+        content["details"] = details
+    content["correlation_id"] = correlation_id
+    if extra:
+        content.update(extra)
+    response_headers = dict(headers or {})
+    response_headers[CORRELATION_HEADER] = correlation_id
+    return JSONResponse(
+        status_code=status_code,
+        content=jsonable_encoder(content),
+        headers=response_headers,
+    )
+
+
+def _log_internal_error(request: Request, status_code: int, exc_type: str) -> None:
     correlation_id = resolve_request_correlation_id(request)
     logger.error(
-        "Error no controlado | correlation_id=%s | exception_type=%s | method=%s | path=%s",
+        "Error interno | correlation_id=%s | status_code=%s | exception_type=%s"
+        " | method=%s | path=%s",
         correlation_id,
-        type(exc).__name__,
+        status_code,
+        exc_type,
         request.method,
         request.url.path,
         extra={
             "correlation_id": correlation_id,
-            "exception_type": type(exc).__name__,
+            "status_code": status_code,
+            "exception_type": exc_type,
         },
     )
-    error_content = ErrorResponse(
-        error="InternalServerError", message=INTERNAL_ERROR_MESSAGE
+
+
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if exc.status_code >= 500:
+        _log_internal_error(request, exc.status_code, type(exc).__name__)
+        return build_error_response(
+            request,
+            status_code=exc.status_code,
+            error="InternalServerError",
+            message=INTERNAL_ERROR_MESSAGE,
+        )
+
+    headers = dict(exc.headers or {})
+    error_code = headers.get("X-Error-Code")
+    return build_error_response(
+        request,
+        status_code=exc.status_code,
+        error="Not Found" if exc.status_code == 404 else "HTTP Error",
+        message=str(exc.detail),
+        headers=headers,
+        extra={"code": error_code} if error_code else None,
     )
-    return JSONResponse(
-        status_code=500,
-        content=error_content.model_dump(),
-        headers={"X-Correlation-ID": correlation_id},
+
+
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    details = [
+        {key: value for key, value in error.items() if key in {"type", "loc", "msg"}}
+        for error in exc.errors()
+    ]
+    return build_error_response(
+        request,
+        status_code=422,
+        error="Validation Error",
+        message="Parámetros de entrada inválidos",
+        details=details,
     )
 
 
 async def auth_exception_handler(request: Request, exc: AuthException):
-    error_content = ErrorResponse(
-        error="Unauthorized", message=exc.message, details=exc.details
+    return build_error_response(
+        request,
+        status_code=401,
+        error="Unauthorized",
+        message=exc.message,
+        details=exc.details,
+        headers={"WWW-Authenticate": "Bearer"},
     )
-    return JSONResponse(status_code=401, content=error_content.model_dump())
+
+
+async def global_exception_handler(request: Request, exc: Exception):
+    _log_internal_error(request, 500, type(exc).__name__)
+    return build_error_response(
+        request,
+        status_code=500,
+        error="InternalServerError",
+        message=INTERNAL_ERROR_MESSAGE,
+    )
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Registra los cuatro handlers del formato uniforme en la aplicación."""
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(AuthException, auth_exception_handler)
+    app.add_exception_handler(Exception, global_exception_handler)

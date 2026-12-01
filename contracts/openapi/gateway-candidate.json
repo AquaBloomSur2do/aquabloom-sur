@@ -204,6 +204,30 @@
         "title": "DashboardSummaryResponse",
         "type": "object"
       },
+      "DatabaseHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "const": "postgresql",
+            "default": "postgresql",
+            "title": "Engine",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DatabaseHealth",
+        "type": "object"
+      },
       "DatasetCandidateBase": {
         "properties": {
           "data_uri": {
@@ -919,6 +943,44 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "additionalProperties": false,
+        "description": "Contrato exacto de `GET /api/v1/health` (200 ok / 503 degraded).",
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/DatabaseHealth"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "revision",
+          "status",
+          "database"
+        ],
+        "title": "HealthResponse",
         "type": "object"
       },
       "ImportResponse": {
@@ -1682,6 +1744,16 @@
             "title": "Operation",
             "type": "string"
           },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "format": "uuid",
+            "title": "Published By",
+            "type": "string"
+          },
           "status": {
             "const": "published",
             "title": "Status",
@@ -1701,6 +1773,8 @@
           "version_id",
           "actor",
           "event_date",
+          "published_by",
+          "published_at",
           "version",
           "operation",
           "status"
@@ -2033,6 +2107,55 @@
         "title": "LibraryResourceVersionDetails",
         "type": "object"
       },
+      "LibraryResourceVersionUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResourceAuthor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "license": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResourceLicense"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResourceSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "LibraryResourceVersionUpdate",
+        "type": "object"
+      },
       "LibrarySource": {
         "additionalProperties": false,
         "properties": {
@@ -2262,6 +2385,26 @@
           "reviewed_at"
         ],
         "title": "LibraryVersionReviewResponse",
+        "type": "object"
+      },
+      "LivenessResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "service"
+        ],
+        "title": "LivenessResponse",
         "type": "object"
       },
       "ManifestItem": {
@@ -3333,6 +3476,253 @@
         "title": "ResourceLicense",
         "type": "object"
       },
+      "ResourceReportCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "details": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "resource_id": {
+            "format": "uuid",
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "enum": [
+              "lake",
+              "station"
+            ],
+            "title": "Resource Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "resource_id",
+          "reason"
+        ],
+        "title": "ResourceReportCreate",
+        "type": "object"
+      },
+      "ResourceReportResolution": {
+        "additionalProperties": false,
+        "properties": {
+          "resolution_reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Resolution Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution_reason"
+        ],
+        "title": "ResourceReportResolution",
+        "type": "object"
+      },
+      "ResourceReportResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reported_by": {
+            "format": "uuid",
+            "title": "Reported By",
+            "type": "string"
+          },
+          "resolution_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Reason"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "resource_id": {
+            "format": "uuid",
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "enum": [
+              "lake",
+              "station"
+            ],
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "resource_type",
+          "resource_id",
+          "reported_by",
+          "reason",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ResourceReportResponse",
+        "type": "object"
+      },
+      "ResourceReviewRequestCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id"
+        ],
+        "title": "ResourceReviewRequestCreate",
+        "type": "object"
+      },
+      "ResourceReviewRequestResponse": {
+        "properties": {
+          "author_id": {
+            "format": "uuid",
+            "title": "Author Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "status": {
+            "enum": [
+              "submitted",
+              "approved",
+              "changes_requested",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version_id",
+          "author_id",
+          "status",
+          "created_at"
+        ],
+        "title": "ResourceReviewRequestResponse",
+        "type": "object"
+      },
       "ResourceSource": {
         "properties": {
           "name": {
@@ -4278,8 +4668,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "4a00f45",
-      "commit": "c046b89",
+      "commit": "a3fb510",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -4300,13 +4689,22 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Read Root  Get",
+                  "type": "object"
+                }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Read Root"
+        "summary": "Confirmar que la API está inicializada",
+        "tags": [
+          "System"
+        ]
       }
     },
     "/api/test-permission": {
@@ -5517,6 +5915,15 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "description": "Credencial interna o token de usuario ausente o inválido."
+          },
+          "404": {
+            "description": "Organización sin membresía activa o versión del dataset no encontrada."
+          },
+          "409": {
+            "description": "Versión no publicada o clave de idempotencia reutilizada con otro contenido."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5526,6 +5933,12 @@
               }
             },
             "description": "Validation Error"
+          },
+          "502": {
+            "description": "La base de datos rechazó el registro del trabajo."
+          },
+          "503": {
+            "description": "Base de datos o autenticación interna no disponible."
           }
         },
         "security": [
@@ -5592,6 +6005,15 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "description": "No autenticado o token inválido."
+          },
+          "404": {
+            "description": "No se encontró la versión del dataset."
+          },
+          "409": {
+            "description": "La versión del dataset no está publicada."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5601,6 +6023,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Servicio de base de datos no disponible."
           }
         },
         "security": [
@@ -5773,6 +6198,12 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "description": "No autenticado o token inválido."
+          },
+          "404": {
+            "description": "Trabajo no encontrado o sin acceso en la organización."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5782,6 +6213,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Servicio de base de datos no disponible."
           }
         },
         "security": [
@@ -5831,6 +6265,12 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "description": "No autenticado o token inválido."
+          },
+          "404": {
+            "description": "Trabajo no encontrado o sin acceso en la organización."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5840,6 +6280,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Servicio de base de datos no disponible."
           }
         },
         "security": [
@@ -5995,16 +6438,48 @@
                   "salud_operativa": {
                     "summary": "Gateway y base de datos operativos",
                     "value": {
-                      "commit": "e9994e3",
                       "database": {
+                        "engine": "postgresql",
                         "status": "ok"
                       },
+                      "revision": "e9994e3",
                       "service": "AquaBloom Sur",
                       "status": "ok",
                       "version": "v1"
                     }
                   }
                 },
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "PostgreSQL no disponible"
+          }
+        },
+        "summary": "Salud de la API contra PostgreSQL real",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/v1/health/dependencies": {
+      "get": {
+        "operationId": "health_dependencies_api_v1_health_dependencies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GatewayHealthResponse"
                 }
@@ -6013,7 +6488,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Health Check",
+        "summary": "Salud agregada: PostgreSQL, satellite y scientific (S3-28)",
         "tags": [
           "System"
         ]
@@ -7349,6 +7824,90 @@
       }
     },
     "/api/v1/library/resources/{resource_id}/versions": {
+      "get": {
+        "operationId": "list_library_resource_versions_api_v1_library_resources__resource_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Organization-Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryResourceVersionDetails"
+                  },
+                  "title": "Response List Library Resource Versions Api V1 Library Resources  Resource Id  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Library Resource Versions",
+        "tags": [
+          "Library"
+        ]
+      },
       "post": {
         "operationId": "create_library_resource_version_api_v1_library_resources__resource_id__versions_post",
         "parameters": [
@@ -7527,6 +8086,77 @@
           }
         ],
         "summary": "Get Library Resource Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/review-requests": {
+      "post": {
+        "description": "Registra una solicitud de revisión para una versión de biblioteca en borrador.",
+        "operationId": "create_resource_review_request_api_v1_library_review_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceReviewRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceReviewRequestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Resource Review Request",
         "tags": [
           "Library"
         ]
@@ -7843,6 +8473,96 @@
         "tags": [
           "Library"
         ]
+      },
+      "patch": {
+        "operationId": "update_library_resource_version_api_v1_library_versions__version_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Organization-Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryResourceVersionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryResourceVersionDetails"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Library Resource Version",
+        "tags": [
+          "Library"
+        ]
       }
     },
     "/api/v1/library/versions/{version_id}/publish": {
@@ -7857,6 +8577,23 @@
               "format": "uuid",
               "title": "Version Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Organization-Id"
             }
           }
         ],
@@ -7912,6 +8649,83 @@
           }
         ],
         "summary": "Publish Library Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/versions/{version_id}/review-requests": {
+      "get": {
+        "description": "Lista las solicitudes de revisión de una versión de biblioteca ordenadas por fecha.",
+        "operationId": "list_version_review_requests_api_v1_library_versions__version_id__review_requests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ResourceReviewRequestResponse"
+                  },
+                  "title": "Response List Version Review Requests Api V1 Library Versions  Version Id  Review Requests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Version Review Requests",
         "tags": [
           "Library"
         ]
@@ -8215,6 +9029,321 @@
         ]
       }
     },
+    "/api/v1/reports": {
+      "get": {
+        "operationId": "list_reports_api_v1_reports_get",
+        "parameters": [
+          {
+            "description": "Máximo de reportes por página.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Máximo de reportes por página.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Reportes a omitir.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Reportes a omitir.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ResourceReportResponse"
+                  },
+                  "title": "Response List Reports Api V1 Reports Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Reports",
+        "tags": [
+          "Reports"
+        ]
+      },
+      "post": {
+        "operationId": "create_report_api_v1_reports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceReportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Report",
+        "tags": [
+          "Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{report_id}": {
+      "get": {
+        "operationId": "read_report_api_v1_reports__report_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Report",
+        "tags": [
+          "Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{report_id}/resolve": {
+      "patch": {
+        "operationId": "resolve_report_api_v1_reports__report_id__resolve_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceReportResolution"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceReportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resolve Report",
+        "tags": [
+          "Reports"
+        ]
+      }
+    },
     "/api/v1/samples": {
       "get": {
         "operationId": "list_samples_api_v1_samples_get",
@@ -8465,6 +9594,27 @@
         "summary": "Read Current User",
         "tags": [
           "Auth"
+        ]
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "health_live_health_live_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivenessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Liveness: el proceso responde (no consulta dependencias)",
+        "tags": [
+          "System"
         ]
       }
     },
@@ -8879,6 +10029,10 @@
     {
       "description": "Módulo habilitable y versionado de recursos de biblioteca, revisión, publicación y auditoría.",
       "name": "Library"
+    },
+    {
+      "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
+      "name": "Reports"
     }
   ]
 }

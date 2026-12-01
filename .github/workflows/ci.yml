@@ -37,6 +37,7 @@ jobs:
       PYTHONPATH: .
       SUPABASE_URL: https://example.supabase.co
       SUPABASE_KEY: test-key
+      JWT_SECRET: ci-secret-de-al-menos-32-caracteres-xx
     steps:
       - name: Checkout del código
         uses: actions/checkout@v4
@@ -61,6 +62,7 @@ jobs:
       PYTHONPATH: .
       SUPABASE_URL: https://example.supabase.co
       SUPABASE_KEY: test-key
+      JWT_SECRET: ci-secret-de-al-menos-32-caracteres-xx
     steps:
       - name: Checkout del código
         uses: actions/checkout@v4

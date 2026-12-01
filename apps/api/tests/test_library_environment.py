@@ -47,6 +47,7 @@ def _build_settings(
         _env_file=None,
         environment=environment,
         library_module_enabled=enabled,
+        database_url="postgresql://aquabloom@localhost:5432/aquabloom",
         supabase_url="https://example.supabase.co",
         supabase_key="test-service-key",
     )
