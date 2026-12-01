@@ -14,10 +14,16 @@ from apps.api.app.core.config import (
 FAKE_SUPABASE_KEY = "sb-secret-staging-key-987654321"
 FAKE_INTERNAL_TOKEN = "internal-staging-token-abcdef"
 FAKE_JWT_SECRET = "jwt-super-secret-value-54321"
+FAKE_OWN_JWT_SECRET = "own-jwt-secret-staging-at-least-32-chars"
+FAKE_DB_PASSWORD = "pg-staging-password-13579"
 
 
 def _set_valid_staging_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.setenv(
+        "DATABASE_URL", f"postgresql://aquabloom:{FAKE_DB_PASSWORD}@db:5432/aquabloom"
+    )
+    monkeypatch.setenv("JWT_SECRET", FAKE_OWN_JWT_SECRET)
     monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
     monkeypatch.setenv("SUPABASE_KEY", FAKE_SUPABASE_KEY)
     monkeypatch.setenv("SUPABASE_JWT_SECRET", FAKE_JWT_SECRET)
@@ -46,7 +52,13 @@ def test_valid_staging_configuration_passes_and_redacts_diagnostic(
     assert diagnostic["credentials"]["SUPABASE_JWT_SECRET"] == REDACTED_VALUE
 
     serialized = str(diagnostic)
-    for secret in (FAKE_SUPABASE_KEY, FAKE_INTERNAL_TOKEN, FAKE_JWT_SECRET):
+    for secret in (
+        FAKE_SUPABASE_KEY,
+        FAKE_INTERNAL_TOKEN,
+        FAKE_JWT_SECRET,
+        FAKE_OWN_JWT_SECRET,
+        FAKE_DB_PASSWORD,
+    ):
         assert secret not in serialized
 
 

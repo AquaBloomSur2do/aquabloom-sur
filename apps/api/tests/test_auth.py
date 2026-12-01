@@ -1,13 +1,11 @@
 import os
 import time
-from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
@@ -19,6 +17,9 @@ from supabase.client import Client as SupabaseClient
 from apps.api.app.core import auth
 from apps.api.app.domains.catalog import controller_catalog as lakes_module
 from apps.api.app.main import app
+
+# Usuarios reales en PostgreSQL: los permisos salen de public.users (get_current_user).
+pytest_plugins = ("apps.api.tests.pg_fixtures",)
 
 # Datos falsos exactos para evitar que los validadores de la API colapsen
 fake_data = [
@@ -75,6 +76,9 @@ def client(monkeypatch):
     # PARCHE MAESTRO: Intercepta cualquier uso de Supabase en todo el proyecto
     # garantizando que ninguna prueba intente conectarse a internet.
     monkeypatch.setattr(SupabaseClient, "table", lambda self, name: MagicSupabaseMock())
+    # El núcleo ya no crea un cliente Supabase (`supabase = None`). Hasta que Tanda 1
+    # migre catálogo a PostgreSQL, se inyecta el mismo fake en el controlador.
+    monkeypatch.setattr(lakes_module, "supabase", MagicSupabaseMock())
 
     app.dependency_overrides.clear()
     with TestClient(app) as test_client:
@@ -87,13 +91,6 @@ dummy_payload = {
     "region": "Araucania",
     "description": "Creación autorizada",
     "geom": {"type": "Polygon", "coordinates": [[[0, 0], [5, 0], [5, 5], [0, 0]]]},
-}
-
-mock_admin_token = {
-    "sub": "user-123",
-    "id": "user-123",
-    "user_metadata": {"role": "administrador"},
-    "role": "administrador",
 }
 
 
@@ -226,33 +223,6 @@ class FakeSupabase:
         return FakeTable(self, table_name)
 
 
-def test_integracion_auth_me_y_lakes(monkeypatch):
-    fake_db = FakeSupabase()
-    monkeypatch.setattr(auth, "supabase", fake_db)
-    monkeypatch.setattr(lakes_module, "supabase", fake_db)
-
-    user_uuid = "123e4567-e89b-12d3-a456-426614174000"
-    payload = {
-        "sub": user_uuid,
-        "email": "user@test.com",
-        "role": "administrador",
-        "user_metadata": {"role": "administrador"},
-    }
-
-    app.dependency_overrides[auth.verify_supabase_jwt] = lambda: payload
-
-    response_me = TestClient(app).get("/auth/me")
-    assert response_me.status_code == 200
-    assert response_me.json()["id"] == user_uuid
-    assert response_me.json()["email"] == "user@test.com"
-
-    response_lakes = TestClient(app).get("/api/v1/lakes")
-    assert response_lakes.status_code == 200
-    assert len(response_lakes.json()["items"]) >= 1
-
-    app.dependency_overrides.clear()
-
-
 def test_token_ausente(client):
     response = client.post("/api/v1/lakes", json=dummy_payload)
     assert response.status_code == 401
@@ -271,69 +241,48 @@ def test_token_vencido(client):
     assert response.json()["message"] == "Token expired"
 
 
-def test_permiso_correcto(client):
-    app.dependency_overrides[auth.verify_supabase_jwt] = lambda: mock_admin_token
-    response = client.post("/api/v1/lakes", json=dummy_payload)
-    assert response.status_code == 201
-    assert response.json()["name"] == dummy_payload["name"]
+# El alta exitosa con permiso `catalog:create` se prueba contra PostgreSQL real en
+# `test_lakes_pg.py` (POST /api/v1/lakes ya no usa el cliente heredado).
 
 
-def test_permiso_insuficiente(client):
-    app.dependency_overrides[auth.verify_supabase_jwt] = lambda: {
-        "sub": "user-456",
-        "user_metadata": {"role": "usuario"},
-    }
-    response = client.post("/api/v1/lakes", json=dummy_payload)
+def test_permiso_insuficiente(client, create_pg_user):
+    auditor = create_pg_user(role="auditor")
+    response = client.post(
+        "/api/v1/lakes", json=dummy_payload, headers=auditor["headers"]
+    )
     assert response.status_code == 403
     assert "message" in response.json()
     assert response.json()["message"] == "No tienes permisos para crear lagos."
 
 
-def test_verifica_token_es256_con_jwks(monkeypatch):
+def test_verifica_token_propio_hs256():
+    token = auth.create_access_token(
+        "11111111-1111-1111-1111-111111111111", "admin@test.cl", "administrador"
+    )
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+
+    payload = auth.verify_supabase_jwt(credentials)
+
+    assert payload["sub"] == "11111111-1111-1111-1111-111111111111"
+    assert payload["iss"] == auth.settings.jwt_issuer
+    assert payload["aud"] == auth.settings.jwt_audience
+
+
+def test_rechaza_token_es256_aunque_tenga_emisor_valido():
     private_key = ec.generate_private_key(ec.SECP256R1())
-    issuer = f"{auth.settings.supabase_url.rstrip('/')}/auth/v1"
     token = auth.jwt.encode(
         {
             "sub": "11111111-1111-1111-1111-111111111111",
-            "aud": "authenticated",
-            "iss": issuer,
+            "aud": auth.settings.jwt_audience,
+            "iss": auth.settings.jwt_issuer,
+            "iat": int(time.time()),
             "exp": int(time.time()) + 60,
         },
         private_key,
         algorithm="ES256",
-        headers={"kid": "test-ecc-key"},
-    )
-
-    class FakeJwksClient:
-        def get_signing_key_from_jwt(self, _token):
-            return SimpleNamespace(key=private_key.public_key())
-
-    monkeypatch.setattr(auth, "get_supabase_jwks_client", lambda _url: FakeJwksClient())
-    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
-
-    payload = auth.verify_supabase_jwt(credentials)
-
-    assert payload["sub"] == "11111111-1111-1111-1111-111111111111"
-
-
-def test_verifica_token_hs256_legacy(monkeypatch):
-    legacy_secret = "unit-test-legacy-secret-with-at-least-32-bytes"
-    monkeypatch.setattr(auth.settings, "supabase_jwt_secret", SecretStr(legacy_secret))
-    issuer = f"{auth.settings.supabase_url.rstrip('/')}/auth/v1"
-    token = auth.jwt.encode(
-        {
-            "sub": "11111111-1111-1111-1111-111111111111",
-            "aud": "authenticated",
-            "iss": issuer,
-            "exp": int(time.time()) + 60,
-        },
-        legacy_secret,
-        algorithm="HS256",
     )
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
-    payload = auth.verify_supabase_jwt(credentials)
-    assert payload["sub"] == "11111111-1111-1111-1111-111111111111"
-
-
-    assert payload["sub"] == "11111111-1111-1111-1111-111111111111"
+    with pytest.raises(auth.AuthException) as exc_info:
+        auth.verify_supabase_jwt(credentials)
+    assert exc_info.value.details == {"code": "INVALID_TOKEN"}

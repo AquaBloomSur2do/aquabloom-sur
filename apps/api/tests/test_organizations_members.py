@@ -25,6 +25,11 @@ def test_get_organization_members_requires_active_membership(monkeypatch):
     def fake_get_organization_members_for_user(client_db, user_id, org_id):
         raise PermissionError("Usuario no pertenece a la organización")
 
+    # Cliente legado: el servicio está parchado y nunca lo usa. Tanda 1 (identity)
+    # reemplaza esta prueba por una contra PostgreSQL real.
+    monkeypatch.setattr(
+        "apps.api.app.domains.identity.controller_identity.supabase", object()
+    )
     monkeypatch.setattr(
         "apps.api.app.domains.identity.controller_identity.get_organization_members_for_user",
         fake_get_organization_members_for_user,
@@ -52,6 +57,11 @@ def test_get_organization_members_returns_not_found_for_missing_org(monkeypatch)
     def fake_get_organization_members_for_user(client_db, user_id, org_id):
         raise LookupError("Organización no encontrada")
 
+    # Cliente legado: el servicio está parchado y nunca lo usa. Tanda 1 (identity)
+    # reemplaza esta prueba por una contra PostgreSQL real.
+    monkeypatch.setattr(
+        "apps.api.app.domains.identity.controller_identity.supabase", object()
+    )
     monkeypatch.setattr(
         "apps.api.app.domains.identity.controller_identity.get_organization_members_for_user",
         fake_get_organization_members_for_user,

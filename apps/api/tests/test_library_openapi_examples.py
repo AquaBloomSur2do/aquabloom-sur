@@ -40,6 +40,13 @@ OWNER_ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 CORRELATION_ID = "s3-61-acceso-denegado"
 
 
+def _without_correlation_id(response) -> dict:
+    """Cuerpo de error sin `correlation_id`, verificando que coincide con el header."""
+    body = response.json()
+    assert body.pop("correlation_id") == response.headers["X-Correlation-ID"]
+    return body
+
+
 @pytest.fixture(scope="module")
 def contract() -> dict[str, Any]:
     with CONTRACT_PATH.open(encoding="utf-8") as handle:
@@ -258,7 +265,7 @@ def test_access_denied_example_is_reproducible(
     )
 
     assert response.status_code == 403
-    assert response.json() == example
+    assert _without_correlation_id(response) == example
     assert response.headers["X-Correlation-ID"] == CORRELATION_ID
     # Sin membresía activa no se consulta ningún dato de la biblioteca.
     assert database.rpc_calls == []

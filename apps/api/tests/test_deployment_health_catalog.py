@@ -15,7 +15,7 @@ os.environ.setdefault("SUPABASE_KEY", "test-key")
 
 from apps.api.app.core.config import Settings
 from apps.api.app.core.system import get_system_settings
-from apps.api.app.domains.catalog import controller_catalog
+from apps.api.app.domains.catalog import service_lakes
 from apps.api.app.gateway.health_gateway import (
     get_database_health_checker,
     get_health_http_client_factory,
@@ -109,7 +109,7 @@ def test_verify_deployment_paginates_catalog_and_finds_panguipulli():
                 headers={"x-correlation-id": "corr-ver"},
                 duration_seconds=0.02,
             ),
-            f"{base}/api/v1/health": HttpResponseData(
+            f"{base}/api/v1/health/dependencies": HttpResponseData(
                 status_code=200,
                 body={
                     "service": "AquaBloom Sur",
@@ -196,7 +196,7 @@ def test_verify_deployment_fails_on_commit_mismatch_and_missing_lake():
                 headers={},
                 duration_seconds=0.01,
             ),
-            f"{base}/api/v1/health": HttpResponseData(
+            f"{base}/api/v1/health/dependencies": HttpResponseData(
                 status_code=200,
                 body={
                     "service": "AquaBloom Sur",
@@ -251,7 +251,7 @@ def test_verify_deployment_allows_degraded_only_when_db_is_ok_and_opted_in():
             headers={},
             duration_seconds=0.01,
         ),
-        f"{base}/api/v1/health": HttpResponseData(
+        f"{base}/api/v1/health/dependencies": HttpResponseData(
             status_code=200,
             body={
                 "service": "AquaBloom Sur",
@@ -307,6 +307,7 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
     candidate_settings = Settings(
         _env_file=None,
         environment="staging",
+        database_url="postgresql://aquabloom@localhost:5432/aquabloom",
         supabase_url="https://example.supabase.co",
         supabase_key="test-key",
         supabase_jwt_secret=None,
@@ -333,7 +334,9 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
     def fake_db_checker() -> dict[str, Any]:
         return {"status": "ok", "detail": "Conectado"}
 
-    def fake_get_lakes_repository(*_args, **_kwargs) -> dict[str, Any]:
+    # Esta prueba verifica el script post-despliegue, no la consulta SQL del catálogo
+    # (cubierta contra PostgreSQL real en `test_lakes_pg.py`).
+    def fake_list_lakes(*_args, **_kwargs) -> dict[str, Any]:
         return {
             "items": [
                 {
@@ -350,11 +353,7 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
             "total": 1,
         }
 
-    monkeypatch.setattr(
-        controller_catalog,
-        "get_lakes_repository",
-        fake_get_lakes_repository,
-    )
+    monkeypatch.setattr(service_lakes, "list_lakes", fake_list_lakes)
     original_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_system_settings] = lambda: candidate_settings
     app.dependency_overrides[get_health_settings] = lambda: candidate_settings
@@ -400,7 +399,7 @@ def test_cli_rejects_http_and_exports_json_report(
                 headers={"x-correlation-id": "corr-1"},
                 duration_seconds=0.01,
             ),
-            f"{base}/api/v1/health": HttpResponseData(
+            f"{base}/api/v1/health/dependencies": HttpResponseData(
                 status_code=200,
                 body={
                     "service": "AquaBloom Sur",
