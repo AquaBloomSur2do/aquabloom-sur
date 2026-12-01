@@ -1,11 +1,9 @@
 import logging
-import uuid
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from apps.api.app.core.auth import (
-    require_catalog_create_permission,
     require_catalog_disable_permission,
     require_catalog_update_permission,
 )
@@ -14,22 +12,12 @@ from apps.api.app.core.responses import COMMON_ERRORS
 from apps.api.app.domains.catalog.domain_catalog import (
     convert_polygon_to_wkt,
     convert_wkt_to_polygon,
-    validate_station_inside_lake,
 )
 from apps.api.app.domains.catalog.model_catalog import (
-    get_lake_geom_by_id,
-    get_lake_stations_from_db,
-    get_station_by_id_from_db,
-    insert_station_in_db,
-    station_code_exists_in_lake,
     update_lake_in_db,
-    update_station_in_db,
 )
 from apps.api.app.domains.catalog.schemas_catalog import (
     LakeUpdate,
-    StationCreate,
-    StationOut,
-    StationUpdate,
 )
 from apps.api.app.domains.catalog.schemas_lakes import LakeDetail
 from apps.api.app.domains.catalog.service_catalog import disable_lake, get_lake_by_id
@@ -37,7 +25,6 @@ from apps.api.app.domains.identity.service_identity import log_audit_event
 
 router = APIRouter()
 lakes_router = APIRouter(prefix="/api/v1/lakes", tags=["Catalog"])
-stations_router = APIRouter(prefix="/api/v1/stations", tags=["Catalog"])
 logger = logging.getLogger(__name__)
 
 
@@ -149,132 +136,4 @@ def delete_lake(
         ) from exc
 
 
-# --- Endpoints de Stations ---
-
-
-@lakes_router.get(
-    "/{lake_id}/stations", response_model=list[StationOut], responses={**COMMON_ERRORS}
-)
-def get_lake_stations(
-    lake_id: UUID,
-    status_filter: str | None = Query(None, description="Filtrar por estado"),
-):
-    try:
-        stations = get_lake_stations_from_db(lake_id, status_filter)
-        if stations is None:
-            raise HTTPException(404, detail="Lake not found")
-        return stations
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
-        ) from exc
-
-
-@lakes_router.post(
-    "/{lake_id}/stations",
-    status_code=201,
-    dependencies=[Depends(require_catalog_create_permission)],
-)
-def create_station(lake_id: uuid.UUID, payload: StationCreate):
-    """Crea una nueva estación asociada a un lago utilizando el cliente oficial de Supabase."""
-    lake_row = get_lake_geom_by_id(supabase, lake_id)
-    if not lake_row:
-        raise HTTPException(
-            status_code=404,
-            detail="El lago asociado no existe.",
-        )
-
-    lake_geom = lake_row.get("geom")
-    if lake_geom:
-        try:
-            validate_station_inside_lake(
-                lake_geojson=lake_geom, lat=payload.latitude, lon=payload.longitude
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    if station_code_exists_in_lake(supabase, lake_id, payload.code):
-        raise HTTPException(
-            status_code=409,
-            detail="El código de la estación ya existe para este lago.",
-        )
-
-    wkt_geom = f"POINT({payload.longitude} {payload.latitude})"
-    station_data = {
-        "lake_id": str(lake_id),
-        "code": payload.code,
-        "name": payload.name,
-        "description": payload.description,
-        "status": payload.status or "active",
-        "point": wkt_geom,
-    }
-
-    created_station = insert_station_in_db(supabase, station_data)
-    if not created_station:
-        raise HTTPException(
-            status_code=500, detail="Error al crear la estación en la base de datos."
-        )
-
-    return {
-        "id": created_station.get("id"),
-        "message": "Estación creada exitosamente.",
-    }
-
-
-@stations_router.patch("/{station_id}", responses={**COMMON_ERRORS})
-def update_station(
-    station_id: UUID,
-    station_update: StationUpdate,
-    _payload: dict = Depends(require_catalog_update_permission),  # noqa: B008
-):
-    """Actualiza parcialmente una estación. Protege el código y la relación con el lago."""
-    if supabase is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Servicio de base de datos no disponible",
-        )
-
-    existing_station = get_station_by_id_from_db(supabase, station_id)
-    if not existing_station:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"La estación con id {station_id} no existe.",
-        )
-
-    update_data = station_update.model_dump(exclude_unset=True)
-
-    if "coordinates" in update_data:
-        coords = update_data.pop("coordinates")
-        if coords:
-            lat = coords["latitude"]
-            lon = coords["longitude"]
-            update_data["point"] = f"POINT({lon} {lat})"
-
-    if not update_data:
-        return existing_station
-
-    try:
-        station = update_station_in_db(supabase, station_id, update_data)
-        if not station:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="No se devolvieron datos tras la actualización.",
-            )
-
-        actor_id = _payload.get("sub", "system")
-        log_audit_event(
-            supabase, actor_id, "UPDATE", "station", station["id"], update_data
-        )
-        return station
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error en el motor de base de datos: {exc}",
-        ) from exc
-
-
 router.include_router(lakes_router)
-router.include_router(stations_router)
