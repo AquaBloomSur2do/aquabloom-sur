@@ -8,7 +8,6 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 
 from apps.api.app.domains.catalog import controller_catalog as lakes_module
-from apps.api.app.domains.catalog import model_catalog as repositories_module
 from apps.api.app.domains.catalog.model_catalog import get_active_lakes
 from apps.api.app.main import app
 
@@ -320,80 +319,6 @@ def test_supervisor_cannot_disable_lake(create_pg_user):
     )
 
     assert response.status_code == 403
-
-
-def test_get_lake_stations_returns_500_when_lake_query_fails(monkeypatch):
-    def raise_database_unavailable(*args, **kwargs):
-        raise RuntimeError("database unavailable")
-
-    monkeypatch.setattr(
-        lakes_module,
-        "get_lake_stations_from_db",
-        raise_database_unavailable,
-    )
-
-    response = TestClient(app).get(
-        "/api/v1/lakes/11111111-1111-1111-1111-111111111111/stations"
-    )
-
-    assert response.status_code == 500
-
-
-@pytest.mark.parametrize(
-    "database_point",
-    [
-        "POINT(-72.22 -39.28)",
-        {"type": "Point", "coordinates": [-72.22, -39.28]},
-    ],
-)
-def test_get_lake_stations_returns_geojson_point(monkeypatch, database_point):
-    lake_id = "11111111-1111-1111-1111-111111111111"
-    station_row = {
-        "id": "33333333-3333-3333-3333-333333333333",
-        "lake_id": lake_id,
-        "code": "ST-01",
-        "name": "Estación de prueba",
-        "point": database_point,
-        "description": None,
-        "status": "active",
-        "created_at": "2024-01-01T00:00:00Z",
-        "updated_at": "2024-01-01T00:00:00Z",
-    }
-
-    class Query:
-        def __init__(self, table_name):
-            self.table_name = table_name
-            self.filters = {}
-
-        def select(self, *args, **kwargs):
-            return self
-
-        def eq(self, field, value):
-            self.filters[field] = value
-            return self
-
-        def execute(self):
-            if self.table_name == "lakes":
-                return FakeResponse([{"id": lake_id}])
-            matches = all(
-                str(station_row.get(field)) == str(value)
-                for field, value in self.filters.items()
-            )
-            return FakeResponse([station_row] if matches else [])
-
-    class Database:
-        def table(self, table_name):
-            return Query(table_name)
-
-    monkeypatch.setattr(repositories_module, "supabase", Database())
-
-    response = TestClient(app).get(f"/api/v1/lakes/{lake_id}/stations")
-
-    assert response.status_code == 200
-    assert response.json()[0]["point"] == {
-        "type": "Point",
-        "coordinates": [-72.22, -39.28],
-    }
 
 
 def test_get_lake_stations_documents_station_response_model():

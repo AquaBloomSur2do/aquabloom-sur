@@ -15,6 +15,7 @@ from apps.api.app.domains.catalog.domain_geo import (
     point_is_covered_by_polygon,
     validate_polygon_geometry,
 )
+from apps.api.tests.test_openapi_contracts import assert_response_matches_openapi
 
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
 
@@ -164,6 +165,7 @@ def test_get_estaciones_es_publico_filtra_y_devuelve_point_como_dict(
     assert stations[0]["id"] == str(active["id"])
     assert stations[0]["point"] == {"type": "Point", "coordinates": [-72.05, -39.25]}
     assert stations[0]["description"] == "Punto de observación"
+    assert_response_matches_openapi(api_client, STATIONS_PATH, "get", 200, stations)
 
 
 def test_get_estaciones_sin_filtro_devuelve_todos_los_estados(
@@ -213,6 +215,7 @@ def test_post_crea_estacion_en_postgresql_con_coordenadas_lon_lat(
     pg_cleanup.station_ids.append(body["id"])
     assert set(body) == {"id", "message"}
     assert body["message"] == "Estación creada exitosamente."
+    assert_response_matches_openapi(api_client, STATIONS_PATH, "post", 201, body)
     stored = database.fetch_one(
         """
         SELECT point, jsonb_typeof(point) AS point_type
