@@ -352,7 +352,7 @@ def test_reporter_with_forged_claim_cannot_resolve_own_report(ctx):
 
     assert response.status_code == 403
     assert _without_correlation_id(response) == {
-        "error": "HTTP Error",
+        "error": "Forbidden",
         "message": "Solo un moderador puede resolver reportes.",
     }
     stored = ctx.db.tables["resource_reports"][0]
@@ -376,7 +376,7 @@ def test_missing_or_invalid_subject_returns_401_without_querying_database(ctx, p
 
     assert response.status_code == 401
     assert _without_correlation_id(response) == {
-        "error": "HTTP Error",
+        "error": "Unauthorized",
         "message": "Token sin un identificador de usuario válido.",
     }
     assert response.headers["X-Correlation-ID"] == CORRELATION_ID
@@ -392,7 +392,7 @@ def test_invalid_subject_takes_precedence_over_unavailable_database(ctx, monkeyp
 
 @pytest.mark.parametrize(
     ("headers", "expected_error"),
-    [({}, "HTTP Error"), ({"Authorization": "Bearer token-alterado"}, "Unauthorized")],
+    [({}, "Unauthorized"), ({"Authorization": "Bearer token-alterado"}, "Unauthorized")],
     ids=["sin-token", "token-alterado"],
 )
 def test_real_jwt_dependency_rejects_unauthenticated_requests(ctx, headers, expected_error):

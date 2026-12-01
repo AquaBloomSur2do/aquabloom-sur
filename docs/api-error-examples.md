@@ -37,7 +37,8 @@ revisar primero el código HTTP y luego leer `message` o `detail`.
 | Origen | HTTP | Sobre real | Cuándo ocurre |
 | --- | --- | --- | --- |
 | `AuthException` (API) | `401` | `{"error":"Unauthorized","message":"...","details":{"code":"..."}}` | JWT inválido o expirado en rutas que usan `verify_supabase_jwt`. |
-| `HTTPException` (API y `scientific`) | `401`, `403`, `404`, `422`, `503` | `{"error":"HTTP Error","message":"..."}` o `{"error":"Not Found","message":"..."}` | Permisos, recursos, reglas de negocio y dependencias no disponibles. |
+| `HTTPException` (API) | `400`, `401`, `403`, `404`, `409`, `422`, `429` | `{"error":"<nombre del código>","message":"..."}`: `"Bad Request"`, `"Unauthorized"`, `"Forbidden"`, `"Not Found"`, `"Conflict"`, `"Validation Error"` (422), `"Too Many Requests"` | Permisos, recursos, conflictos y reglas de negocio. Los `5xx` salen como `"InternalServerError"`. |
+| `HTTPException` (`scientific` desplegado aparte) | `401`, `403`, `404`, `422`, `503` | `{"error":"HTTP Error","message":"..."}` o `{"error":"Not Found","message":"..."}` | Formato heredado del microservicio `scientific`. |
 | `RequestValidationError` (API y `scientific`) | `422` | `{"error":"Validation Error","message":"...","details":[...]}` | Body, query o encabezados que no cumplen el esquema. |
 | Proxy del Gateway (`httpx.TransportError`) | `503` | `{"error":"ServiceUnavailable","message":"La dependencia solicitada no está disponible.","details":null}` | Fallo de transporte/conexión del Gateway hacia un microservicio. Incluye `X-Correlation-ID`. |
 | `satellite` (a través del Gateway) | `422`, `503` | `{"detail":"..."}` o `{"detail":[...]}` | Validación FastAPI/Pydantic o dependencia caída en el servicio Satellite. El Gateway conserva el cuerpo y agrega `X-Correlation-ID`. |
@@ -127,7 +128,7 @@ curl -i -X GET "https://api.aquabloomsur.cl/auth/me" \
 
 ```json
 {
-  "error": "HTTP Error",
+  "error": "Unauthorized",
   "message": "Not authenticated"
 }
 ```
@@ -277,7 +278,7 @@ curl -i -X GET "https://api.aquabloomsur.cl/api/v1/lakes?status=inactive" \
 
 ```json
 {
-  "error": "HTTP Error",
+  "error": "Forbidden",
   "message": "No tienes permisos para consultar lagos inactivos."
 }
 ```
@@ -286,14 +287,14 @@ Otros mensajes `403` implementados:
 
 ```json
 {
-  "error": "HTTP Error",
+  "error": "Forbidden",
   "message": "No tienes permisos para crear lagos."
 }
 ```
 
 ```json
 {
-  "error": "HTTP Error",
+  "error": "Forbidden",
   "message": "Permisos insuficientes"
 }
 ```

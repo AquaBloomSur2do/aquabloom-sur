@@ -11,6 +11,7 @@ exponen stack traces, SQL ni mensajes crudos de PostgreSQL.
 """
 
 import logging
+from http import HTTPStatus
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -33,6 +34,24 @@ logger = logging.getLogger(__name__)
 INTERNAL_ERROR_MESSAGE = "Error interno del servidor."
 DATABASE_UNAVAILABLE_MESSAGE = "La base de datos no está disponible. Intenta más tarde."
 CORRELATION_HEADER = "X-Correlation-ID"
+GENERIC_HTTP_ERROR = "HTTP Error"
+HTTP_ERROR_NAMES: dict[int, str] = {
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    406: "Not Acceptable",
+    408: "Request Timeout",
+    409: "Conflict",
+    410: "Gone",
+    412: "Precondition Failed",
+    413: "Content Too Large",
+    415: "Unsupported Media Type",
+    422: "Validation Error",
+    428: "Precondition Required",
+    429: "Too Many Requests",
+}
 
 
 def resolve_request_correlation_id(request: Request) -> str:
@@ -91,6 +110,21 @@ def _log_internal_error(request: Request, status_code: int, exc_type: str) -> No
     )
 
 
+def http_error_name(status_code: int) -> str:
+    """Nombre estable del código HTTP para el campo `error` (p. ej. 409 -> "Conflict").
+
+    Se fija una tabla propia porque algunas frases de `http.HTTPStatus` cambiaron
+    entre versiones de Python (413, 422). 422 usa "Validation Error", igual que el
+    handler de validación y el de restricciones.
+    """
+    if status_code in HTTP_ERROR_NAMES:
+        return HTTP_ERROR_NAMES[status_code]
+    try:
+        return HTTPStatus(status_code).phrase
+    except ValueError:
+        return GENERIC_HTTP_ERROR
+
+
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     if exc.status_code >= 500:
         _log_internal_error(request, exc.status_code, type(exc).__name__)
@@ -106,7 +140,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     return build_error_response(
         request,
         status_code=exc.status_code,
-        error="Not Found" if exc.status_code == 404 else "HTTP Error",
+        error=http_error_name(exc.status_code),
         message=str(exc.detail),
         headers=headers,
         extra={"code": error_code} if error_code else None,

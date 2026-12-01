@@ -566,7 +566,7 @@ debe aceptar ambos formatos. Toda respuesta incluye la cabecera
 
 ```json
 {
-  "error": "HTTP Error",
+  "error": "Forbidden",
   "message": "No tienes permisos para consultar lagos inactivos."
 }
 ```

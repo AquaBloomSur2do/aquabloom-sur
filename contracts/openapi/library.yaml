@@ -211,7 +211,8 @@ components:
       properties:
         error:
           type: string
-          example: HTTP Error
+          description: Nombre del código HTTP (`Forbidden`, `Not Found`, `Conflict`, `Validation Error`, `Unauthorized`...).
+          example: Forbidden
         message:
           type: string
           minLength: 1
@@ -449,5 +450,5 @@ components:
         tiene membresía activa en `X-Organization-ID` (RN-13). El Gateway
         refleja `X-Correlation-ID` en la cabecera de respuesta.
       value:
-        error: HTTP Error
+        error: Forbidden
         message: Se requiere una membresía activa en la organización.
