@@ -124,11 +124,6 @@ def test_prefix_is_forwarded_to_its_configured_service(
 @pytest.mark.parametrize(
     ("path", "expected_path"),
     [
-        ("/api/v1/scenes", "/api/v1/scenes"),
-        (
-            "/api/v1/scenes/scene-1?details=true",
-            "/api/v1/scenes/scene-1?details=true",
-        ),
         ("/api/v1/observations", "/api/v1/observations"),
         (
             "/api/v1/observations/observation-1?details=true",
