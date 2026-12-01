@@ -2,23 +2,17 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 from uuid import UUID
 
 from psycopg.errors import UniqueViolation
 
 from apps.api.app.core.database import get_db_connection
-from apps.api.app.domains.catalog import model_lakes
+from apps.api.app.domains.catalog import domain_geo, model_lakes
 from apps.api.app.domains.catalog.schemas_lakes import LakeCreate
 
 ACTIVE_STATUS = "active"
 INACTIVE_STATUS = "inactive"
-MIN_RING_POSITIONS = 4
-LONGITUDE_RANGE = (-180.0, 180.0)
-LATITUDE_RANGE = (-90.0, 90.0)
-
-
 class InvalidLakeGeometryError(ValueError):
     """La geometría no es un GeoJSON Polygon válido (se responde 422)."""
 
@@ -31,69 +25,40 @@ class LakeNameConflictError(Exception):
     """Ya existe un lago con ese nombre (`lakes_name_key`, se responde 409)."""
 
 
-# --- Geometría ---------------------------------------------------------------------
-
-
-def _is_number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-def _validate_position(
-    position: Any, ring_index: int, position_index: int
-) -> list[float]:
+def _lake_geometry_error(
+    exc: domain_geo.InvalidGeoJSONError,
+) -> InvalidLakeGeometryError:
+    ring_index = exc.ring_index
+    position_index = exc.position_index
     where = f"anillo {ring_index}, posición {position_index}"
-    if not isinstance(position, list) or len(position) not in (2, 3):
-        raise InvalidLakeGeometryError(
-            f"Cada posición debe ser [longitud, latitud] ({where})."
+    messages = {
+        "not_polygon": "La geometría debe ser un GeoJSON Polygon.",
+        "missing_rings": "El Polygon debe tener al menos un anillo de coordenadas.",
+        "invalid_position": f"Cada posición debe ser [longitud, latitud] ({where}).",
+        "invalid_coordinate": f"Las coordenadas deben ser números finitos ({where}).",
+        "longitude_range": f"La longitud debe estar entre -180 y 180 ({where}).",
+        "latitude_range": f"La latitud debe estar entre -90 y 90 ({where}).",
+        "open_ring": (
+            f"El anillo {ring_index} debe estar cerrado: la primera y la última "
+            "posición deben coincidir."
+        ),
+    }
+    if exc.issue == "short_ring":
+        message = (
+            "Cada anillo debe tener al menos 4 posiciones "
+            f"(anillo {ring_index})."
         )
-    if not all(_is_number(value) and math.isfinite(value) for value in position):
-        raise InvalidLakeGeometryError(
-            f"Las coordenadas deben ser números finitos ({where})."
-        )
-    longitude, latitude = position[0], position[1]
-    if not LONGITUDE_RANGE[0] <= longitude <= LONGITUDE_RANGE[1]:
-        raise InvalidLakeGeometryError(
-            f"La longitud debe estar entre -180 y 180 ({where})."
-        )
-    if not LATITUDE_RANGE[0] <= latitude <= LATITUDE_RANGE[1]:
-        raise InvalidLakeGeometryError(f"La latitud debe estar entre -90 y 90 ({where}).")
-    return [float(value) for value in position]
+    else:
+        message = messages.get(exc.issue, str(exc))
+    return InvalidLakeGeometryError(message)
 
 
 def validate_lake_polygon(geom: Any) -> dict[str, Any]:
-    """Valida un GeoJSON `Polygon` y devuelve una copia normalizada para `jsonb`.
-
-    Reglas: tipo `Polygon`; al menos un anillo; cada anillo con 4 o más posiciones
-    `[longitud, latitud]` (altura opcional) de números finitos dentro de rango, y
-    cerrado (la primera posición igual a la última). Se descartan claves extra.
-    """
-    if not isinstance(geom, dict) or geom.get("type") != "Polygon":
-        raise InvalidLakeGeometryError("La geometría debe ser un GeoJSON Polygon.")
-    rings = geom.get("coordinates")
-    if not isinstance(rings, list) or not rings:
-        raise InvalidLakeGeometryError(
-            "El Polygon debe tener al menos un anillo de coordenadas."
-        )
-
-    normalized_rings: list[list[list[float]]] = []
-    for ring_index, ring in enumerate(rings):
-        if not isinstance(ring, list) or len(ring) < MIN_RING_POSITIONS:
-            raise InvalidLakeGeometryError(
-                f"Cada anillo debe tener al menos {MIN_RING_POSITIONS} posiciones "
-                f"(anillo {ring_index})."
-            )
-        positions = [
-            _validate_position(position, ring_index, position_index)
-            for position_index, position in enumerate(ring)
-        ]
-        if positions[0] != positions[-1]:
-            raise InvalidLakeGeometryError(
-                f"El anillo {ring_index} debe estar cerrado: la primera y la última "
-                "posición deben coincidir."
-            )
-        normalized_rings.append(positions)
-
-    return {"type": "Polygon", "coordinates": normalized_rings}
+    """Valida y normaliza un GeoJSON Polygon con los mensajes históricos de lagos."""
+    try:
+        return domain_geo.validate_polygon_geometry(geom)
+    except domain_geo.InvalidGeoJSONError as exc:
+        raise _lake_geometry_error(exc) from None
 
 
 # --- Casos de uso -------------------------------------------------------------------

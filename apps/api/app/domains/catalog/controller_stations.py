@@ -52,7 +52,9 @@ def create_station(
     _principal: dict = Depends(require_catalog_create_permission),  # noqa: B008
 ) -> dict:
     try:
-        station = service_stations.create_station(lake_id, payload)
+        station = service_stations.create_station(
+            lake_id, payload, actor_id=_principal["user_id"]
+        )
     except service_stations.LakeNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -64,6 +66,11 @@ def create_station(
             detail=str(exc),
         ) from None
     except service_stations.StationOutsideLakeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    except service_stations.StationFieldValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
@@ -88,7 +95,9 @@ def patch_station(
     _principal: dict = Depends(require_catalog_update_permission),  # noqa: B008
 ) -> dict:
     try:
-        return service_stations.update_station(station_id, payload)
+        return service_stations.update_station(
+            station_id, payload, actor_id=_principal["user_id"]
+        )
     except service_stations.StationNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -105,6 +114,11 @@ def patch_station(
             detail=str(exc),
         ) from None
     except service_stations.StationOutsideLakeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    except service_stations.StationFieldValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),

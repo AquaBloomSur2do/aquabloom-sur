@@ -30,7 +30,7 @@ def get_active_lake_geometry(
 ) -> dict[str, Any] | None:
     return connection.execute(
         """
-        SELECT geom
+        SELECT geom, organization_id
         FROM public.lakes
         WHERE id = %s AND is_active
         """,
@@ -69,10 +69,11 @@ def get_station(
 ) -> dict[str, Any] | None:
     return connection.execute(
         """
-        SELECT id, lake_id, code, name, point, description, status,
-               created_at, updated_at
-        FROM public.stations
-        WHERE id = %s
+        SELECT s.id, s.lake_id, s.code, s.name, s.point, s.description, s.status,
+               s.created_at, s.updated_at, l.organization_id
+        FROM public.stations AS s
+        JOIN public.lakes AS l ON l.id = s.lake_id
+        WHERE s.id = %s
         """,
         (str(station_id),),
     ).fetchone()
@@ -98,6 +99,31 @@ def insert_station(
         """,
         (str(lake_id), code, name, Jsonb(point), description, status),
     ).fetchone()
+
+
+def insert_station_audit_event(
+    connection: psycopg.Connection,
+    *,
+    actor_id: UUID | str,
+    action: str,
+    station_id: UUID | str,
+    organization_id: UUID | str | None,
+    changed_fields: list[str],
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO public.audit_events
+            (actor, action, resource_type, resource_id, organization_id, metadata)
+        VALUES (%s, %s, 'station', %s, %s, %s)
+        """,
+        (
+            str(actor_id),
+            action,
+            str(station_id),
+            str(organization_id) if organization_id is not None else None,
+            Jsonb({"changed_fields": changed_fields}),
+        ),
+    )
 
 
 def update_station(

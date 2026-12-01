@@ -192,10 +192,11 @@ def test_get_estaciones_con_lago_inexistente_da_404(api_client):
 
 
 def test_post_crea_estacion_en_postgresql_con_coordenadas_lon_lat(
-    api_client, create_pg_user, create_pg_lake, pg_cleanup
+    api_client, create_pg_user, create_pg_organization, create_pg_lake, pg_cleanup
 ):
     user = create_pg_user(role="investigador")
-    lake = create_pg_lake()
+    organization = create_pg_organization()
+    lake = create_pg_lake(organization_id=organization["id"])
     payload = {
         "code": f"NEW-{_tag()}",
         "name": "Nueva estación",
@@ -213,6 +214,7 @@ def test_post_crea_estacion_en_postgresql_con_coordenadas_lon_lat(
     assert response.status_code == 201
     body = response.json()
     pg_cleanup.station_ids.append(body["id"])
+    pg_cleanup.audit_station_ids.append(body["id"])
     assert set(body) == {"id", "message"}
     assert body["message"] == "Estación creada exitosamente."
     assert_response_matches_openapi(api_client, STATIONS_PATH, "post", 201, body)
@@ -228,6 +230,48 @@ def test_post_crea_estacion_en_postgresql_con_coordenadas_lon_lat(
         "type": "Point",
         "coordinates": [-72.05, -39.25],
     }
+    audit_count = database.fetch_one(
+        """
+        SELECT count(*) AS total FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (body["id"],),
+    )
+    audit = database.fetch_one(
+        """
+        SELECT actor, action, organization_id, metadata
+        FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (body["id"],),
+    )
+    assert audit_count["total"] == 1
+    assert audit["actor"] == user["id"]
+    assert audit["action"] == "create"
+    assert audit["organization_id"] == organization["id"]
+    assert audit["metadata"] == {
+        "changed_fields": ["code", "name", "point", "description", "status"]
+    }
+
+
+def test_post_con_status_invalido_da_422(api_client, create_pg_user, create_pg_lake):
+    user = create_pg_user(role="investigador")
+    lake = create_pg_lake()
+
+    response = api_client.post(
+        STATIONS_PATH.format(lake_id=lake["id"]),
+        json={
+            "code": f"STATUS-{_tag()}",
+            "name": "Estado inválido",
+            "latitude": -39.25,
+            "longitude": -72.05,
+            "status": "lo-que-sea",
+        },
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 422
+    _assert_correlation(response)
 
 
 def test_post_rechaza_punto_fuera_del_lago_con_422(
@@ -348,10 +392,16 @@ def test_post_sin_catalog_create_da_403(api_client, create_pg_user, create_pg_la
 
 
 def test_patch_actualiza_campos_parciales(
-    api_client, create_pg_user, create_pg_lake, insert_station
+    api_client,
+    create_pg_user,
+    create_pg_organization,
+    create_pg_lake,
+    insert_station,
+    pg_cleanup,
 ):
     user = create_pg_user(role="administrador")
-    lake = create_pg_lake()
+    organization = create_pg_organization()
+    lake = create_pg_lake(organization_id=organization["id"])
     station = insert_station(lake["id"])
 
     response = api_client.patch(
@@ -372,6 +422,29 @@ def test_patch_actualiza_campos_parciales(
     assert database.fetch_one(
         "SELECT code FROM public.stations WHERE id = %s", (station["id"],)
     )["code"].startswith("UPD-")
+    pg_cleanup.audit_station_ids.append(station["id"])
+    audit_count = database.fetch_one(
+        """
+        SELECT count(*) AS total FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station["id"],),
+    )
+    audit = database.fetch_one(
+        """
+        SELECT actor, action, organization_id, metadata
+        FROM public.audit_events
+        WHERE resource_type = 'station' AND resource_id = %s
+        """,
+        (station["id"],),
+    )
+    assert audit_count["total"] == 1
+    assert audit["actor"] == user["id"]
+    assert audit["action"] == "update"
+    assert audit["organization_id"] == organization["id"]
+    assert audit["metadata"] == {
+        "changed_fields": ["code", "description", "name", "status"]
+    }
 
 
 def test_patch_actualiza_punto_con_latitud_y_longitud_juntas(
@@ -428,21 +501,56 @@ def test_patch_con_una_sola_coordenada_da_422(
     assert _assert_correlation(response)["error"] == "Validation Error"
 
 
-def test_patch_codigo_duplicado_da_409(
+def test_patch_codigo_con_espacios_duplicado_da_409(
     api_client, create_pg_user, create_pg_lake, insert_station
 ):
     user = create_pg_user(role="administrador")
     lake = create_pg_lake()
-    existing = insert_station(lake["id"], code=f"EXIST-{_tag()}")
+    existing = insert_station(lake["id"], code="LR-01")
     target = insert_station(lake["id"])
 
     response = api_client.patch(
         f"/api/v1/stations/{target['id']}",
-        json={"code": existing["code"]},
+        json={"code": f" {existing['code']} "},
         headers=user["headers"],
     )
 
     assert response.status_code == 409
+    _assert_correlation(response)
+
+
+@pytest.mark.parametrize("field", ["code", "name"])
+def test_patch_rechaza_texto_vacio_despues_de_strip(
+    api_client, create_pg_user, create_pg_lake, insert_station, field
+):
+    user = create_pg_user(role="administrador")
+    lake = create_pg_lake()
+    station = insert_station(lake["id"])
+
+    response = api_client.patch(
+        f"/api/v1/stations/{station['id']}",
+        json={field: "   "},
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 422
+    _assert_correlation(response)
+
+
+def test_patch_con_status_invalido_da_422(
+    api_client, create_pg_user, create_pg_lake, insert_station
+):
+    user = create_pg_user(role="administrador")
+    lake = create_pg_lake()
+    station = insert_station(lake["id"])
+
+    response = api_client.patch(
+        f"/api/v1/stations/{station['id']}",
+        json={"status": "lo-que-sea"},
+        headers=user["headers"],
+    )
+
+    assert response.status_code == 422
     _assert_correlation(response)
 
 

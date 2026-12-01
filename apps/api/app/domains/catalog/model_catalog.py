@@ -2,11 +2,9 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from apps.api.app.core.database import supabase
 from apps.api.app.domains.catalog.domain_catalog import (
     clean_lake_row,
     coerce_geom_to_geojson,
-    coerce_station_point_to_geojson,
 )
 from apps.api.app.domains.catalog.schemas_lakes import LakeDetail
 from supabase import Client
@@ -82,72 +80,9 @@ def soft_delete_lake(client: Client, lake_id: str | UUID) -> dict[str, Any]:
     return lake
 
 
-def get_lake_stations_from_db(
-    lake_id: str | UUID, status_filter: str | None = None
-) -> list[dict] | None:
-    """Consulta estaciones por lago con validación explícita del lago y filtro opcional."""
-    lake_id_str = str(lake_id)
-
-    lake_exists = supabase.table("lakes").select("id").eq("id", lake_id_str).execute()
-    if not lake_exists.data:
-        return None
-
-    query = supabase.table("stations").select("*").eq("lake_id", lake_id_str)
-    if status_filter is not None:
-        query = query.eq("status", status_filter)
-
-    stations_response = query.execute()
-    return [
-        {
-            **station,
-            "point": coerce_station_point_to_geojson(station.get("point")),
-        }
-        for station in (stations_response.data or [])
-    ]
-
-
 def get_lake_geom_by_id(client: Client, lake_id: str | UUID) -> dict[str, Any] | None:
     res = client.table("lakes").select("id, geom").eq("id", str(lake_id)).execute()
     return res.data[0] if res.data else None
-
-
-def station_code_exists_in_lake(
-    client: Client, lake_id: str | UUID, code: str
-) -> bool:
-    res = (
-        client.table("stations")
-        .select("id")
-        .eq("lake_id", str(lake_id))
-        .eq("code", code)
-        .execute()
-    )
-    return bool(res.data and len(res.data) > 0)
-
-
-def insert_station_in_db(
-    client: Client, station_data: dict[str, Any]
-) -> dict[str, Any] | None:
-    response = client.table("stations").insert(station_data).execute()
-    return response.data[0] if response.data else None
-
-
-def get_station_by_id_from_db(
-    client: Client, station_id: str | UUID
-) -> dict[str, Any] | None:
-    existing = client.table("stations").select("*").eq("id", str(station_id)).execute()
-    return existing.data[0] if existing.data else None
-
-
-def update_station_in_db(
-    client: Client, station_id: str | UUID, update_data: dict[str, Any]
-) -> dict[str, Any] | None:
-    response = (
-        client.table("stations")
-        .update(update_data)
-        .eq("id", str(station_id))
-        .execute()
-    )
-    return response.data[0] if response.data else None
 
 
 def query_lake_scenes_from_db(
