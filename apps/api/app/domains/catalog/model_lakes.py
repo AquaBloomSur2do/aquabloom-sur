@@ -12,11 +12,14 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg import sql
 
 from apps.api.app.core.database import Jsonb, fetch_one, get_db_connection
 
 LAKES_NAME_UNIQUE_CONSTRAINT = "lakes_name_key"
 LIKE_ESCAPE_CHAR = "!"
+# Allowlist del PATCH: `is_active` es GENERADA y `id`/fechas no se editan.
+PATCHABLE_LAKE_COLUMNS = frozenset({"name", "region", "description", "geom", "status"})
 
 _COUNT_LAKES_SQL = """
     SELECT count(*) AS total
@@ -87,6 +90,60 @@ def get_active_lake(lake_id: UUID | str) -> dict[str, Any] | None:
         """,
         (str(lake_id),),
     )
+
+
+def lock_lake(
+    connection: psycopg.Connection, lake_id: UUID | str
+) -> dict[str, Any] | None:
+    """Lago por id, ACTIVO O NO, bloqueado hasta el fin de la transacción (o `None`).
+
+    El bloqueo evita que dos PATCH/DELETE simultáneos se pisen al comparar los valores
+    actuales con los nuevos.
+    """
+    return connection.execute(
+        """
+        SELECT l.id, l.name, l.region, l.description, l.status, l.geom,
+               l.organization_id, l.created_at, l.updated_at,
+               (SELECT count(*) FROM public.stations AS s WHERE s.lake_id = l.id)
+                   AS stations_count
+        FROM public.lakes AS l
+        WHERE l.id = %s
+        FOR UPDATE OF l
+        """,
+        (str(lake_id),),
+    ).fetchone()
+
+
+def update_lake(
+    connection: psycopg.Connection,
+    lake_id: UUID | str,
+    changes: dict[str, Any],
+) -> dict[str, Any]:
+    """Aplica `changes` (columnas de la allowlist) y renueva `updated_at`.
+
+    `geom` se escribe con `Jsonb(dict)`; `is_active` se recalcula solo desde `status`.
+    """
+    if not changes or not set(changes) <= PATCHABLE_LAKE_COLUMNS:
+        raise ValueError("La actualización contiene columnas no permitidas.")
+    assignments = [
+        sql.SQL("{} = %s").format(sql.Identifier(column)) for column in changes
+    ]
+    values = [
+        Jsonb(value) if column == "geom" else value
+        for column, value in changes.items()
+    ]
+    query = sql.SQL(
+        """
+        UPDATE public.lakes AS l
+        SET {}, updated_at = timezone('utc'::text, now())
+        WHERE l.id = %s
+        RETURNING l.id, l.name, l.region, l.description, l.status, l.geom,
+                  l.organization_id, l.created_at, l.updated_at,
+                  (SELECT count(*) FROM public.stations AS s WHERE s.lake_id = l.id)
+                      AS stations_count
+        """
+    ).format(sql.SQL(", ").join(assignments))
+    return connection.execute(query, (*values, str(lake_id))).fetchone()
 
 
 def insert_lake(

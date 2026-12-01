@@ -2,19 +2,10 @@ from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 # --- Esquemas de Lake ---
-# LakeCreate, LakeSummary, LakeDetail y PaginatedLakes viven en `schemas_lakes.py`.
-# LakeUpdate queda aquí hasta que PATCH /api/v1/lakes/{lake_id} migre (Tanda 2).
-
-
-class LakeUpdate(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=255)
-    region: str | None = Field(None, min_length=1, max_length=255)
-    description: str | None = None
-    geom: dict[str, Any] | None = None
-    status: str | None = Field(None, min_length=1, max_length=50)
+# Todos los esquemas de lagos (incluido LakeUpdate) viven en `schemas_lakes.py`.
 
 
 # --- Esquemas GeoJSON y Escenas por Lago ---

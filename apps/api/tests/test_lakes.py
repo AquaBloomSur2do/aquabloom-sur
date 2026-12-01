@@ -1,13 +1,5 @@
-import os
-import uuid
-
-import pytest
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_KEY", "test-service-key")
-
-from apps.api.app.domains.catalog import controller_catalog as lakes_module
 from apps.api.app.domains.catalog.model_catalog import get_active_lakes
 from apps.api.app.main import app
 
@@ -15,167 +7,9 @@ from apps.api.app.main import app
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
 
 
-class FakeResponse:
-    def __init__(self, data, count=None):
-        self.data = data
-        self.count = count if count is not None else len(data)
-
-
-class FakeTable:
-    def __init__(self, db, table_name):
-        self.db = db
-        self.table_name = table_name
-        self._filters = {}
-        self._select = False
-        self._insert_payload = None
-        self._update_payload = None
-        self._range = None
-
-    def select(self, *args, **kwargs):
-        self._select = True
-        return self
-
-    def eq(self, field, value):
-        self._filters[field] = ("eq", value)
-        return self
-
-    def neq(self, field, value):
-        self._filters[field] = ("neq", value)
-        return self
-
-    def ilike(self, field, value):
-        self._filters[field] = ("ilike", value)
-        return self
-
-    def insert(self, payload):
-        self._insert_payload = payload
-        return self
-
-    def update(self, payload):
-        self._update_payload = payload
-        return self
-
-    def range(self, start, end):
-        self._range = (start, end)
-        return self
-
-    def execute(self):
-        table_items = self.db.tables.setdefault(self.table_name, [])
-        items = list(table_items)
-
-        for field, (op, value) in self._filters.items():
-            if op == "eq":
-                items = [item for item in items if str(item.get(field)) == str(value)]
-            elif op == "neq":
-                items = [item for item in items if str(item.get(field)) != str(value)]
-            elif op == "ilike":
-                pattern = value.replace("%", "")
-                items = [
-                    item
-                    for item in items
-                    if pattern.lower() in str(item.get(field, "")).lower()
-                ]
-
-        if self._insert_payload is not None:
-            payload = {**self._insert_payload}
-            payload.setdefault("id", str(uuid.uuid4()))
-            payload.setdefault("status", "active")
-            payload.setdefault("created_at", "2024-01-01T00:00:00Z")
-            payload.setdefault("updated_at", "2024-01-01T00:00:00Z")
-            table_items.append(payload)
-            return FakeResponse([payload], count=len(table_items))
-
-        if self._update_payload is not None:
-            for item in items:
-                for key, value in self._update_payload.items():
-                    item[key] = value
-                item["updated_at"] = "2024-01-02T00:00:00Z"
-            return FakeResponse(items, count=len(items))
-
-        total_count = len(items)
-        if self._range is not None:
-            start, end = self._range
-            items = items[start : end + 1]
-
-        return FakeResponse(items, count=total_count)
-
-
-class FakeSupabase:
-    def __init__(self, initial_lakes=None):
-        self.lakes = (
-            initial_lakes
-            if initial_lakes is not None
-            else [
-                {
-                    "id": "11111111-1111-1111-1111-111111111111",
-                    "name": "Lago activo",
-                    "region": "Lima",
-                    "description": "Activo",
-                    "geom": {
-                        "type": "Polygon",
-                        "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]],
-                    },
-                    "status": "active",
-                    "created_at": "2024-01-01T00:00:00Z",
-                    "updated_at": "2024-01-01T00:00:00Z",
-                },
-                {
-                    "id": "22222222-2222-2222-2222-222222222222",
-                    "name": "Lago inactivo",
-                    "region": "Arequipa",
-                    "description": "Inactivo",
-                    "geom": {
-                        "type": "Polygon",
-                        "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]],
-                    },
-                    "status": "inactive",
-                    "created_at": "2024-01-01T00:00:00Z",
-                    "updated_at": "2024-01-01T00:00:00Z",
-                },
-            ]
-        )
-        self.tables = {"lakes": self.lakes, "audit_logs": []}
-
-    def table(self, table_name):
-        return FakeTable(self, table_name)
-
-
-@pytest.fixture
-def client_with_authorized_lakes(monkeypatch, create_pg_user):
-    fake_db = FakeSupabase(
-        [
-            {
-                "id": "11111111-1111-1111-1111-111111111111",
-                "name": "Lago activo",
-                "region": "Lima",
-                "description": "Lago activo",
-                "geom": {
-                    "type": "Polygon",
-                    "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]],
-                },
-                "status": "active",
-                "created_at": "2024-01-01T00:00:00Z",
-                "updated_at": "2024-01-01T00:00:00Z",
-            }
-        ]
-    )
-    monkeypatch.setattr(lakes_module, "supabase", fake_db)
-    admin = create_pg_user(role="administrador")
-    yield TestClient(app, headers=admin["headers"])
-
-
-@pytest.fixture
-def client_with_unauthorized_lakes(monkeypatch, create_pg_user):
-    fake_db = FakeSupabase([])
-    monkeypatch.setattr(lakes_module, "supabase", fake_db)
-    # "auditor" solo tiene catalog:read en public.users.
-    auditor = create_pg_user(role="auditor")
-    yield TestClient(app, headers=auditor["headers"])
-
-
-# GET /api/v1/lakes, GET /api/v1/lakes/{lake_id} y POST /api/v1/lakes ya usan
-# PostgreSQL real: sus pruebas están en `test_lakes_pg.py`. Aquí quedan PATCH, DELETE
-# y estaciones, que siguen sobre el cliente heredado hasta la Tanda 2.
+# GET, POST, PATCH y DELETE de /api/v1/lakes usan PostgreSQL real: sus pruebas están
+# en `test_lakes_pg.py` y `test_lakes_admin_pg.py`. Aquí quedan la función heredada
+# `get_active_lakes`, los 403 por rol leído desde la BD y el esquema de estaciones.
 
 
 def test_get_active_lakes_filters_and_transforms_entities():
@@ -255,40 +89,11 @@ def test_get_active_lakes_filters_and_transforms_entities():
     assert result[1].geom["coordinates"]
 
 
-def test_update_lake_changes_name_and_persists(client_with_authorized_lakes):
-    lake_id = "11111111-1111-1111-1111-111111111111"
-    payload = {"name": "Nombre actualizado", "description": "Descripción actualizada"}
-
-    response = client_with_authorized_lakes.patch(
-        f"/api/v1/lakes/{lake_id}", json=payload
-    )
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["name"] == "Nombre actualizado"
-    assert data["description"] == "Descripción actualizada"
-
-    stored = next(row for row in lakes_module.supabase.lakes if row["id"] == lake_id)
-    assert stored["name"] == "Nombre actualizado"
-
-
-def test_delete_lake_soft_deletes_and_excludes_from_list(client_with_authorized_lakes):
-    lake_id = "11111111-1111-1111-1111-111111111111"
-
-    response = client_with_authorized_lakes.delete(f"/api/v1/lakes/{lake_id}")
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "inactive"
-
-    repeated_delete = client_with_authorized_lakes.delete(f"/api/v1/lakes/{lake_id}")
-    assert repeated_delete.status_code == 200
-    assert repeated_delete.json()["status"] == "inactive"
-
-    stored = next(row for row in lakes_module.supabase.lakes if row["id"] == lake_id)
-    assert stored["status"] == "inactive"
-
-
-def test_lake_crud_rejects_unauthorized_users(client_with_unauthorized_lakes):
+def test_lake_crud_rejects_unauthorized_users(create_pg_user):
+    # "auditor" solo tiene catalog:read en public.users: el 403 llega antes de buscar
+    # el lago, así que basta un id cualquiera.
+    auditor = create_pg_user(role="auditor")
+    client = TestClient(app, headers=auditor["headers"])
     payload = {
         "name": "Lago prohibido",
         "region": "Tacna",
@@ -296,16 +101,16 @@ def test_lake_crud_rejects_unauthorized_users(client_with_unauthorized_lakes):
         "geom": {"type": "Polygon", "coordinates": [[[0, 0], [5, 0], [5, 5], [0, 0]]]},
     }
 
-    create_response = client_with_unauthorized_lakes.post("/api/v1/lakes", json=payload)
+    create_response = client.post("/api/v1/lakes", json=payload)
     assert create_response.status_code == 403
 
-    update_response = client_with_unauthorized_lakes.patch(
+    update_response = client.patch(
         "/api/v1/lakes/11111111-1111-1111-1111-111111111111",
         json={"name": "Intento cambiar"},
     )
     assert update_response.status_code == 403
 
-    delete_response = client_with_unauthorized_lakes.delete(
+    delete_response = client.delete(
         "/api/v1/lakes/11111111-1111-1111-1111-111111111111"
     )
     assert delete_response.status_code == 403
