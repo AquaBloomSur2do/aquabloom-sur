@@ -1,7 +1,5 @@
 import logging
 import uuid
-from datetime import date
-from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -23,14 +21,12 @@ from apps.api.app.domains.catalog.model_catalog import (
     get_lake_stations_from_db,
     get_station_by_id_from_db,
     insert_station_in_db,
-    query_lake_scenes_from_db,
     station_code_exists_in_lake,
     update_lake_in_db,
     update_station_in_db,
 )
 from apps.api.app.domains.catalog.schemas_catalog import (
     LakeUpdate,
-    PaginatedScenes,
     StationCreate,
     StationOut,
     StationUpdate,
@@ -48,66 +44,6 @@ logger = logging.getLogger(__name__)
 # --- Endpoints de Lakes ---
 # GET /api/v1/lakes, GET /api/v1/lakes/{lake_id} y POST /api/v1/lakes viven en
 # `controller_lakes.py` (PostgreSQL). Aquí quedan PATCH y DELETE hasta la Tanda 2.
-
-
-@lakes_router.get("/{lake_id}/scenes", response_model=PaginatedScenes)
-def list_lake_scenes(
-    lake_id: UUID,
-    start_date: Annotated[
-        date, Query(description="Fecha inicial inclusiva (YYYY-MM-DD)")
-    ],
-    end_date: Annotated[date, Query(description="Fecha final inclusiva (YYYY-MM-DD)")],
-    page: Annotated[int, Query(ge=1, description="Número de página")] = 1,
-    page_size: Annotated[
-        int, Query(ge=1, le=100, description="Máximo 100 escenas")
-    ] = 20,
-) -> PaginatedScenes:
-    if start_date > end_date:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="La fecha inicial debe ser anterior o igual a la fecha final.",
-        )
-
-    if supabase is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="El servicio de base de datos no está disponible.",
-        )
-
-    try:
-        lake_row = get_lake_geom_by_id(supabase, lake_id)
-    except Exception as exc:
-        logger.exception("No se pudo comprobar el lago antes de listar escenas.")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="No se pudo consultar el lago.",
-        ) from exc
-
-    if not lake_row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"El lago con id {lake_id} no existe.",
-        )
-
-    offset = (page - 1) * page_size
-
-    try:
-        items, total = query_lake_scenes_from_db(
-            supabase, lake_id, start_date, end_date, offset, page_size
-        )
-    except Exception as exc:
-        logger.exception("No se pudieron consultar las escenas registradas.")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="No se pudieron consultar las escenas registradas.",
-        ) from exc
-
-    return PaginatedScenes(
-        items=items,
-        page=page,
-        page_size=page_size,
-        total=total,
-    )
 
 
 @lakes_router.patch("/{lake_id}", response_model=LakeDetail, responses={**COMMON_ERRORS})
