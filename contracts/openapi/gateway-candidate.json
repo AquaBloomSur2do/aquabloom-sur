@@ -9740,13 +9740,22 @@
             }
           },
           {
+            "description": "Opcional. Si se envía, debe ser la organización del lago.",
             "in": "header",
             "name": "X-Organization-ID",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opcional. Si se envía, debe ser la organización del lago.",
+              "title": "X-Organization-Id"
             }
           }
         ],
@@ -9851,13 +9860,22 @@
         "operationId": "create_observation_api_v1_observations_post",
         "parameters": [
           {
+            "description": "Opcional. Si se envía, debe ser la organización del lago.",
             "in": "header",
             "name": "X-Organization-ID",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opcional. Si se envía, debe ser la organización del lago.",
+              "title": "X-Organization-Id"
             }
           }
         ],

@@ -59,6 +59,15 @@ class SatelliteCleanup:
 
     def purge(self) -> None:
         with database.get_db_connection() as connection:
+            if self.scene_ids:
+                # Eventos de alta de escenas (sin FK hacia satellite.scenes).
+                connection.execute(
+                    """
+                    DELETE FROM public.audit_events
+                    WHERE resource_type = 'scene' AND resource_id = ANY(%s::uuid[])
+                    """,
+                    (self.scene_ids,),
+                )
             for table, ids in (
                 ("satellite.spectral_observations", self.observation_ids),
                 ("satellite.scenes", self.scene_ids),
@@ -102,6 +111,16 @@ def residual_rows_check(pg_pool: None) -> Iterator[dict[str, Any]]:
     for table, ids in checks:
         if remaining := _remaining(table, ids):
             leftovers[table] = remaining
+    if sat is not None and sat.scene_ids:
+        audit = database.fetch_one(
+            """
+            SELECT count(*) AS total FROM public.audit_events
+            WHERE resource_type = 'scene' AND resource_id = ANY(%s::uuid[])
+            """,
+            (sat.scene_ids,),
+        )
+        if audit["total"]:
+            leftovers["public.audit_events (scene)"] = audit["total"]
     assert leftovers == {}, f"Filas residuales tras la limpieza: {leftovers}"
 
 
@@ -251,6 +270,22 @@ def test_crear_escena_inserta_en_satellite_scenes_con_valores_por_defecto(
         "file_references": [],
         "capture_date": "2026-11-11",
     }
+    audit = database.fetch_all(
+        """
+        SELECT actor, action, organization_id, metadata
+        FROM public.audit_events
+        WHERE resource_type = 'scene' AND resource_id = %s
+        """,
+        (created["id"],),
+    )
+    assert audit == [
+        {
+            "actor": admin["id"],
+            "action": "create",
+            "organization_id": lake["organization_id"],
+            "metadata": {"changed_fields": ["acquisition_date", "scene_identifier"]},
+        }
+    ]
 
 
 def test_crear_escena_guarda_provider_y_metadata_y_aparece_en_el_listado(
@@ -448,27 +483,21 @@ def test_observacion_con_membresia_inactiva_da_403(
     _assert_error(response, 403)
 
 
-def test_lago_sin_organizacion_da_403_incluso_al_administrador_global(
-    api_client,
-    create_pg_user,
-    create_pg_organization,
-    create_pg_lake,
-    create_pg_station,
-    create_scene,
-    create_sample,
-    sat_cleanup,
-):
-    admin = create_pg_user(role="administrador")
-    organization = create_pg_organization(members=[(admin, "supervisor")])
+@pytest.fixture
+def orphan_scope(
+    create_pg_lake, create_pg_station, create_scene, create_sample
+) -> dict[str, Any]:
+    """Lago SIN organización, con una escena y una muestra de ese lago."""
     orphan_lake = create_pg_lake(organization_id=None)
-    scope = {
+    return {
+        "lake": orphan_lake,
         "scene": create_scene(orphan_lake["id"]),
         "sample": create_sample(create_pg_station(orphan_lake["id"])["id"]),
     }
-    headers = {**admin["headers"], "X-Organization-ID": str(organization["id"])}
 
-    post = _post_observation(api_client, sat_cleanup, headers, _observation_body(scope))
-    get = api_client.get(
+
+def _get_observations(api_client, scope: dict[str, Any], headers: dict[str, str]):
+    return api_client.get(
         OBSERVATIONS_PATH,
         params={
             "scene_id": str(scope["scene"]["id"]),
@@ -477,27 +506,115 @@ def test_lago_sin_organizacion_da_403_incluso_al_administrador_global(
         headers=headers,
     )
 
+
+def test_lago_sin_organizacion_solo_lo_usa_el_administrador_global(
+    api_client, orphan_scope, create_pg_user, sat_cleanup
+):
+    # Decisión de equipo (CONTEXTO §5): sin organización, solo el administrador global.
+    admin = create_pg_user(role="administrador")
+
+    post = _post_observation(
+        api_client, sat_cleanup, admin["headers"], _observation_body(orphan_scope)
+    )
+    get = _get_observations(api_client, orphan_scope, admin["headers"])
+
+    assert post.status_code == 201, post.text
+    assert get.status_code == 200, get.text
+    assert [item["id"] for item in get.json()] == [post.json()["id"]]
+
+
+@pytest.mark.parametrize("role", ["supervisor", "investigador", "auditor"])
+def test_lago_sin_organizacion_da_403_al_resto_de_los_roles(
+    api_client, orphan_scope, create_pg_user, create_pg_organization, sat_cleanup, role
+):
+    user = create_pg_user(role=role)
+    organization = create_pg_organization(members=[(user, "administrador")])
+    # Ni siendo administrador de una organización: el lago no tiene organización.
+    for headers in (
+        user["headers"],
+        {**user["headers"], "X-Organization-ID": str(organization["id"])},
+    ):
+        post = _post_observation(
+            api_client, sat_cleanup, headers, _observation_body(orphan_scope)
+        )
+        get = _get_observations(api_client, orphan_scope, headers)
+        _assert_error(post, 403)
+        _assert_error(get, 403)
+    assert sat_cleanup.observation_ids == []
+
+
+def test_administrador_global_sin_membresia_no_accede_a_lagos_con_organizacion(
+    api_client, org_scope, create_pg_user, sat_cleanup
+):
+    # El rol global no concede acceso a organizaciones ajenas.
+    admin = create_pg_user(role="administrador")
+
+    post = _post_observation(
+        api_client, sat_cleanup, admin["headers"], _observation_body(org_scope)
+    )
+    get = _get_observations(api_client, org_scope, admin["headers"])
+
     _assert_error(post, 403)
     _assert_error(get, 403)
 
 
-def test_observacion_sin_cabecera_de_organizacion_o_sin_token(
+def test_observacion_sin_cabecera_de_organizacion_usa_la_del_lago(
     api_client, org_scope, sat_cleanup
 ):
-    body = _observation_body(org_scope)
+    # Contrato: la organización sale del lago de la escena; el header es opcional.
+    member_headers = org_scope["member"]["headers"]
 
-    no_header = _post_observation(
-        api_client, sat_cleanup, org_scope["member"]["headers"], body
+    post = _post_observation(
+        api_client, sat_cleanup, member_headers, _observation_body(org_scope)
     )
-    no_token = _post_observation(
+    get = _get_observations(api_client, org_scope, member_headers)
+
+    assert post.status_code == 201, post.text
+    assert get.status_code == 200, get.text
+    assert [item["id"] for item in get.json()] == [post.json()["id"]]
+
+
+def test_observacion_sin_cabecera_y_sin_membresia_da_403(
+    api_client, org_scope, create_pg_user, sat_cleanup
+):
+    outsider = create_pg_user(role="investigador")
+
+    post = _post_observation(
+        api_client, sat_cleanup, outsider["headers"], _observation_body(org_scope)
+    )
+    get = _get_observations(api_client, org_scope, outsider["headers"])
+
+    _assert_error(post, 403)
+    _assert_error(get, 403)
+    assert sat_cleanup.observation_ids == []
+
+
+def test_cabecera_de_otra_organizacion_da_403_aunque_sea_miembro_del_lago(
+    api_client, org_scope, create_pg_organization, sat_cleanup
+):
+    member = org_scope["member"]
+    other_org = create_pg_organization(members=[(member, "investigador")])
+    headers = {**member["headers"], "X-Organization-ID": str(other_org["id"])}
+
+    post = _post_observation(
+        api_client, sat_cleanup, headers, _observation_body(org_scope)
+    )
+    get = _get_observations(api_client, org_scope, headers)
+
+    _assert_error(post, 403)
+    _assert_error(get, 403)
+    assert sat_cleanup.observation_ids == []
+
+
+def test_observacion_sin_token_da_401(api_client, org_scope, sat_cleanup):
+    response = _post_observation(
         api_client,
         sat_cleanup,
         {"X-Organization-ID": str(org_scope["organization"]["id"])},
-        body,
+        _observation_body(org_scope),
     )
 
-    _assert_error(no_header, 422)
-    _assert_error(no_token, 401)
+    _assert_error(response, 401)
     assert sat_cleanup.observation_ids == []
 
 
@@ -563,6 +680,8 @@ def test_observacion_con_muestra_de_otro_lago_da_422(
         {"quality": "BUENA"},
         {"bands": {}},
         {"bands": {"B04": "alto"}},
+        {"bands": {"B04": True}},
+        {"bands": {"B04": 0.1, "B05": False}},
         {"bands": {" ": 0.1}},
         {"spectral_index": "x" * 51},
         {"unit": "   "},

@@ -55,17 +55,20 @@ def list_scenes(
     return {"items": items, "page": page, "page_size": page_size, "total": total}
 
 
-def create_scene(lake_id: UUID, data: LakeSceneCreate) -> dict[str, Any]:
-    """Alta de una escena en un lago ACTIVO, en UNA transacción.
+def create_scene(
+    lake_id: UUID, data: LakeSceneCreate, *, actor_id: UUID | str
+) -> dict[str, Any]:
+    """Alta de una escena en un lago ACTIVO, auditada, en UNA transacción.
 
     Lago inexistente o inactivo → `SceneLakeNotFoundError` (404). Duplicado
     `(lake_id, scene_identifier)` → `DuplicateSceneError` (409).
     """
     try:
         with get_db_connection() as connection:
-            if model_scenes.lock_active_lake(connection, lake_id) is None:
+            lake = model_scenes.lock_active_lake(connection, lake_id)
+            if lake is None:
                 raise SceneLakeNotFoundError(lake_id)
-            return model_scenes.insert_scene(
+            scene = model_scenes.insert_scene(
                 connection,
                 lake_id=lake_id,
                 scene_identifier=data.scene_identifier,
@@ -73,6 +76,14 @@ def create_scene(lake_id: UUID, data: LakeSceneCreate) -> dict[str, Any]:
                 provider=data.provider,
                 metadata=data.metadata,
             )
+            model_scenes.insert_scene_audit_event(
+                connection,
+                actor_id=actor_id,
+                scene_id=scene["id"],
+                organization_id=lake["organization_id"],
+                changed_fields=sorted(data.model_dump(exclude_unset=True)),
+            )
+            return scene
     except UniqueViolation as exc:
         if (
             exc.diag.constraint_name

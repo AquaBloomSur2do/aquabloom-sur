@@ -37,7 +37,15 @@ class SpectralObservationBase(BaseModel):
 class SpectralObservationCreate(SpectralObservationBase):
     # Comentario y no docstring, para no cambiar el esquema publicado en el OpenAPI:
     # `bands` no puede venir vacío, sus claves no pueden ser vacías y sus valores deben
-    # ser números finitos; `spectral_index` y `unit` se recortan.
+    # ser números finitos (no booleanos); `spectral_index` y `unit` se recortan.
+
+    @field_validator("bands", mode="before")
+    @classmethod
+    def reject_boolean_bands(cls, value: object) -> object:
+        # Pydantic convierte `true` en 1.0: se rechaza antes de la conversión.
+        if isinstance(value, dict) and any(isinstance(v, bool) for v in value.values()):
+            raise ValueError("Los valores de bands deben ser números, no booleanos.")
+        return value
 
     @field_validator("bands")
     @classmethod

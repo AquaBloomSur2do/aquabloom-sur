@@ -12,7 +12,7 @@ from uuid import UUID
 
 import psycopg
 
-from apps.api.app.core.database import Jsonb, get_db_connection
+from apps.api.app.core.database import Jsonb
 
 _OBSERVATION_COLUMNS = """
     o.id, o.scene_id, o.sample_id, o.bands, o.spectral_index, o.index_value,
@@ -20,23 +20,47 @@ _OBSERVATION_COLUMNS = """
 """
 
 
+_SCENE_SCOPE_SQL = """
+    SELECT s.id AS scene_id, l.id AS lake_id, l.organization_id
+    FROM satellite.scenes AS s
+    JOIN public.lakes AS l ON l.id = s.lake_id
+    WHERE s.id = %s AND l.status = 'active'
+"""
+
+
 def get_scene_scope(
-    connection: psycopg.Connection, scene_id: UUID | str
+    connection: psycopg.Connection, scene_id: UUID | str, *, lock: bool = True
 ) -> dict[str, Any] | None:
     """Escena con su lago ACTIVO y la organización del lago (o `None`).
 
-    `FOR SHARE OF l`: el lago no se puede desactivar mientras se inserta.
+    Con `lock=True` (`FOR SHARE OF l`) el lago no se puede desactivar mientras se
+    inserta; las lecturas usan `lock=False`.
     """
-    return connection.execute(
+    sql = _SCENE_SCOPE_SQL + (" FOR SHARE OF l" if lock else "")
+    return connection.execute(sql, (str(scene_id),)).fetchone()
+
+
+def has_active_membership(
+    connection: psycopg.Connection,
+    user_id: UUID | str,
+    organization_id: UUID | str,
+) -> bool:
+    """Membresía EFECTIVA: usuario, membresía y organización activos."""
+    row = connection.execute(
         """
-        SELECT s.id AS scene_id, l.id AS lake_id, l.organization_id
-        FROM satellite.scenes AS s
-        JOIN public.lakes AS l ON l.id = s.lake_id
-        WHERE s.id = %s AND l.status = 'active'
-        FOR SHARE OF l
+        SELECT 1
+        FROM public.memberships AS m
+        JOIN public.organizations AS o ON o.id = m.organization_id
+        JOIN public.users AS u ON u.id = m.user_id
+        WHERE m.user_id = %s
+          AND m.organization_id = %s
+          AND u.status = 'active'
+          AND m.status = 'active'
+          AND o.status = 'active'
         """,
-        (str(scene_id),),
+        (str(user_id), str(organization_id)),
     ).fetchone()
+    return row is not None
 
 
 def get_sample_lake(
@@ -76,30 +100,18 @@ def insert_observation(
     ).fetchone()
 
 
-def scene_scope(scene_id: UUID | str) -> dict[str, Any] | None:
-    """Igual que `get_scene_scope`, para lecturas (sin bloqueo)."""
-    with get_db_connection() as connection:
-        return connection.execute(
-            """
-            SELECT s.id AS scene_id, l.id AS lake_id, l.organization_id
-            FROM satellite.scenes AS s
-            JOIN public.lakes AS l ON l.id = s.lake_id
-            WHERE s.id = %s AND l.status = 'active'
-            """,
-            (str(scene_id),),
-        ).fetchone()
-
-
 def list_observations(
-    *, scene_id: UUID | str, sample_id: UUID | str
+    connection: psycopg.Connection,
+    *,
+    scene_id: UUID | str,
+    sample_id: UUID | str,
 ) -> list[dict[str, Any]]:
-    with get_db_connection() as connection:
-        return connection.execute(
-            f"""
-            SELECT {_OBSERVATION_COLUMNS}
-            FROM satellite.spectral_observations AS o
-            WHERE o.scene_id = %s AND o.sample_id = %s
-            ORDER BY o.created_at, o.id
-            """,
-            (str(scene_id), str(sample_id)),
-        ).fetchall()
+    return connection.execute(
+        f"""
+        SELECT {_OBSERVATION_COLUMNS}
+        FROM satellite.spectral_observations AS o
+        WHERE o.scene_id = %s AND o.sample_id = %s
+        ORDER BY o.created_at, o.id
+        """,
+        (str(scene_id), str(sample_id)),
+    ).fetchall()

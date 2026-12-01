@@ -110,11 +110,13 @@ def list_lake_scenes(
 def create_lake_scene(
     lake_id: UUID,
     payload: LakeSceneCreate,
-    _principal: dict = Depends(require_catalog_create_permission),  # noqa: B008
+    principal: dict = Depends(require_catalog_create_permission),  # noqa: B008
 ) -> dict[str, Any]:
-    # Alta de una escena en un lago activo (`catalog:create`). Duplicado → 409.
+    # Alta de una escena en un lago activo (`catalog:create`), auditada. Duplicado → 409.
     try:
-        return service_scenes.create_scene(lake_id, payload)
+        return service_scenes.create_scene(
+            lake_id, payload, actor_id=principal["user_id"]
+        )
     except service_scenes.SceneLakeNotFoundError:
         raise _lake_not_found(lake_id) from None
     except service_scenes.DuplicateSceneError:
