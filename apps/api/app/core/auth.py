@@ -42,17 +42,14 @@ from uuid import UUID, uuid4
 
 import jwt
 import psycopg
-from fastapi import APIRouter, Depends, Header, HTTPException, Security, status
+from fastapi import Depends, Header, HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
-from pydantic import BaseModel
 
 from apps.api.app.core.config import settings
-from apps.api.app.core.database import fetch_all, fetch_one, get_db_connection, supabase
+from apps.api.app.core.database import fetch_all, fetch_one, get_db_connection
 from apps.api.app.core.permissions import CATALOG_ACTIONS, has_permission
-from apps.api.app.domains.identity.service_identity import get_current_user_profile
 
-router = APIRouter(prefix="/auth", tags=["Auth"])
 security = HTTPBearer()
 optional_security = HTTPBearer(auto_error=False)
 
@@ -91,25 +88,6 @@ class AuthException(Exception):
 
 class EmailAlreadyRegisteredError(Exception):
     """El correo normalizado ya existe en `public.users` (restricción users_email_key)."""
-
-
-class OrganizationResponse(BaseModel):
-    id: UUID
-    name: str
-    status: str
-
-
-class MembershipResponse(BaseModel):
-    id: UUID
-    role: str
-    status: str
-    organization: OrganizationResponse
-
-
-class CurrentUserResponse(BaseModel):
-    id: UUID
-    email: str | None
-    memberships: list[MembershipResponse]
 
 
 # --- Contraseñas -------------------------------------------------------------------
@@ -577,33 +555,6 @@ def require_organization_role(*allowed_roles: str) -> Callable[..., dict[str, An
         return {**payload, "membership": membership}
 
     return checker
-
-
-@router.get("/me", response_model=CurrentUserResponse)
-def read_current_user(payload: dict = Security(verify_supabase_jwt)):  # noqa: B008
-    # Pendiente Tanda 1 (identity): reemplazar Supabase por get_current_user +
-    # get_user_memberships.
-    user_id = payload.get("sub")
-    email = payload.get("email")
-
-    if not user_id:
-        raise AuthException(
-            "Token sin identificador de usuario (sub).", {"code": "MISSING_SUB"}
-        )
-
-    if supabase is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="El servicio de base de datos no está disponible",
-        )
-
-    try:
-        return get_current_user_profile(supabase, UUID(user_id), email)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error al recuperar el perfil.",
-        ) from exc
 
 
 def require_admin(
