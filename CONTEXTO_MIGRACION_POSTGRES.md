@@ -153,6 +153,9 @@ python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_
 - **Geoprocesamiento** (solo si se confirma PostGIS en el servidor): `ST_SetSRID(ST_GeomFromGeoJSON(geom::text), 4326)`. Almacenar geometrías nativas requiere una migración de diseño aparte.
 - **Ámbito organizacional:**
   - Un lago con `organization_id` NULL **no** es público por defecto: hay que respetar la política vigente.
+  - **Política vigente (decisión de equipo, #363):** en los recursos con ámbito organizacional (por ahora, observaciones espectrales), un lago con `organization_id` NULL solo lo puede usar el **administrador global** (`public.users.role` = `administrador`). El resto de los usuarios recibe 403.
+  - En un lago **con** organización, el acceso exige una membresía efectiva en esa organización (usuario, membresía y organización activos). El rol global **no** concede acceso a organizaciones ajenas.
+  - La organización se obtiene del lago, no de un header. `X-Organization-ID` es opcional: si llega y no coincide con la organización del lago, 403.
   - Las estaciones heredan el ámbito del lago, y las muestras el de su estación.
 
 ## 6. Formato de errores (RNF-25, RNF-48, RF-82)

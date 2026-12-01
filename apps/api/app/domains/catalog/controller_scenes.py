@@ -2,8 +2,10 @@
 
 - `GET /api/v1/scenes`: Bearer (usuario vigente en la BD). Rango invertido → 400.
 - `GET /api/v1/lakes/{lake_id}/scenes`: público. Rango invertido → 422.
+- `POST /api/v1/lakes/{lake_id}/scenes`: `catalog:create`. 201 con `SceneOut`;
+  duplicado `(lake_id, scene_identifier)` → 409.
 
-Ambos: lago inexistente o inactivo → 404, rango inclusivo y orden por
+Todos: lago inexistente o inactivo → 404, rango inclusivo y orden por
 `acquisition_date` descendente. Contrato: `ENDPOINTS_API.md`. `/api/v1/scenes`
 ya no pasa por el proxy hacia satellite (`gateway/controller_gateway.py`).
 """
@@ -16,10 +18,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from apps.api.app.core.auth import get_current_user
+from apps.api.app.core.auth import get_current_user, require_catalog_create_permission
 from apps.api.app.core.responses import COMMON_ERRORS
 from apps.api.app.domains.catalog import service_scenes
-from apps.api.app.domains.catalog.schemas_scenes import PaginatedScenes
+from apps.api.app.domains.catalog.schemas_scenes import (
+    LakeSceneCreate,
+    PaginatedScenes,
+    SceneOut,
+)
 
 router = APIRouter()
 scenes_router = APIRouter(prefix="/api/v1/scenes", tags=["Scenes"])
@@ -93,6 +99,31 @@ def list_lake_scenes(
         ) from None
     except service_scenes.SceneLakeNotFoundError:
         raise _lake_not_found(lake_id) from None
+
+
+@lake_scenes_router.post(
+    "/{lake_id}/scenes",
+    status_code=status.HTTP_201_CREATED,
+    response_model=SceneOut,
+    responses={**COMMON_ERRORS, 409: {"description": "Escena duplicada en el lago"}},
+)
+def create_lake_scene(
+    lake_id: UUID,
+    payload: LakeSceneCreate,
+    principal: dict = Depends(require_catalog_create_permission),  # noqa: B008
+) -> dict[str, Any]:
+    # Alta de una escena en un lago activo (`catalog:create`), auditada. Duplicado → 409.
+    try:
+        return service_scenes.create_scene(
+            lake_id, payload, actor_id=principal["user_id"]
+        )
+    except service_scenes.SceneLakeNotFoundError:
+        raise _lake_not_found(lake_id) from None
+    except service_scenes.DuplicateSceneError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El lago ya tiene una escena con ese identificador.",
+        ) from None
 
 
 router.include_router(scenes_router)

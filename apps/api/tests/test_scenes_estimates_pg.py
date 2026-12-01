@@ -455,10 +455,9 @@ def test_scenes_ya_no_pasa_por_el_proxy_hacia_satellite(
         api_client.app.url_path_for("proxy_legacy_scenes_root")
     with pytest.raises(NoMatchFound):
         api_client.app.url_path_for("proxy_legacy_scenes_path", path="escena-1")
-    # `observations` sigue en el proxy (Tanda 2).
-    assert api_client.app.url_path_for("proxy_legacy_observations_root") == (
-        "/api/v1/observations"
-    )
+    # `observations` tampoco pasa por el proxy (AQU-485).
+    with pytest.raises(NoMatchFound):
+        api_client.app.url_path_for("proxy_legacy_observations_root")
     assert api_client.get(f"{SCENES_PATH}/escena-1").status_code == 404
 
 
