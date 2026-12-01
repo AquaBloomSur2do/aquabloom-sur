@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { SatelliteScene } from '../types/satellite';
+import type { SatelliteScene, SceneListResponse } from '../types/satellite';
 import { apiClient } from '../services/apiClient';
 
 interface SatelliteQueryPanelProps {
@@ -41,10 +41,19 @@ export function SatelliteQueryPanel({
       setIsLoading(true);
       setError(null);
       try {
-        const data = await apiClient.get<SatelliteScene[]>(
-          `satellite/scenes?lake_id=${lakeId}`
-        );
-        if (active) setScenes(data);
+        // Rango completo de Sentinel-2 (lanzamiento 2015-06-23) hasta hoy.
+        const params = new URLSearchParams({
+          lake_id: lakeId,
+          start_date: '2015-06-23',
+          end_date: new Date().toISOString().slice(0, 10),
+          page_size: '100',
+        });
+        const data = await apiClient.get<SceneListResponse>(`scenes?${params.toString()}`);
+        // Un contrato inesperado se muestra como error, nunca rompe la vista contenedora.
+        if (!Array.isArray(data?.items)) {
+          throw new Error('Respuesta de escenas sin el formato esperado.');
+        }
+        if (active) setScenes(data.items);
       } catch {
         if (active) setError('Error al consultar las escenas satelitales.');
       } finally {

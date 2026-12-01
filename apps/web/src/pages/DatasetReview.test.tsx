@@ -10,15 +10,6 @@ const { mockGet, mockPost, mockPublishVersion } = vi.hoisted(() => ({
   mockPublishVersion: vi.fn(),
 }));
 
-vi.mock('../lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
-      signOut: vi.fn(),
-    },
-  },
-}));
-
 vi.mock('../services/apiClient', async (importOriginal) => {
   const original =
     await importOriginal<typeof import('../services/apiClient')>();

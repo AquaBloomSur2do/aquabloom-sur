@@ -50,7 +50,7 @@ export function LakesList() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const role = String(
-    user?.app_metadata?.role ?? user?.user_metadata?.role ?? '',
+    user?.app_metadata?.role ?? '',
   ).toLowerCase();
   const canCreateLake = ['administrador', 'investigador'].includes(role);
   const [lakes, setLakes] = useState<LakeSummary[]>([]);

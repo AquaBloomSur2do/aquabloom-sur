@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/useAuth';
 
 export const Login = () => {
@@ -89,6 +89,10 @@ export const Login = () => {
             {isLoading ? 'Verificando...' : 'Ingresar'}
           </button>
         </form>
+
+        <p className="access-switch">
+          ¿No tienes una cuenta? <Link to="/register">Crear cuenta</Link>
+        </p>
       </div>
     </section>
   );

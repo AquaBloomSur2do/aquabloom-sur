@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SatelliteQueryPanel } from './SatelliteQueryPanel';
 import { apiClient } from '../services/apiClient';
 
@@ -19,14 +19,28 @@ describe('SatelliteQueryPanel', () => {
     vi.clearAllMocks();
   });
 
+  afterEach(cleanup);
+
   it('muestra estado de carga inicial', () => {
     mockedApiClientGet.mockImplementation(() => new Promise(() => {}));
     render(<SatelliteQueryPanel lakeId={mockLakeId} />);
     expect(screen.getByRole('status').textContent).toMatch(/cargando/i);
   });
 
+  it('muestra error, sin romper la vista, si la respuesta no trae items', async () => {
+    mockedApiClientGet.mockResolvedValueOnce({ id: 'lake-1', name: 'No es un listado' });
+    render(<SatelliteQueryPanel lakeId={mockLakeId} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeTruthy();
+    });
+    expect(mockedApiClientGet).toHaveBeenCalledWith(
+      expect.stringMatching(/^scenes\?lake_id=/)
+    );
+  });
+
   it('muestra mensaje vacío cuando no hay resultados', async () => {
-    mockedApiClientGet.mockResolvedValue([]);
+    mockedApiClientGet.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100 });
     render(<SatelliteQueryPanel lakeId={mockLakeId} />);
     
     await waitFor(() => {
@@ -38,7 +52,12 @@ describe('SatelliteQueryPanel', () => {
     const user = userEvent.setup();
     mockedApiClientGet
       .mockRejectedValueOnce(new Error('Network error'))
-      .mockResolvedValueOnce([{ id: 'escena-1', lake_id: mockLakeId, acquisition_date: '2026-10-28', cloud_coverage: 5 }]);
+      .mockResolvedValueOnce({
+        items: [{ id: 'escena-1', lake_id: mockLakeId, acquisition_date: '2026-10-28', cloud_coverage: 5 }],
+        total: 1,
+        page: 1,
+        page_size: 100,
+      });
 
     render(<SatelliteQueryPanel lakeId={mockLakeId} />);
 

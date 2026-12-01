@@ -14,10 +14,6 @@ import { interpretAsMobile, type MobileEstimationView } from '../test/mobileRefe
 const { mockGetJobStatus } = vi.hoisted(() => ({ mockGetJobStatus: vi.fn() }));
 
 // Mocks de red/sesión: la prueba no depende de `.env`, Supabase ni del Gateway.
-vi.mock('../lib/supabase', () => ({
-  supabase: { auth: { getSession: vi.fn(), signOut: vi.fn() } },
-}));
-
 vi.mock('../services/executions', () => ({
   executionsService: { getJobStatus: mockGetJobStatus },
 }));

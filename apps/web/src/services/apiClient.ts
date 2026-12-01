@@ -1,9 +1,9 @@
-import { supabase } from '../lib/supabase';
+import { getAccessToken, refreshSession, setSession } from './authSession';
 import type { DatasetVersionPublication } from '../types/dataset';
 
 // Lightweight fetch-based API client for Vite + TypeScript
 
-const BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:5000/api/v1')
+const BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api/v1')
   .replace(/\/+$/g, '');
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -115,7 +115,11 @@ function normalizeDetailMessage(detail: unknown): string | null {
   return messages.length > 0 ? messages.join(' ') : null;
 }
 
-async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
+async function request<T = unknown>(
+  path: string,
+  options: RequestOptions = {},
+  retriedAfterRefresh = false
+): Promise<T> {
   const { method = 'GET', token, headers = {}, body, signal } = options;
   const url = path.startsWith('http') ? path : `${BASE_URL}/${path.replace(/^\/+/, '')}`;
 
@@ -136,14 +140,8 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
   };
   delete defaultHeaders['x-correlation-id'];
 
-  // --- S2-044: INYECCIÓN DE TOKEN DINÁMICO ---
-  let activeToken = token;
-  if (!activeToken) {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.access_token) {
-          activeToken = session.access_token;
-      }
-  }
+  // --- S2-044: INYECCIÓN DE TOKEN DINÁMICO (sesión propia, /auth/login) ---
+  const activeToken = token ?? getAccessToken();
 
   if (activeToken) {
     defaultHeaders['Authorization'] = `Bearer ${activeToken}`;
@@ -199,8 +197,16 @@ async function request<T = unknown>(path: string, options: RequestOptions = {}):
 
   // --- S2-044: MANEJO DE REDIRECCIÓN CONTROLADA ---
   if (res.status === 401) {
-      await supabase.auth.signOut();
-      
+      // El access token dura minutos: se renueva una vez con el refresh token
+      // (rotación en el servidor) y se reintenta la misma solicitud.
+      if (!token && !retriedAfterRefresh && activeToken) {
+        const renewed = await refreshSession();
+        if (renewed) {
+          return request<T>(path, options, true);
+        }
+      }
+      setSession(null);
+
       if (!window.location.pathname.includes('/login')) {
           window.location.replace('/login');
       }

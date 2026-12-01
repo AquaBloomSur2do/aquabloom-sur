@@ -3,8 +3,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Login } from './Login'; 
+import { MemoryRouter } from 'react-router-dom';
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router-dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router-dom')>()),
   useNavigate: () => vi.fn(),
 }));
 
@@ -25,7 +27,11 @@ describe('Página Login (Suite S2-085 integrada con S2-080)', () => {
   });
 
   it('muestra validación de campos vacíos nativa de HTML5 y no invoca el login', async () => {
-    render(<Login />);
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>
+    );
     const user = userEvent.setup();
 
     const submitButton = screen.getByRole('button', { name: /ingresar/i });
@@ -37,7 +43,11 @@ describe('Página Login (Suite S2-085 integrada con S2-080)', () => {
   it('muestra el mensaje estándar de credenciales inválidas al fallar la autenticación', async () => {
     mockLogin.mockRejectedValueOnce(new Error('AuthError'));
 
-    render(<Login />);
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>
+    );
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/correo electrónico/i), 'test@aquabloom.cl');
@@ -50,7 +60,11 @@ describe('Página Login (Suite S2-085 integrada con S2-080)', () => {
   it('llama al hook de autenticación cuando el formato de credenciales es válido', async () => {
     mockLogin.mockResolvedValueOnce({});
 
-    render(<Login />);
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>
+    );
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText(/correo electrónico/i), 'usuario@aquabloom.cl');
