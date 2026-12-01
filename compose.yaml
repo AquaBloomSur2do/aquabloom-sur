@@ -116,6 +116,8 @@
     build:
       context: ./apps/web
       dockerfile: Dockerfile
+      # Servidor Vite de desarrollo; la etapa por defecto (production) es la de Kubero.
+      target: dev
     restart: unless-stopped
     env_file:
       - path: ./apps/web/.env.example

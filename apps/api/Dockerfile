@@ -1,34 +1,47 @@
-# 1. Usar una imagen oficial y ligera de Python
-FROM python:3.11-slim
+# Imagen de producción del Core/Gateway (FastAPI) para Kubero UCT.
+# Contexto de build: raíz del repositorio (`docker build -f apps/api/Dockerfile .`).
+#
+# - Sin secretos en la imagen: DATABASE_URL, JWT_SECRET, etc. llegan como
+#   variables de entorno de la app en Kubero.
+# - Compatible con los valores por defecto de seguridad de Kubero: usuario
+#   NO root con UID numérico (runAsNonRoot) y sistema de archivos raíz de solo
+#   lectura (no escribe bytecode; /tmp es el único directorio escribible).
+FROM python:3.12-slim
 
-# 2. Instalar dependencia nativa requerida por rasterio
+# Dependencia nativa de rasterio en tiempo de ejecución.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libexpat1 \
     && rm -rf /var/lib/apt/lists/*
 
-# 3. Crear usuario y grupo del sistema sin privilegios
-RUN groupadd -r appgroup && useradd -r -g appgroup appuser
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app \
+    PORT=8000
 
-# 4. Establecer el directorio de trabajo y ruta de paquetes del monorepo
 WORKDIR /app
-ENV PYTHONPATH=/app
 
-# 5. Instalar dependencias primero (aprovecha la caché de capas de Docker)
+# Dependencias primero para aprovechar la caché de capas.
 COPY apps/api/requirements.txt ./apps/api/requirements.txt
-RUN pip install --no-cache-dir -r apps/api/requirements.txt
+RUN pip install -r apps/api/requirements.txt
 
-# 6. Copiar el código fuente requerido ajustando los permisos
-COPY --chown=appuser:appgroup apps/api/app ./apps/api/app
-COPY --chown=appuser:appgroup apps/satellite/app ./apps/satellite/app
-COPY --chown=appuser:appgroup apps/scientific/app ./apps/scientific/app
+# Código: el Core importa módulos de satellite y scientific del monorepo.
+COPY apps/api/app ./apps/api/app
+COPY apps/satellite/app ./apps/satellite/app
+COPY apps/scientific/app ./apps/scientific/app
 
-# 7. Exponer el puerto en el que corre FastAPI
+# Revisión desplegada (la informan /api/v1/health y /api/v1/version).
+ARG GIT_SHA=unknown
+ENV GIT_SHA=${GIT_SHA} \
+    APP_REVISION=${GIT_SHA}
+
+# Usuario sin privilegios con UID/GID numéricos (requisito de runAsNonRoot).
+RUN groupadd --system --gid 10001 appgroup \
+    && useradd --system --uid 10001 --gid appgroup --no-create-home appuser
+USER 10001:10001
+
 EXPOSE 8000
 
-# 8. Restringir la ejecución al usuario sin privilegios
-USER appuser
-
-# 9. Comando para iniciar la aplicación con Uvicorn
-CMD ["uvicorn", "apps.api.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-
-
+# `exec` deja a uvicorn como PID 1 para recibir SIGTERM y apagar limpio.
+CMD ["sh", "-c", "exec uvicorn apps.api.app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
