@@ -397,12 +397,19 @@ def revoke_auth_session(session_id: UUID | str, user_id: UUID | str) -> bool:
     return deleted is not None
 
 
-def revoke_all_user_sessions(user_id: UUID | str) -> int:
-    """Revoca todas las sesiones de un usuario (solo con autorización adecuada)."""
-    rows = fetch_all(
-        "DELETE FROM public.auth_sessions WHERE user_id = %s RETURNING id",
-        (str(user_id),),
-    )
+def revoke_all_user_sessions(
+    user_id: UUID | str, *, connection: psycopg.Connection | None = None
+) -> int:
+    """Revoca todas las sesiones de un usuario (solo con autorización adecuada).
+
+    Pasar `connection` para revocarlas en la misma transacción que otra operación
+    (p. ej. confirmar MFA y emitir la sesión nueva).
+    """
+    query = "DELETE FROM public.auth_sessions WHERE user_id = %s RETURNING id"
+    if connection is not None:
+        rows = connection.execute(query, (str(user_id),)).fetchall()
+    else:
+        rows = fetch_all(query, (str(user_id),))
     return len(rows)
 
 

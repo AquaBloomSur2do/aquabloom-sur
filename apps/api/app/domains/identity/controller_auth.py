@@ -4,9 +4,10 @@ Contrato: `ENDPOINTS_API.md` (sección Autenticación). Los 401 usan `AuthExcept
 (formato `Unauthorized` + `WWW-Authenticate: Bearer`); 503 por BD caída y 409/422 por
 restricciones los resuelven los handlers globales de `core/handlers.py`.
 
-Todas las respuestas de este router, incluidos los errores (401, 403, 409, 422, 503),
-salen con `Cache-Control: no-store`; register, login y refresh además con
-`Pragma: no-cache` (ver `NoStoreAuthRoute`).
+Todas las respuestas de este router, incluidos los errores (401, 403, 409, 422, 429,
+503), salen con `Cache-Control: no-store`; register, login, refresh y
+`/auth/mfa/confirm` además con `Pragma: no-cache` (ver `NoStoreAuthRoute`, que
+también usa `controller_mfa`).
 """
 
 from __future__ import annotations
@@ -30,10 +31,14 @@ from apps.api.app.domains.identity.schemas_auth import (
     RegisterInput,
     SessionResponse,
 )
+from apps.api.app.domains.identity.service_mfa import MfaNotConfiguredError
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 SESSION_HEADERS = {**NO_STORE_HEADERS, "Pragma": "no-cache"}
-SESSION_PATHS = frozenset({"/auth/register", "/auth/login", "/auth/refresh"})
+SESSION_PATHS = frozenset(
+    {"/auth/register", "/auth/login", "/auth/refresh", "/auth/mfa/confirm"}
+)
+MFA_NOT_CONFIGURED_DETAIL = "El segundo factor no está disponible en este ambiente."
 
 
 def _find_exception_handler(request: Request, exc: Exception) -> Callable | None:
@@ -111,7 +116,13 @@ def register(data: RegisterInput) -> dict[str, Any]:
 
 @router.post("/login", response_model=SessionResponse)
 def login(data: LoginInput) -> dict[str, Any]:
-    return service_auth.login(data)
+    try:
+        return service_auth.login(data)
+    except MfaNotConfiguredError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=MFA_NOT_CONFIGURED_DETAIL,
+        ) from None
 
 
 @router.post("/refresh", response_model=SessionResponse)

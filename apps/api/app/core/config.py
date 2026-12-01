@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 import re
 from collections.abc import Iterable
@@ -16,6 +18,7 @@ STRICT_STARTUP_ENVIRONMENTS: frozenset[str] = frozenset(
     {"staging", "production"}
 )
 JWT_SECRET_MIN_LENGTH = 32
+MFA_ENCRYPTION_KEY_BYTES = 32
 SENSITIVE_QUERY_KEYS: frozenset[str] = frozenset(
     {
         "apikey",
@@ -188,6 +191,7 @@ def _collect_secret_values(cfg: Settings) -> list[str]:
     for attr in (
         "database_url",
         "jwt_secret",
+        "mfa_encryption_key",
         "supabase_key",
         "supabase_jwt_secret",
         "internal_service_token",
@@ -409,6 +413,9 @@ class Settings(BaseSettings):
     refresh_token_ttl_seconds: int = 604800
     # Seguro por defecto: el registro público solo se abre con ALLOW_REGISTRATION=true.
     allow_registration: bool = False
+    # Clave AES-256-GCM (base64url de 32 bytes) que cifra `user_mfa.encrypted_secret`.
+    # Opcional: sin ella, los endpoints MFA y el login de cuentas con MFA responden 503.
+    mfa_encryption_key: SecretStr | None = None
 
     # Legado Supabase: opcional y sin uso en el núcleo; se elimina al terminar Tanda 1.
     supabase_url: str | None = None
@@ -426,6 +433,22 @@ class Settings(BaseSettings):
         if len(value.get_secret_value().strip()) < JWT_SECRET_MIN_LENGTH:
             raise ValueError(
                 f"JWT_SECRET debe tener al menos {JWT_SECRET_MIN_LENGTH} caracteres."
+            )
+        return value
+
+    @field_validator("mfa_encryption_key")
+    @classmethod
+    def _validate_mfa_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value().strip():
+            return None
+        raw = value.get_secret_value().strip()
+        try:
+            decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        except (binascii.Error, ValueError):
+            raise ValueError("MFA_ENCRYPTION_KEY debe ser base64url.") from None
+        if len(decoded) != MFA_ENCRYPTION_KEY_BYTES:
+            raise ValueError(
+                f"MFA_ENCRYPTION_KEY debe decodificar a {MFA_ENCRYPTION_KEY_BYTES} bytes."
             )
         return value
 

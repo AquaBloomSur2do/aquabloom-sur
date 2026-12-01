@@ -278,14 +278,16 @@ def test_login_rol_de_la_respuesta_sale_de_la_bd(api_client, create_pg_user):
 
 
 def test_login_credenciales_malas_da_401_con_el_mismo_mensaje(
-    api_client, create_pg_user
+    api_client, create_pg_user, pg_cleanup
 ):
     user = create_pg_user()
     inactive = create_pg_user(status="inactive")
+    unknown_email = _email()
+    pg_cleanup.track_login_email(unknown_email)
 
     responses = [
         _login(api_client, user["email"], "clave-incorrecta-de-prueba"),
-        _login(api_client, _email(), user["password"]),
+        _login(api_client, unknown_email, user["password"]),
         _login(api_client, inactive["email"], inactive["password"]),
     ]
     for response in responses:
@@ -314,16 +316,17 @@ def test_login_rechaza_hash_legado_scrypt_v1(api_client, create_pg_user):
     assert response.json()["details"] == {"code": "INVALID_CREDENTIALS"}
 
 
-def test_login_con_mfa_habilitada_no_crea_sesion(api_client, create_pg_user):
+def test_login_con_mfa_habilitada_sin_segundo_factor_no_crea_sesion(
+    api_client, create_pg_user
+):
+    """El flujo completo con TOTP y códigos de recuperación está en test_mfa_pg.py."""
     user = create_pg_user(role="administrador")
     database.execute(
         "INSERT INTO public.user_mfa (user_id, encrypted_secret, enabled)"
         " VALUES (%s, %s, true)",
         (user["id"], "secreto-cifrado-sintetico"),
     )
-    response = _login(
-        api_client, user["email"], user["password"], second_factor="123456"
-    )
+    response = _login(api_client, user["email"], user["password"])
     assert response.status_code == 401
     assert response.json()["details"] == {"code": "MFA_REQUIRED"}
     sessions = database.fetch_one(

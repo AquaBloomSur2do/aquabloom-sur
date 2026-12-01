@@ -1,7 +1,10 @@
 """Reglas de negocio de `/auth/*` sobre los helpers de `apps.api.app.core.auth`.
 
-Fuera de alcance (Tanda 2): MFA TOTP, códigos de recuperación y límite de intentos
-(429). Mientras tanto, una cuenta con MFA habilitada NO obtiene sesión por login.
+Login:
+- Máximo `LOGIN_MAX_ATTEMPTS` intentos fallidos por correo en `LOGIN_ATTEMPT_WINDOW`
+  (`public.login_attempts`); después, 429 con `Retry-After` aunque la clave sea correcta.
+- Con MFA activo exige `second_factor` (TOTP o código de recuperación). Sin él, 401
+  `MFA_REQUIRED` (no cuenta como intento fallido); inválido, 401 `INVALID_SECOND_FACTOR`.
 """
 
 from __future__ import annotations
@@ -22,7 +25,13 @@ from apps.api.app.core.auth import (
 )
 from apps.api.app.core.config import settings
 from apps.api.app.core.database import get_db_connection
-from apps.api.app.domains.identity import model_auth
+from apps.api.app.core.security_guards import (
+    clear_attempts,
+    ensure_not_rate_limited,
+    login_rate_limit_key,
+    register_attempt,
+)
+from apps.api.app.domains.identity import model_auth, service_mfa
 from apps.api.app.domains.identity.schemas_auth import (
     LoginInput,
     RefreshInput,
@@ -33,6 +42,10 @@ AUTH_PROVIDER = "aquabloom"
 TOKEN_TYPE = "bearer"
 # Mismo mensaje para correo inexistente, contraseña incorrecta o cuenta inactiva.
 INVALID_CREDENTIALS_MESSAGE = "Credenciales inválidas."
+LOGIN_MAX_ATTEMPTS = 5
+LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60
+# Errores que suman un intento fallido (adivinar clave o segundo factor).
+COUNTED_LOGIN_FAILURES = frozenset({"INVALID_CREDENTIALS", "INVALID_SECOND_FACTOR"})
 
 
 @cache
@@ -82,22 +95,51 @@ def register(data: RegisterInput) -> dict[str, Any]:
 
 
 def login(data: LoginInput) -> dict[str, Any]:
-    """Valida credenciales y crea la sesión en UNA transacción."""
-    with get_db_connection() as connection:
-        user = model_auth.get_login_candidate(connection, data.email)
-        stored_hash = user["password_hash"] if user else _timing_equalizer_hash()
-        password_ok = verify_password(data.password, stored_hash)
-        if user is None or not password_ok or user["status"] != "active":
-            raise _invalid_credentials()
-        if user["mfa_enabled"]:
-            # El segundo factor llega en Tanda 2: sin verificarlo no hay sesión.
-            raise AuthException(
-                "Se requiere un segundo factor válido.", {"code": "MFA_REQUIRED"}
+    """Valida credenciales (y segundo factor si hay MFA) y crea la sesión en UNA transacción.
+
+    El paso TOTP usado o el código de recuperación consumido se confirman junto con
+    la sesión. Un intento fallido se registra fuera de esa transacción (que se revierte).
+    """
+    rate_key = login_rate_limit_key(data.email)
+    ensure_not_rate_limited(
+        rate_key,
+        max_attempts=LOGIN_MAX_ATTEMPTS,
+        window_seconds=LOGIN_ATTEMPT_WINDOW_SECONDS,
+    )
+    try:
+        with get_db_connection() as connection:
+            user = model_auth.get_login_candidate(connection, data.email)
+            stored_hash = user["password_hash"] if user else _timing_equalizer_hash()
+            password_ok = verify_password(data.password, stored_hash)
+            if user is None or not password_ok or user["status"] != "active":
+                raise _invalid_credentials()
+
+            mfa_verified = False
+            if user["mfa_enabled"]:
+                if not data.second_factor:
+                    raise AuthException(
+                        "Se requiere el segundo factor.", {"code": "MFA_REQUIRED"}
+                    )
+                if not service_mfa.verify_second_factor(
+                    connection, user["id"], data.second_factor
+                ):
+                    raise AuthException(
+                        "Segundo factor inválido.", {"code": "INVALID_SECOND_FACTOR"}
+                    )
+                mfa_verified = True
+
+            session, refresh_token = create_auth_session(
+                user["id"], mfa_verified=mfa_verified, connection=connection
             )
-        session, refresh_token = create_auth_session(user["id"], connection=connection)
-        access_token = create_access_token(
-            user["id"], user["email"], user["role"], session["id"]
-        )
+            access_token = create_access_token(
+                user["id"], user["email"], user["role"], session["id"]
+            )
+    except AuthException as exc:
+        if exc.details.get("code") in COUNTED_LOGIN_FAILURES:
+            register_attempt(rate_key, window_seconds=LOGIN_ATTEMPT_WINDOW_SECONDS)
+        raise
+
+    clear_attempts(rate_key)
     return build_session_response(user, access_token, refresh_token)
 
 
