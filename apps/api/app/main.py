@@ -54,6 +54,9 @@ from apps.api.app.domains.library.review_requests_controller_library import (
 from apps.api.app.domains.library.version_reviews_controller_library import (
     router as library_version_reviews_router,
 )
+from apps.api.app.domains.observations.controller_observations import (
+    router as observations_router,
+)
 from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.health_gateway import (
@@ -199,6 +202,7 @@ app.include_router(stations_router)
 app.include_router(lakes_router)
 app.include_router(scenes_router)
 app.include_router(estimates_router)
+app.include_router(observations_router)
 app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)

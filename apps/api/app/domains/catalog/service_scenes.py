@@ -1,4 +1,4 @@
-"""Reglas de negocio de escenas: rango de fechas, lago activo y paginación."""
+"""Reglas de negocio de escenas: rango de fechas, lago activo, paginación y alta."""
 
 from __future__ import annotations
 
@@ -6,8 +6,12 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
+from psycopg.errors import UniqueViolation
+
+from apps.api.app.core.database import get_db_connection
 from apps.api.app.domains.catalog import model_scenes
 from apps.api.app.domains.catalog.model_lakes import get_active_lake
+from apps.api.app.domains.catalog.schemas_scenes import LakeSceneCreate
 
 
 class InvertedDateRangeError(ValueError):
@@ -16,6 +20,10 @@ class InvertedDateRangeError(ValueError):
 
 class SceneLakeNotFoundError(LookupError):
     """El lago no existe o no está activo."""
+
+
+class DuplicateSceneError(Exception):
+    """El lago ya tiene una escena con ese `scene_identifier` (se responde 409)."""
 
 
 def validate_date_range(start_date: date, end_date: date) -> None:
@@ -45,3 +53,30 @@ def list_scenes(
         offset=(page - 1) * page_size,
     )
     return {"items": items, "page": page, "page_size": page_size, "total": total}
+
+
+def create_scene(lake_id: UUID, data: LakeSceneCreate) -> dict[str, Any]:
+    """Alta de una escena en un lago ACTIVO, en UNA transacción.
+
+    Lago inexistente o inactivo → `SceneLakeNotFoundError` (404). Duplicado
+    `(lake_id, scene_identifier)` → `DuplicateSceneError` (409).
+    """
+    try:
+        with get_db_connection() as connection:
+            if model_scenes.lock_active_lake(connection, lake_id) is None:
+                raise SceneLakeNotFoundError(lake_id)
+            return model_scenes.insert_scene(
+                connection,
+                lake_id=lake_id,
+                scene_identifier=data.scene_identifier,
+                acquisition_date=data.acquisition_date,
+                provider=data.provider,
+                metadata=data.metadata,
+            )
+    except UniqueViolation as exc:
+        if (
+            exc.diag.constraint_name
+            == model_scenes.SCENES_LAKE_IDENTIFIER_UNIQUE_CONSTRAINT
+        ):
+            raise DuplicateSceneError(data.scene_identifier) from None
+        raise

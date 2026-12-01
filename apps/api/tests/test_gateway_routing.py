@@ -122,29 +122,21 @@ def test_prefix_is_forwarded_to_its_configured_service(
 
 
 @pytest.mark.parametrize(
-    ("path", "expected_path"),
-    [
-        ("/api/v1/observations", "/api/v1/observations"),
-        (
-            "/api/v1/observations/observation-1?details=true",
-            "/api/v1/observations/observation-1?details=true",
-        ),
-    ],
+    ("path", "expected_status"),
+    [("/api/v1/observations", 401), ("/api/v1/observations/observation-1", 404)],
 )
-def test_legacy_satellite_routes_are_forwarded_to_satellite_service(
+def test_observations_ya_no_se_reenvian_a_satellite(
     recorder: _Recorder,
     service_urls: dict[str, str],
     path: str,
-    expected_path: str,
+    expected_status: int,
 ):
+    # `/api/v1/observations` lo sirve la API desde PostgreSQL (AQU-485): sin token
+    # responde 401 sin llamar a satellite, y las subrutas ya no existen.
     response = client.get(path)
 
-    assert response.status_code == 200
-    assert len(recorder.calls) == 1
-    assert (
-        recorder.calls[0]["url"]
-        == f"{service_urls['satellite_service_url']}{expected_path}"
-    )
+    assert response.status_code == expected_status
+    assert recorder.calls == []
 
 
 @pytest.mark.parametrize(("prefix", "url_setting"), SERVICE_CASES)
