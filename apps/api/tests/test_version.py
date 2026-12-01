@@ -198,7 +198,7 @@ def test_version_and_health_do_not_leak_internal_configuration(
     ]
 
     version_response = client.get("/api/v1/version")
-    health_response = client.get("/api/v1/health")
+    health_response = client.get("/api/v1/health/dependencies")
 
     assert version_response.status_code == 200
     assert health_response.status_code == 200

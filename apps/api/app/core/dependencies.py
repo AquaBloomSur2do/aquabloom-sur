@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, status
 
-from apps.api.app.core.auth import verify_supabase_jwt
+from apps.api.app.core.auth import get_current_principal
 from apps.api.app.core.config import settings
 from apps.api.app.core.permissions import has_permission
 
@@ -26,22 +26,21 @@ def mock_get_current_user(
 
 
 def require_permission(required_permission: str) -> Callable:
-    """Protege endpoints verificando permisos explícitos o el rol solicitado."""
+    """Protege endpoints con el rol VIGENTE en `public.users` (vía `get_current_user`).
+
+    Usuario inexistente/inactivo, sesión `sid` cerrada o MFA pendiente -> 401;
+    rol sin el permiso -> 403. Nunca se leen roles ni permisos del JWT crudo.
+    """
 
     def permission_checker(
-        payload: Annotated[dict | None, Depends(verify_supabase_jwt)] = None,
+        principal: Annotated[dict, Depends(get_current_principal)],
     ) -> dict:
-        if not payload:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Usuario no autenticado",
-            )
-        if not has_permission(payload, required_permission):
+        if not has_permission(principal, required_permission):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Permisos insuficientes",
             )
-        return payload
+        return principal
 
     return permission_checker
 
@@ -66,4 +65,3 @@ def require_internal_service(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Autenticación interna requerida.",
         )
-    

@@ -52,9 +52,9 @@ CLIENT_OPERATION_EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
             "value": {
                 "service": "AquaBloom Sur",
                 "version": "v1",
-                "commit": "e9994e3",
+                "revision": "e9994e3",
                 "status": "ok",
-                "database": {"status": "ok"},
+                "database": {"status": "ok", "engine": "postgresql"},
             },
         },
     },

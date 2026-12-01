@@ -109,7 +109,7 @@ def test_verify_deployment_paginates_catalog_and_finds_panguipulli():
                 headers={"x-correlation-id": "corr-ver"},
                 duration_seconds=0.02,
             ),
-            f"{base}/api/v1/health": HttpResponseData(
+            f"{base}/api/v1/health/dependencies": HttpResponseData(
                 status_code=200,
                 body={
                     "service": "AquaBloom Sur",
@@ -196,7 +196,7 @@ def test_verify_deployment_fails_on_commit_mismatch_and_missing_lake():
                 headers={},
                 duration_seconds=0.01,
             ),
-            f"{base}/api/v1/health": HttpResponseData(
+            f"{base}/api/v1/health/dependencies": HttpResponseData(
                 status_code=200,
                 body={
                     "service": "AquaBloom Sur",
@@ -251,7 +251,7 @@ def test_verify_deployment_allows_degraded_only_when_db_is_ok_and_opted_in():
             headers={},
             duration_seconds=0.01,
         ),
-        f"{base}/api/v1/health": HttpResponseData(
+        f"{base}/api/v1/health/dependencies": HttpResponseData(
             status_code=200,
             body={
                 "service": "AquaBloom Sur",
@@ -307,6 +307,7 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
     candidate_settings = Settings(
         _env_file=None,
         environment="staging",
+        database_url="postgresql://aquabloom@localhost:5432/aquabloom",
         supabase_url="https://example.supabase.co",
         supabase_key="test-key",
         supabase_jwt_secret=None,
@@ -400,7 +401,7 @@ def test_cli_rejects_http_and_exports_json_report(
                 headers={"x-correlation-id": "corr-1"},
                 duration_seconds=0.01,
             ),
-            f"{base}/api/v1/health": HttpResponseData(
+            f"{base}/api/v1/health/dependencies": HttpResponseData(
                 status_code=200,
                 body={
                     "service": "AquaBloom Sur",

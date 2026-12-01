@@ -109,17 +109,19 @@ def test_unauthorized_response_does_not_echo_tokens(caplog):
         assert marker not in caplog.text
 
 
-def test_supabase_init_log_redacts_exception_message(caplog, monkeypatch):
-    caplog.set_level(logging.ERROR)
+def test_database_health_failure_does_not_leak_credentials(caplog):
+    """Un PostgreSQL inalcanzable (conexión real rechazada) no filtra la contraseña."""
+    caplog.set_level(logging.WARNING)
+    api_database.close_db_pool()
+    api_database.init_db_pool(
+        f"postgresql://aquabloom:{FAKE_SECRET}@127.0.0.1:1/aquabloom",
+        timeout=1.0,
+    )
+    try:
+        result = api_database.check_database_connection()
+    finally:
+        api_database.close_db_pool()
 
-    def fail_create_client(**_kwargs):
-        raise RuntimeError(
-            f"SUPABASE_KEY={FAKE_SECRET} URL=https://example.supabase.co"
-        )
-
-    monkeypatch.setattr(api_database, "create_client", fail_create_client)
-
-    assert api_database.get_supabase_client() is None
-    assert "Fallo crítico al inicializar cliente Supabase" in caplog.text
-    assert "RuntimeError" in caplog.text
+    assert result["status"] == "error"
+    assert FAKE_SECRET not in str(result)
     assert FAKE_SECRET not in caplog.text
