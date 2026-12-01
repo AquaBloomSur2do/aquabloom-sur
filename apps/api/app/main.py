@@ -38,6 +38,7 @@ from apps.api.app.domains.identity.controller_auth import router as auth_router
 from apps.api.app.domains.identity.controller_identity import (
     router as identity_router,
 )
+from apps.api.app.domains.identity.controller_mfa import router as mfa_router
 from apps.api.app.domains.identity.controller_organizations import (
     router as organizations_router,
 )
@@ -189,6 +190,7 @@ COMMON_RESPONSES = {
 register_exception_handlers(app)
 
 app.include_router(auth_router)
+app.include_router(mfa_router)
 app.include_router(system_router)
 app.include_router(gateway_router)
 if executions_bridge_router is not None:
