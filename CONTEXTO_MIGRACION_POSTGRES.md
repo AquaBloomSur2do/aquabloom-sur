@@ -102,14 +102,22 @@ Pendientes declarados, que no son parte de la Base P0:
 
 ## 6. Formato de errores (RNF-25, RNF-48, RF-82)
 
-```json
-{"error": "Conflict", "message": "El recurso ya existe.", "details": {"code": "CONFLICT"}, "correlation_id": "..."}
-```
+Fuente: `ENDPOINTS_API.md`, sección "Errores, cabeceras y redirecciones". **Manda el contrato.**
 
-- El header `X-Correlation-ID` lleva el mismo valor.
-- `details` es opcional.
-- Los 5xx son genéricos y los 422 no reenvían el `input`.
+| Caso | Estado | Campo `error` | Extra |
+|---|---|---|---|
+| `HTTPException` de la app (permisos, reglas de negocio, 409/422 de negocio) | 4xx | `"HTTP Error"` (en `404`: `"Not Found"`) | Sin `details` |
+| Token o sesión inválidos (`AuthException`) | 401 | `"Unauthorized"` | `details.code` + `WWW-Authenticate: Bearer` |
+| Validación de cuerpo o parámetros | 422 | `"Validation Error"` | `details: [{loc, msg, type}]`, sin reenviar el `input` |
+| Restricción de BD (`classify_constraint_violation`) | 409 / 422 | `"Conflict"` / `"Validation Error"` | `details.code` (`CONFLICT`, `INVALID_REFERENCE`…) |
+| Base de datos no disponible | 503 | `"ServiceUnavailable"` | Mensaje genérico |
+| Error inesperado | 500 | `"InternalServerError"` | Mensaje genérico |
+| Reglas de biblioteca e informes | 400 / 403 / 404 / 409 | Código en minúsculas: `invalid_request`, `forbidden`, `not_found`, `version_conflict` | — |
+
+- Todo error lleva `correlation_id` en el cuerpo y el mismo valor en el header `X-Correlation-ID`.
+- **No cambiar el valor de `error` de los `HTTPException`:** lo protege `apps/api/tests/test_error_format_contract.py`.
 - Nunca se exponen SQL, nombres de restricciones, valores de filas, hashes ni tokens.
+- Los clientes (web y APK) deciden por el **código HTTP**, no por el texto de `error`.
 
 ## 7. Pruebas: prohibido el "verde falso"
 

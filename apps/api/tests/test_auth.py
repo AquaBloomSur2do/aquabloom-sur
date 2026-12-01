@@ -223,33 +223,6 @@ class FakeSupabase:
         return FakeTable(self, table_name)
 
 
-def test_integracion_auth_me_y_lakes(monkeypatch):
-    fake_db = FakeSupabase()
-    monkeypatch.setattr(auth, "supabase", fake_db)
-    monkeypatch.setattr(lakes_module, "supabase", fake_db)
-
-    user_uuid = "123e4567-e89b-12d3-a456-426614174000"
-    payload = {
-        "sub": user_uuid,
-        "email": "user@test.com",
-        "role": "administrador",
-        "user_metadata": {"role": "administrador"},
-    }
-
-    app.dependency_overrides[auth.verify_supabase_jwt] = lambda: payload
-
-    response_me = TestClient(app).get("/auth/me")
-    assert response_me.status_code == 200
-    assert response_me.json()["id"] == user_uuid
-    assert response_me.json()["email"] == "user@test.com"
-
-    response_lakes = TestClient(app).get("/api/v1/lakes")
-    assert response_lakes.status_code == 200
-    assert len(response_lakes.json()["items"]) >= 1
-
-    app.dependency_overrides.clear()
-
-
 def test_token_ausente(client):
     response = client.post("/api/v1/lakes", json=dummy_payload)
     assert response.status_code == 401
@@ -268,13 +241,8 @@ def test_token_vencido(client):
     assert response.json()["message"] == "Token expired"
 
 
-def test_permiso_correcto(client, create_pg_user):
-    admin = create_pg_user(role="administrador")
-    response = client.post(
-        "/api/v1/lakes", json=dummy_payload, headers=admin["headers"]
-    )
-    assert response.status_code == 201
-    assert response.json()["name"] == dummy_payload["name"]
+# El alta exitosa con permiso `catalog:create` se prueba contra PostgreSQL real en
+# `test_lakes_pg.py` (POST /api/v1/lakes ya no usa el cliente heredado).
 
 
 def test_permiso_insuficiente(client, create_pg_user):

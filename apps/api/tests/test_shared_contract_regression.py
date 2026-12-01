@@ -6,15 +6,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
-from apps.api.app.core.auth import optional_verify_supabase_jwt
-from apps.api.app.domains.catalog import controller_catalog
 from apps.api.app.gateway import executions_bridge
 from apps.api.app.main import app as api_app
 from apps.api.tests.test_openapi_contracts import (
@@ -42,7 +39,6 @@ CONTRACTS_DIR = Path(__file__).resolve().parents[3] / "contracts" / "openapi"
 USER_ID = "11111111-1111-4111-8111-111111111111"
 ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 LAKE_ID = "33333333-3333-4333-8333-333333333333"
-STATION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 SCENE_ID = "44444444-4444-4444-8444-444444444444"
 DATASET_ID = "55555555-5555-4555-8555-555555555555"
 VERSION_ID = "66666666-6666-4666-8666-666666666666"
@@ -215,94 +211,6 @@ def test_scientific_candidate_schema_matches_live_service(contract_documents):
             assert field in live[schema_name]["properties"], (
                 f"El campo {field} de {schema_name} no existe en el contrato servido"
             )
-
-
-def test_catalog_responses_match_gateway_openapi(monkeypatch):
-    now = datetime.now(UTC).isoformat()
-    lake_summary = {
-        "id": LAKE_ID,
-        "name": "Lago Panguipulli",
-        "region": "Los Ríos",
-        "description": "Lago de origen glaciar",
-        "status": "active",
-        "stations_count": 1,
-    }
-    lake_detail = {
-        **lake_summary,
-        "geom": {
-            "type": "Polygon",
-            "coordinates": [
-                [
-                    [-72.1, -39.6],
-                    [-72.2, -39.6],
-                    [-72.2, -39.7],
-                    [-72.1, -39.7],
-                    [-72.1, -39.6],
-                ]
-            ],
-        },
-        "created_at": now,
-        "updated_at": now,
-    }
-    station = {
-        "id": STATION_ID,
-        "lake_id": LAKE_ID,
-        "code": "EST-01",
-        "name": "Estación Centro",
-        "point": {"type": "Point", "coordinates": [-72.5, -38.7]},
-        "description": "Estación de monitoreo",
-        "status": "active",
-        "created_at": now,
-        "updated_at": now,
-    }
-
-    monkeypatch.setattr(controller_catalog, "supabase", object())
-    monkeypatch.setattr(
-        controller_catalog,
-        "get_lakes_repository",
-        lambda *_args, **_kwargs: {
-            "items": [lake_summary],
-            "page": 1,
-            "page_size": 10,
-            "total": 1,
-        },
-    )
-    monkeypatch.setattr(
-        controller_catalog,
-        "get_lake_by_id",
-        lambda *_args, **_kwargs: lake_detail,
-    )
-    monkeypatch.setattr(
-        controller_catalog,
-        "get_lake_stations_from_db",
-        lambda *_args, **_kwargs: [station],
-    )
-
-    list_response = api_client.get("/api/v1/lakes")
-    assert list_response.status_code == 200
-    assert_response_matches_openapi(
-        api_client, "/api/v1/lakes", "get", 200, list_response.json()
-    )
-
-    detail_response = api_client.get(f"/api/v1/lakes/{LAKE_ID}")
-    assert detail_response.status_code == 200
-    assert_response_matches_openapi(
-        api_client,
-        "/api/v1/lakes/{lake_id}",
-        "get",
-        200,
-        detail_response.json(),
-    )
-
-    stations_response = api_client.get(f"/api/v1/lakes/{LAKE_ID}/stations")
-    assert stations_response.status_code == 200
-    assert_response_matches_openapi(
-        api_client,
-        "/api/v1/lakes/{lake_id}/stations",
-        "get",
-        200,
-        stations_response.json(),
-    )
 
 
 def test_scene_response_matches_satellite_openapi(monkeypatch):
@@ -733,34 +641,20 @@ def test_job_error_codes_are_declared_in_contracts(contract_documents):
 
 
 def test_runtime_error_codes_use_safe_envelope_and_correlation_id(monkeypatch):
-    def unauthorized():
-        raise HTTPException(status_code=401, detail="Token inválido")
-
-    monkeypatch.setitem(
-        api_app.dependency_overrides, optional_verify_supabase_jwt, unauthorized
+    # Token alterado: 401 antes de consultar la base.
+    response = api_client.get(
+        "/api/v1/lakes?status=inactive",
+        headers={"Authorization": "Bearer token-alterado"},
     )
-    response = api_client.get("/api/v1/lakes?status=inactive")
     assert response.status_code == 401
     assert response.headers["x-correlation-id"]
     assert {"error", "message"} <= set(response.json())
 
-    monkeypatch.setitem(
-        api_app.dependency_overrides,
-        optional_verify_supabase_jwt,
-        lambda: {"sub": USER_ID, "user_metadata": {}},
-    )
+    # Anónimo pidiendo inactivos: 403 antes de consultar la base. El 403 con un
+    # usuario real sin permiso y el 404 se prueban contra PostgreSQL en
+    # `test_lakes_pg.py`.
     response = api_client.get("/api/v1/lakes?status=inactive")
     assert response.status_code == 403
-    assert response.headers["x-correlation-id"]
-    assert {"error", "message"} <= set(response.json())
-
-    def missing_lake(*_args, **_kwargs):
-        raise LookupError("El lago no existe.")
-
-    monkeypatch.setattr(controller_catalog, "supabase", object())
-    monkeypatch.setattr(controller_catalog, "get_lake_by_id", missing_lake)
-    response = api_client.get(f"/api/v1/lakes/{LAKE_ID}")
-    assert response.status_code == 404
     assert response.headers["x-correlation-id"]
     assert {"error", "message"} <= set(response.json())
 

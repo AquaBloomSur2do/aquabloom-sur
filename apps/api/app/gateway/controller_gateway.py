@@ -33,10 +33,6 @@ async def _proxy_legacy_satellite_path(
     )
 
 
-async def proxy_scenes(request: Request, path: str = "") -> Response:
-    return await _proxy_legacy_satellite_path(request, "scenes", path)
-
-
 async def proxy_observations(request: Request, path: str = "") -> Response:
     return await _proxy_legacy_satellite_path(request, "observations", path)
 
@@ -69,10 +65,9 @@ router.add_api_route(
     name="proxy_scientific_path",
     include_in_schema=False,
 )
-for resource_path, proxy in (
-    ("scenes", proxy_scenes),
-    ("observations", proxy_observations),
-):
+# `/api/v1/scenes` ya no pasa por el proxy: lo sirve `catalog/controller_scenes.py`
+# desde PostgreSQL. `observations` sigue en el proxy hasta la Tanda 2.
+for resource_path, proxy in (("observations", proxy_observations),):
     router.add_api_route(
         f"/api/v1/{resource_path}",
         proxy,
