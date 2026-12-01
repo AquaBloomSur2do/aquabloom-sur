@@ -40,6 +40,7 @@ from apps.api.app.core.auth import (
     hash_password,
 )
 from apps.api.app.core.database import Jsonb
+from apps.api.app.core.security_guards import login_rate_limit_key, mfa_rate_limit_key
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema_pg_real.sql"
@@ -122,11 +123,31 @@ class PgCleanup:
     lake_ids: list[str] = field(default_factory=list)
     organization_ids: list[str] = field(default_factory=list)
     user_ids: list[str] = field(default_factory=list)
+    # Claves de `public.login_attempts` (límite de intentos de login y MFA).
+    rate_limit_keys: list[str] = field(default_factory=list)
 
-    def track_user(self, user_id: Any) -> None:
+    def track_user(self, user_id: Any, email: str | None = None) -> None:
+        """Registra el usuario y sus claves de límite de intentos para borrarlas."""
         self.user_ids.append(str(user_id))
+        self.rate_limit_keys.extend(
+            [
+                mfa_rate_limit_key("enroll", user_id),
+                mfa_rate_limit_key("confirm", user_id),
+            ]
+        )
+        if email is not None:
+            self.track_login_email(email)
+
+    def track_login_email(self, email: str) -> None:
+        """Para logins fallidos con correos que no pertenecen a un usuario creado."""
+        self.rate_limit_keys.append(login_rate_limit_key(email))
 
     def purge(self) -> None:
+        if self.rate_limit_keys:
+            database.execute(
+                "DELETE FROM public.login_attempts WHERE key = ANY(%s)",
+                (sorted(set(self.rate_limit_keys)),),
+            )
         station_audit_ids = sorted(set(self.station_ids) | set(self.audit_station_ids))
         if station_audit_ids:
             database.execute(
@@ -186,7 +207,7 @@ def create_pg_user(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
                 "INSERT INTO public.profiles (id, name, email) VALUES (%s, %s, %s)",
                 (user["id"], full_name, email),
             )
-        pg_cleanup.track_user(user["id"])
+        pg_cleanup.track_user(user["id"], email)
         token = create_access_token(user["id"], email, role)
         return {
             **user,

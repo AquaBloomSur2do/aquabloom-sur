@@ -5,6 +5,8 @@ httpx>=0.27,<1
 python-multipart==0.0.20
 supabase==2.31.0
 PyJWT[crypto]>=2.12.0,<3
+# AES-256-GCM para user_mfa.encrypted_secret (ya llegaba como dependencia de PyJWT[crypto]).
+cryptography>=42
 psycopg[binary]>=3.2
 psycopg_pool>=3.2
 shapely
