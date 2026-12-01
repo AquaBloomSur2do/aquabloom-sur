@@ -12,12 +12,6 @@ class ErrorResponse(BaseModel):
     details: dict | None = None
 
 
-class DashboardSummaryResponse(BaseModel):
-    active_lakes_count: int
-    active_stations_count: int
-    visible_organizations_count: int
-
-
 class MembershipCreate(BaseModel):
     profile_id: UUID
     role: Literal["admin", "member"]
@@ -68,4 +62,3 @@ class OrganizationOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
-    

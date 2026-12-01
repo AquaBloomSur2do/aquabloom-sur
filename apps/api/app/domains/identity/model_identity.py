@@ -1,6 +1,5 @@
 from uuid import UUID
 
-from apps.api.app.core.permissions import has_permission
 from supabase import Client
 
 
@@ -34,51 +33,6 @@ def get_active_organization_membership(
     return rows[0] if rows else None
 
 
-def count_active_lakes(client: Client) -> int:
-    response = (
-        client.table("lakes")
-        .select("id", count="exact", head=True)
-        .eq("status", "active")
-        .execute()
-    )
-    return response.count or 0
-
-
-def count_active_stations(client: Client) -> int:
-    response = (
-        client.table("stations")
-        .select("id", count="exact", head=True)
-        .eq("status", "active")
-        .execute()
-    )
-    return response.count or 0
-
-
-def count_visible_organizations(client: Client, user_data: dict) -> int:
-    if has_permission(user_data, "admin"):
-        response = (
-            client.table("organizations")
-            .select("id", count="exact", head=True)
-            .eq("status", "active")
-            .execute()
-        )
-        return response.count or 0
-
-    user_id = user_data.get("sub") or user_data.get("id")
-    if not user_id:
-        return 0
-
-    response = (
-        client.table("memberships")
-        .select("organization_id, organizations!inner(id)", count="exact", head=True)
-        .eq("user_id", str(user_id))
-        .eq("status", "active")
-        .eq("organizations.status", "active")
-        .execute()
-    )
-    return response.count or 0
-
-
 def upsert_user_profile(client: Client, user_id: UUID, email: str | None) -> None:
     client.table("profiles").upsert(
         {"id": str(user_id), "email": email},
@@ -92,26 +46,6 @@ def list_all_profiles_ordered(client: Client) -> list[dict]:
         client.table("profiles").select("id, email, name").order("name").execute()
     )
     return response.data or []
-
-
-def list_user_organizations_from_db(client: Client, user_id: str) -> list[dict]:
-    response = (
-        client.table("memberships")
-        .select("role, organizations!inner(id, name)")
-        .eq("user_id", user_id)
-        .execute()
-    )
-    organizations_list = []
-    for item in response.data or []:
-        org_data = item.get("organizations", {})
-        organizations_list.append(
-            {
-                "id": org_data.get("id"),
-                "name": org_data.get("name"),
-                "role": item.get("role"),
-            }
-        )
-    return organizations_list
 
 
 def get_organization_by_id(client: Client, organization_id: UUID) -> dict | None:
