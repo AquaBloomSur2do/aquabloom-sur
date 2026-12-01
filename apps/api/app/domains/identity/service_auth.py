@@ -1,10 +1,14 @@
 """Reglas de negocio de `/auth/*` sobre los helpers de `apps.api.app.core.auth`.
 
 Login:
-- Máximo `LOGIN_MAX_ATTEMPTS` intentos fallidos por correo en `LOGIN_ATTEMPT_WINDOW`
-  (`public.login_attempts`); después, 429 con `Retry-After` aunque la clave sea correcta.
+- Máximo `LOGIN_MAX_ATTEMPTS` intentos por correo en `LOGIN_ATTEMPT_WINDOW_SECONDS`
+  (`public.login_attempts`). Cada intento se cuenta ANTES de validar la clave, de forma
+  atómica, para que solicitudes simultáneas no puedan saltarse el límite. Pasado el
+  límite, 429 con `Retry-After` aunque la clave sea correcta. Un login exitoso limpia
+  el contador.
 - Con MFA activo exige `second_factor` (TOTP o código de recuperación). Sin él, 401
-  `MFA_REQUIRED` (no cuenta como intento fallido); inválido, 401 `INVALID_SECOND_FACTOR`.
+  `MFA_REQUIRED` y el intento se devuelve (la clave era correcta); inválido, 401
+  `INVALID_SECOND_FACTOR`.
 """
 
 from __future__ import annotations
@@ -27,9 +31,9 @@ from apps.api.app.core.config import settings
 from apps.api.app.core.database import get_db_connection
 from apps.api.app.core.security_guards import (
     clear_attempts,
-    ensure_not_rate_limited,
+    consume_attempt,
     login_rate_limit_key,
-    register_attempt,
+    release_attempt,
 )
 from apps.api.app.domains.identity import model_auth, service_mfa
 from apps.api.app.domains.identity.schemas_auth import (
@@ -44,8 +48,8 @@ TOKEN_TYPE = "bearer"
 INVALID_CREDENTIALS_MESSAGE = "Credenciales inválidas."
 LOGIN_MAX_ATTEMPTS = 5
 LOGIN_ATTEMPT_WINDOW_SECONDS = 15 * 60
-# Errores que suman un intento fallido (adivinar clave o segundo factor).
-COUNTED_LOGIN_FAILURES = frozenset({"INVALID_CREDENTIALS", "INVALID_SECOND_FACTOR"})
+# Errores que NO consumen el intento: la clave era correcta y no hubo adivinanza.
+RELEASED_LOGIN_OUTCOMES = frozenset({"MFA_REQUIRED"})
 
 
 @cache
@@ -98,10 +102,11 @@ def login(data: LoginInput) -> dict[str, Any]:
     """Valida credenciales (y segundo factor si hay MFA) y crea la sesión en UNA transacción.
 
     El paso TOTP usado o el código de recuperación consumido se confirman junto con
-    la sesión. Un intento fallido se registra fuera de esa transacción (que se revierte).
+    la sesión. El intento se cuenta antes, en su propia transacción (`consume_attempt`),
+    así que queda registrado aunque la del login se revierta.
     """
     rate_key = login_rate_limit_key(data.email)
-    ensure_not_rate_limited(
+    consume_attempt(
         rate_key,
         max_attempts=LOGIN_MAX_ATTEMPTS,
         window_seconds=LOGIN_ATTEMPT_WINDOW_SECONDS,
@@ -135,8 +140,8 @@ def login(data: LoginInput) -> dict[str, Any]:
                 user["id"], user["email"], user["role"], session["id"]
             )
     except AuthException as exc:
-        if exc.details.get("code") in COUNTED_LOGIN_FAILURES:
-            register_attempt(rate_key, window_seconds=LOGIN_ATTEMPT_WINDOW_SECONDS)
+        if exc.details.get("code") in RELEASED_LOGIN_OUTCOMES:
+            release_attempt(rate_key)
         raise
 
     clear_attempts(rate_key)

@@ -19,6 +19,7 @@ STRICT_STARTUP_ENVIRONMENTS: frozenset[str] = frozenset(
 )
 JWT_SECRET_MIN_LENGTH = 32
 MFA_ENCRYPTION_KEY_BYTES = 32
+MFA_ENCRYPTION_KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]+={0,2}")
 SENSITIVE_QUERY_KEYS: frozenset[str] = frozenset(
     {
         "apikey",
@@ -184,6 +185,30 @@ def validate_dependency_url(
         reason=reason,
         sanitized_value=sanitize_url_for_diagnostic(value, secret_values),
     )
+
+
+def decode_mfa_encryption_key(raw: str) -> bytes:
+    """Decodifica `MFA_ENCRYPTION_KEY` de forma ESTRICTA (única implementación).
+
+    Solo acepta el alfabeto base64url (`A-Z a-z 0-9 - _`) con relleno `=` opcional al
+    final y exige exactamente 32 bytes. A diferencia de `urlsafe_b64decode`, no descarta
+    en silencio caracteres ajenos: una clave pegada con basura se rechaza.
+    """
+    value = raw.strip()
+    if not MFA_ENCRYPTION_KEY_PATTERN.fullmatch(value):
+        raise ValueError("MFA_ENCRYPTION_KEY debe usar solo el alfabeto base64url.")
+    unpadded = value.rstrip("=")
+    try:
+        key = base64.b64decode(
+            unpadded + "=" * (-len(unpadded) % 4), altchars=b"-_", validate=True
+        )
+    except (binascii.Error, ValueError):
+        raise ValueError("MFA_ENCRYPTION_KEY no es base64url válido.") from None
+    if len(key) != MFA_ENCRYPTION_KEY_BYTES:
+        raise ValueError(
+            f"MFA_ENCRYPTION_KEY debe decodificar a {MFA_ENCRYPTION_KEY_BYTES} bytes."
+        )
+    return key
 
 
 def _collect_secret_values(cfg: Settings) -> list[str]:
@@ -441,15 +466,7 @@ class Settings(BaseSettings):
     def _validate_mfa_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None or not value.get_secret_value().strip():
             return None
-        raw = value.get_secret_value().strip()
-        try:
-            decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
-        except (binascii.Error, ValueError):
-            raise ValueError("MFA_ENCRYPTION_KEY debe ser base64url.") from None
-        if len(decoded) != MFA_ENCRYPTION_KEY_BYTES:
-            raise ValueError(
-                f"MFA_ENCRYPTION_KEY debe decodificar a {MFA_ENCRYPTION_KEY_BYTES} bytes."
-            )
+        decode_mfa_encryption_key(value.get_secret_value())
         return value
 
     @field_validator("access_token_ttl_seconds", "refresh_token_ttl_seconds")

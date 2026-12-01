@@ -31,13 +31,15 @@ from uuid import UUID
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from apps.api.app.core.config import MFA_ENCRYPTION_KEY_BYTES, decode_mfa_encryption_key
+
 TOTP_DIGITS = 6
 TOTP_PERIOD_SECONDS = 30
 TOTP_SECRET_BYTES = 20  # 160 bits, el tamaño recomendado para HMAC-SHA1 (RFC 4226).
 TOTP_ALLOWED_DRIFT_STEPS = 1  # Acepta el paso anterior y el siguiente (±30 s).
 TOTP_ISSUER = "AquaBloom"
 
-MFA_KEY_BYTES = 32
+MFA_KEY_BYTES = MFA_ENCRYPTION_KEY_BYTES
 ENCRYPTION_VERSION = "v1"
 NONCE_BYTES = 12
 AAD_PREFIX = "aquabloom-sur:user_mfa:"
@@ -73,16 +75,11 @@ def _b64url_decode(value: str) -> bytes:
 
 
 def load_mfa_key(value: str) -> bytes:
-    """Decodifica `MFA_ENCRYPTION_KEY` y exige exactamente 32 bytes (AES-256)."""
+    """Clave AES-256 desde `MFA_ENCRYPTION_KEY` (validación estricta de `core.config`)."""
     try:
-        key = _b64url_decode(value.strip())
-    except (binascii.Error, ValueError):
-        raise InvalidMfaKeyError("MFA_ENCRYPTION_KEY no es base64url válido.") from None
-    if len(key) != MFA_KEY_BYTES:
-        raise InvalidMfaKeyError(
-            f"MFA_ENCRYPTION_KEY debe decodificar a {MFA_KEY_BYTES} bytes."
-        )
-    return key
+        return decode_mfa_encryption_key(value)
+    except ValueError as exc:
+        raise InvalidMfaKeyError(str(exc)) from None
 
 
 def generate_mfa_key() -> str:

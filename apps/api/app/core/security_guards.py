@@ -6,7 +6,8 @@
   (`auth_sessions.mfa_verified`). Para las operaciones "MFA reciente" de biblioteca
   e informes (Tandas 4 y 5).
 - Límite de intentos sobre `public.login_attempts` (ventana fija por `key`):
-  `ensure_not_rate_limited`, `register_attempt` y `clear_attempts`.
+  `consume_attempt` (cuenta PRIMERO y decide después, atómico frente a solicitudes
+  simultáneas), `release_attempt` y `clear_attempts`.
 
 Todas usan PostgreSQL real; no existe ningún bypass por ambiente.
 """
@@ -117,32 +118,13 @@ def _retry_after_seconds(window_start: datetime, window_seconds: int) -> int:
     return max(1, math.ceil(remaining.total_seconds()))
 
 
-def ensure_not_rate_limited(key: str, *, max_attempts: int, window_seconds: int) -> None:
-    """429 con `Retry-After` si la ventana vigente ya alcanzó `max_attempts`."""
-    row = fetch_one(
-        """
-        SELECT attempts, window_start
-        FROM public.login_attempts
-        WHERE key = %s AND window_start > now() - make_interval(secs => %s)
-        """,
-        (key, window_seconds),
-    )
-    if row is not None and row["attempts"] >= max_attempts:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=RATE_LIMIT_MESSAGE,
-            headers={
-                "Retry-After": str(
-                    _retry_after_seconds(row["window_start"], window_seconds)
-                )
-            },
-        )
+def consume_attempt(key: str, *, max_attempts: int, window_seconds: int) -> int:
+    """Suma un intento ANTES de validar y responde 429 si supera `max_attempts`.
 
-
-def register_attempt(key: str, *, window_seconds: int) -> int:
-    """Suma un intento en la ventana vigente (o abre una nueva). Devuelve el total.
-
-    Upsert atómico: dos solicitudes simultáneas no pierden intentos.
+    El upsert sobre la PK `key` toma el bloqueo de la fila: dos solicitudes
+    simultáneas se serializan y cada una ve un total distinto. Así, aunque lleguen N
+    a la vez, como máximo `max_attempts` pasan a validarse en cada ventana.
+    Devuelve el número de intento dentro de la ventana.
     """
     row = fetch_one(
         """
@@ -158,11 +140,33 @@ def register_attempt(key: str, *, window_seconds: int) -> int:
                     THEN now()
                 ELSE a.window_start
             END
-        RETURNING attempts
+        RETURNING attempts, window_start
         """,
         {"key": key, "window": window_seconds},
     )
+    if row["attempts"] > max_attempts:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=RATE_LIMIT_MESSAGE,
+            headers={
+                "Retry-After": str(
+                    _retry_after_seconds(row["window_start"], window_seconds)
+                )
+            },
+        )
     return row["attempts"]
+
+
+def release_attempt(key: str) -> None:
+    """Devuelve un intento ya contado que no era un intento de adivinar.
+
+    Ejemplo: el login con la clave correcta al que le falta el segundo factor.
+    """
+    execute(
+        "UPDATE public.login_attempts SET attempts = GREATEST(attempts - 1, 0)"
+        " WHERE key = %s",
+        (key,),
+    )
 
 
 def clear_attempts(*keys: str) -> None:

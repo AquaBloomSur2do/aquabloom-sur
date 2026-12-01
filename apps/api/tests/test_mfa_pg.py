@@ -12,17 +12,19 @@ Ejecutar con:
 from __future__ import annotations
 
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 
 from apps.api.app.core import database
-from apps.api.app.core.auth import verify_jwt
+from apps.api.app.core.auth import AuthException, get_current_user, verify_jwt
 from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.handlers import register_exception_handlers
 from apps.api.app.core.security_guards import (
@@ -30,7 +32,8 @@ from apps.api.app.core.security_guards import (
     require_recent_mfa,
     require_recent_session,
 )
-from apps.api.app.domains.identity import domain_mfa
+from apps.api.app.domains.identity import domain_mfa, service_auth, service_mfa
+from apps.api.app.domains.identity.schemas_auth import LoginInput
 
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
 
@@ -198,16 +201,37 @@ def test_cifrado_queda_ligado_al_usuario_y_a_la_clave():
             domain_mfa.decrypt_totp_secret(value, user_id=owner, key=used_key)
 
 
-@pytest.mark.parametrize("value", ["", "corta", "no-es-base64!!", "QUJD"])
-def test_clave_mfa_debe_ser_base64url_de_32_bytes(value):
+_VALID_KEY = domain_mfa.generate_mfa_key()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "corta",
+        "no-es-base64!!",
+        "QUJD",
+        f"{_VALID_KEY[:10]}*{_VALID_KEY[10:]}",  # basura que urlsafe_b64decode ignoraría
+        f"{_VALID_KEY[:20]} {_VALID_KEY[20:]}",
+        _VALID_KEY.replace("-", "+").replace("_", "/") + "+/",  # alfabeto estándar
+    ],
+)
+def test_clave_mfa_debe_ser_base64url_estricto_de_32_bytes(value):
     with pytest.raises(domain_mfa.InvalidMfaKeyError):
         domain_mfa.load_mfa_key(value)
 
 
+def test_clave_mfa_valida_con_o_sin_relleno():
+    raw = domain_mfa.generate_mfa_key()
+    assert len(domain_mfa.load_mfa_key(raw)) == 32
+    assert domain_mfa.load_mfa_key(raw + "=") == domain_mfa.load_mfa_key(raw)
+
+
 def test_settings_rechaza_mfa_encryption_key_invalida(monkeypatch):
-    monkeypatch.setenv("MFA_ENCRYPTION_KEY", "QUJD")
-    with pytest.raises(ValidationError, match="MFA_ENCRYPTION_KEY"):
-        Settings(_env_file=None)
+    for invalid in ("QUJD", f"{_VALID_KEY[:10]}*{_VALID_KEY[10:]}"):
+        monkeypatch.setenv("MFA_ENCRYPTION_KEY", invalid)
+        with pytest.raises(ValidationError, match="MFA_ENCRYPTION_KEY"):
+            Settings(_env_file=None)
     monkeypatch.setenv("MFA_ENCRYPTION_KEY", domain_mfa.generate_mfa_key())
     assert Settings(_env_file=None).mfa_encryption_key is not None
 
@@ -480,11 +504,12 @@ def test_login_con_mfa_sin_segundo_factor_da_401_y_no_crea_sesion(
         "SELECT count(*) AS n FROM public.auth_sessions WHERE user_id = %s", str(user["id"])
     )
     assert after == before
-    # No cuenta como intento fallido.
-    assert database.fetch_one(
-        "SELECT 1 FROM public.login_attempts WHERE key = %s",
+    # Se contó antes de validar y se devolvió: la clave era correcta.
+    row = database.fetch_one(
+        "SELECT attempts FROM public.login_attempts WHERE key = %s",
         (login_rate_limit_key(user["email"]),),
-    ) is None
+    )
+    assert row is None or row["attempts"] == 0
 
 
 def test_login_con_totp_valido_y_el_mismo_codigo_no_sirve_dos_veces(
@@ -572,7 +597,7 @@ def test_login_429_tras_5_fallos_aunque_la_clave_sea_correcta(api_client, create
         "SELECT attempts FROM public.login_attempts WHERE key = %s",
         (login_rate_limit_key(user["email"]),),
     )
-    assert row["attempts"] == 5
+    assert row["attempts"] == 6  # se cuenta antes de decidir: el bloqueado también suma
     assert user["email"] not in login_rate_limit_key(user["email"])
 
 
@@ -644,3 +669,58 @@ def test_require_recent_mfa(guards_client, create_pg_user, create_pg_session):
     old = guards_client.get("/recent-mfa", headers=verified["headers"])
     assert old.status_code == 401
     assert old.json()["details"] == {"code": "MFA_NOT_RECENT"}
+
+
+# --- Solicitudes simultáneas: el límite no se puede saltar -------------------------
+
+
+def _run_concurrently(count: int, action) -> list[str]:
+    """Lanza `count` llamadas a la vez (barrera) y devuelve el resultado de cada una."""
+    barrier = threading.Barrier(count)
+
+    def worker(_index: int) -> str:
+        barrier.wait()
+        try:
+            action()
+        except HTTPException as exc:
+            return str(exc.status_code)
+        except AuthException as exc:
+            return exc.details["code"]
+        return "200"
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        return list(pool.map(worker, range(count)))
+
+
+def test_login_simultaneo_valida_como_maximo_5_segundos_factores(enrolled_user):
+    """10 logins a la vez con segundo factor malo: solo 5 llegan a validarse."""
+    user = enrolled_user["user"]
+    data = LoginInput(
+        email=user["email"], password=user["password"], second_factor="ZZZZ-ZZZZ-ZZZZ-ZZZZ"
+    )
+
+    results = _run_concurrently(10, lambda: service_auth.login(data))
+
+    assert results.count("INVALID_SECOND_FACTOR") == 5
+    assert results.count("429") == 5
+    assert _count(
+        "SELECT count(*) AS n FROM public.mfa_recovery_codes WHERE user_id = %s",
+        str(user["id"]),
+    ) == 10
+
+
+def test_confirm_simultaneo_valida_como_maximo_5_codigos(
+    api_client, create_pg_user, mfa_key
+):
+    user = create_pg_user()
+    token = _session(api_client, user)["access_token"]
+    _enroll(api_client, token)
+    current_user = get_current_user(verify_jwt(token))
+
+    results = _run_concurrently(
+        10, lambda: service_mfa.confirm(current_user, "abcdef")
+    )
+
+    assert results.count("INVALID_MFA_CODE") == 5
+    assert results.count("429") == 5
+    assert _mfa_row(user["id"])["enabled"] is False

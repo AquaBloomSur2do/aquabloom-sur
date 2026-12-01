@@ -8,7 +8,10 @@ Reglas:
   con `mfa_verified = true`, todo en UNA transacción.
 - Un paso TOTP solo sirve una vez (`user_mfa.last_counter`) y cada código de
   recuperación se borra al usarlo.
-- Límite de intentos en `public.login_attempts` (429 con `Retry-After`).
+- Límite de intentos en `public.login_attempts` (429 con `Retry-After`). Cada
+  solicitud se cuenta ANTES de validar (`consume_attempt`, atómico): N solicitudes
+  simultáneas no pueden probar más de `MFA_MAX_ATTEMPTS` códigos por ventana. Una
+  confirmación exitosa limpia los contadores de `enroll` y `confirm`.
 """
 
 from __future__ import annotations
@@ -29,9 +32,8 @@ from apps.api.app.core.config import settings
 from apps.api.app.core.database import get_db_connection
 from apps.api.app.core.security_guards import (
     clear_attempts,
-    ensure_not_rate_limited,
+    consume_attempt,
     mfa_rate_limit_key,
-    register_attempt,
 )
 from apps.api.app.domains.identity import domain_mfa, model_mfa
 
@@ -65,13 +67,11 @@ def enroll(current_user: dict[str, Any]) -> dict[str, Any]:
     """Crea (o reinicia) la vinculación pendiente y devuelve el `otpauth://`."""
     key = _mfa_key()
     user_id = current_user["id"]
-    rate_key = mfa_rate_limit_key("enroll", user_id)
-    ensure_not_rate_limited(
-        rate_key,
+    consume_attempt(
+        mfa_rate_limit_key("enroll", user_id),
         max_attempts=MFA_MAX_ATTEMPTS,
         window_seconds=MFA_ATTEMPT_WINDOW_SECONDS,
     )
-    register_attempt(rate_key, window_seconds=MFA_ATTEMPT_WINDOW_SECONDS)
 
     secret = domain_mfa.generate_totp_secret()
     encrypted = domain_mfa.encrypt_totp_secret(secret, user_id=user_id, key=key)
@@ -96,53 +96,51 @@ def confirm(current_user: dict[str, Any], code: str) -> dict[str, Any]:
     key = _mfa_key()
     user_id = current_user["id"]
     rate_key = mfa_rate_limit_key("confirm", user_id)
-    ensure_not_rate_limited(
+    consume_attempt(
         rate_key,
         max_attempts=MFA_MAX_ATTEMPTS,
         window_seconds=MFA_ATTEMPT_WINDOW_SECONDS,
     )
-    try:
-        with get_db_connection() as connection:
-            mfa = model_mfa.lock_user_mfa(connection, user_id)
-            if mfa is None or mfa["enabled"]:
-                raise MfaNotPendingError(str(user_id))
-            if not mfa["is_fresh"]:
-                raise AuthException(
-                    ENROLLMENT_EXPIRED_MESSAGE, {"code": "MFA_ENROLLMENT_EXPIRED"}
-                )
-            try:
-                secret = domain_mfa.decrypt_totp_secret(
-                    mfa["encrypted_secret"], user_id=user_id, key=key
-                )
-            except domain_mfa.UnreadableMfaSecretError:
-                raise AuthException(
-                    ENROLLMENT_EXPIRED_MESSAGE, {"code": "MFA_ENROLLMENT_EXPIRED"}
-                ) from None
-            counter = domain_mfa.match_totp_counter(
-                secret, code, last_counter=mfa["last_counter"]
+    with get_db_connection() as connection:
+        mfa = model_mfa.lock_user_mfa(connection, user_id)
+        if mfa is None or mfa["enabled"]:
+            raise MfaNotPendingError(str(user_id))
+        if not mfa["is_fresh"]:
+            raise AuthException(
+                ENROLLMENT_EXPIRED_MESSAGE, {"code": "MFA_ENROLLMENT_EXPIRED"}
             )
-            if counter is None or not model_mfa.enable_mfa(
-                connection, user_id, counter
-            ):
-                raise AuthException(INVALID_CODE_MESSAGE, {"code": "INVALID_MFA_CODE"})
-
-            recovery_codes = domain_mfa.generate_recovery_codes()
-            model_mfa.replace_recovery_codes(
-                connection,
+        try:
+            secret = domain_mfa.decrypt_totp_secret(
+                mfa["encrypted_secret"], user_id=user_id, key=key
+            )
+        except domain_mfa.UnreadableMfaSecretError:
+            # Deja rastro si MFA_ENCRYPTION_KEY se rotó o se copió mal.
+            logger.warning(
+                "Secreto MFA pendiente ilegible; se pide repetir enroll | user_id=%s",
                 user_id,
-                [domain_mfa.hash_recovery_code(item) for item in recovery_codes],
             )
-            revoke_all_user_sessions(user_id, connection=connection)
-            session, refresh_token = create_auth_session(
-                user_id, mfa_verified=True, connection=connection
-            )
-            access_token = create_access_token(
-                user_id, current_user["email"], current_user["role"], session["id"]
-            )
-    except AuthException as exc:
-        if exc.details.get("code") == "INVALID_MFA_CODE":
-            register_attempt(rate_key, window_seconds=MFA_ATTEMPT_WINDOW_SECONDS)
-        raise
+            raise AuthException(
+                ENROLLMENT_EXPIRED_MESSAGE, {"code": "MFA_ENROLLMENT_EXPIRED"}
+            ) from None
+        counter = domain_mfa.match_totp_counter(
+            secret, code, last_counter=mfa["last_counter"]
+        )
+        if counter is None or not model_mfa.enable_mfa(connection, user_id, counter):
+            raise AuthException(INVALID_CODE_MESSAGE, {"code": "INVALID_MFA_CODE"})
+
+        recovery_codes = domain_mfa.generate_recovery_codes()
+        model_mfa.replace_recovery_codes(
+            connection,
+            user_id,
+            [domain_mfa.hash_recovery_code(item) for item in recovery_codes],
+        )
+        revoke_all_user_sessions(user_id, connection=connection)
+        session, refresh_token = create_auth_session(
+            user_id, mfa_verified=True, connection=connection
+        )
+        access_token = create_access_token(
+            user_id, current_user["email"], current_user["role"], session["id"]
+        )
 
     clear_attempts(rate_key, mfa_rate_limit_key("enroll", user_id))
     return {

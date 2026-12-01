@@ -96,11 +96,14 @@ Pendientes declarados, que no son parte de la Base P0:
 |---|---|---|
 | `require_recent_session(minutes=5)` | Sesión del token (`sid`) iniciada hace menos de 5 minutos. Para `POST`/`PUT`/`PATCH`/`DELETE` administrativos y el alta de MFA. | 401 `SESSION_REQUIRED` (token sin `sid`) o `SESSION_NOT_RECENT` |
 | `require_recent_mfa(minutes=5)` | Además, la sesión se verificó con segundo factor (`auth_sessions.mfa_verified`). Para las operaciones **MFA reciente** de biblioteca e informes. | 401 `MFA_REQUIRED` o `MFA_NOT_RECENT` |
-| `ensure_not_rate_limited(key, max_attempts=…, window_seconds=…)` / `register_attempt(key, window_seconds=…)` / `clear_attempts(*keys)` | Límite por ventana fija sobre `public.login_attempts`. | 429 + `Retry-After` (segundos) |
+| `consume_attempt(key, max_attempts=…, window_seconds=…)` / `release_attempt(key)` / `clear_attempts(*keys)` | Límite por ventana fija sobre `public.login_attempts`. **Cuenta primero y decide después:** el upsert atómico suma el intento antes de validar y responde 429 si supera el máximo. | 429 + `Retry-After` (segundos) |
 
 - Se usan como dependencia: `user: dict = Depends(require_recent_mfa())`. Ya incluyen `get_current_user`.
 - **No hay bypass por ambiente:** en desarrollo y staging también se exigen. En producción coinciden con el contrato; en otros ambientes son igual de estrictos. Para las pruebas, `create_pg_session(user, mfa_verified=True)`.
-- Un intento fallido se registra **fuera** de la transacción que falla (esa se revierte). Las claves no guardan correos en claro: `login_rate_limit_key(email)` usa su SHA-256.
+- **Contar antes de validar** (no "leer el contador y sumar si falla"): si se lee primero, N solicitudes simultáneas ven `attempts < máximo` y todas se validan. El upsert sobre la PK `key` serializa los incrementos, así que como máximo `max_attempts` solicitudes se validan por ventana, aunque lleguen a la vez (cubierto por pruebas con 10 solicitudes concurrentes).
+- El intento se cuenta en su propia transacción, así queda registrado aunque la operación se revierta. El éxito llama a `clear_attempts`. `release_attempt` devuelve un intento que no era una adivinanza: el login con la clave correcta al que le falta el segundo factor.
+- Las claves no guardan correos en claro: `login_rate_limit_key(email)` usa su SHA-256.
+- **Limitación conocida (bloqueo por terceros):** la clave del login es solo el correo. Con 5 intentos fallidos, cualquiera puede dejar al dueño de la cuenta 15 minutos sin entrar, incluso con la clave correcta. Se acepta para el piloto. Mejora futura: combinar el correo con la IP del cliente (detrás del proxy de Kubero hay que leer la IP confiable de `X-Forwarded-For`) o sumar un límite global por IP.
 
 ### MFA TOTP y códigos de recuperación (`domains/identity/*_mfa.py`)
 
@@ -108,10 +111,10 @@ Pendientes declarados, que no son parte de la Base P0:
 |---|---|
 | TOTP | RFC 6238 con la biblioteca estándar (`hmac`, SHA-1, 6 dígitos, pasos de 30 s, ±1 paso de tolerancia). Secreto aleatorio de 160 bits en base32. |
 | Un código, un uso | Un paso TOTP solo sirve si es mayor que `user_mfa.last_counter`, que se actualiza en la misma transacción que crea la sesión. |
-| `POST /auth/mfa/enroll` | Sesión de menos de 5 minutos. Crea o reinicia la vinculación pendiente (`enabled = false`), que vence a los 600 s. Si el MFA ya está activo, 409. Máximo 5 altas cada 15 minutos (429). |
-| `POST /auth/mfa/confirm` | `{code}` de seis dígitos ASCII. Código inválido o vinculación vencida: 401. Sin vinculación pendiente: 409. En **una** transacción: activa el MFA, guarda el hash de 10 códigos de recuperación, revoca todas las sesiones y emite una nueva con `mfa_verified = true`. Máximo 5 códigos inválidos cada 15 minutos (429). |
+| `POST /auth/mfa/enroll` | Sesión de menos de 5 minutos. Crea o reinicia la vinculación pendiente (`enabled = false`), que vence a los 600 s. Si el MFA ya está activo, 409. Máximo 5 solicitudes cada 15 minutos (429). |
+| `POST /auth/mfa/confirm` | `{code}` de seis dígitos ASCII. Código inválido o vinculación vencida: 401. Sin vinculación pendiente: 409. En **una** transacción: activa el MFA, guarda el hash de 10 códigos de recuperación, revoca todas las sesiones y emite una nueva con `mfa_verified = true`. Máximo 5 intentos cada 15 minutos, contados antes de validar (429). Si el secreto pendiente no se puede descifrar, por ejemplo porque se rotó la clave, responde 401 `MFA_ENROLLMENT_EXPIRED` y lo registra con `logger.warning`. |
 | Códigos de recuperación | 10 códigos `XXXX-XXXX-XXXX-XXXX` (base32, 80 bits). Se muestran una sola vez; en `mfa_recovery_codes.code_hash` queda su SHA-256. Cada uno se borra al usarse. Al comparar se ignoran guiones, espacios y mayúsculas. |
-| Login | Con MFA activo exige `second_factor` (TOTP o código de recuperación). Sin él: 401 `MFA_REQUIRED`. Inválido: 401 `INVALID_SECOND_FACTOR`. Máximo 5 fallos (clave o segundo factor) por correo cada 15 minutos; después, 429 con `Retry-After`, aunque la clave sea correcta. Un login exitoso limpia el contador. |
+| Login | Con MFA activo exige `second_factor` (TOTP o código de recuperación). Sin él: 401 `MFA_REQUIRED` (el intento se devuelve). Inválido: 401 `INVALID_SECOND_FACTOR`. Máximo 5 intentos no exitosos por correo cada 15 minutos, contados antes de validar; después, 429 con `Retry-After`, aunque la clave sea correcta. Un login exitoso limpia el contador. |
 
 ### Decisión: cifrado de `public.user_mfa.encrypted_secret`
 
@@ -120,7 +123,7 @@ Pendientes declarados, que no son parte de la Base P0:
 | Elemento | Valor |
 |---|---|
 | Algoritmo | AES-256-GCM (`cryptography.hazmat.primitives.ciphers.aead.AESGCM`), cifrado autenticado. |
-| Clave | `MFA_ENCRYPTION_KEY`: base64url de 32 bytes, distinta por ambiente y **nunca** en el repositorio. Sin ella, `/auth/mfa/*` y el TOTP del login responden 503; los códigos de recuperación siguen funcionando. Una clave mal formada impide arrancar la API. |
+| Clave | `MFA_ENCRYPTION_KEY`: base64url de 32 bytes, distinta por ambiente y **nunca** en el repositorio. Sin ella, `/auth/mfa/*` y el TOTP del login responden 503; los códigos de recuperación siguen funcionando. Una clave mal formada impide arrancar la API. La validación es estricta y vive en una sola función, `core.config.decode_mfa_encryption_key`: solo admite el alfabeto base64url con `=` opcional al final y rechaza cualquier otro carácter. |
 | Nonce | 12 bytes aleatorios en cada cifrado. |
 | Dato asociado (AAD) | `aquabloom-sur:user_mfa:<user_id>`: un secreto copiado a la fila de otro usuario no se descifra. |
 | Formato guardado | `v1:<nonce base64url>:<cifrado+tag base64url>`. El prefijo permite rotar clave o esquema más adelante (`v2`). |
