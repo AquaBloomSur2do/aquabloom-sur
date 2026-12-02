@@ -22,21 +22,11 @@ CMD ["pnpm", "dev", "--host"]
 
 FROM deps AS build
 # URL pública de la API, incluyendo /api/v1 (p. ej. https://api-dominio.inf.uct.cl/api/v1).
+# Es la única variable del build: la web usa la auth propia de la API (/auth/*).
 ARG VITE_API_URL
-# Legado: el frontend actual de `main` todavía inicializa Supabase Auth. Se dejan
-# de usar cuando se fusione el frontend con auth propia.
-ARG VITE_SUPABASE_URL=""
-ARG VITE_SUPABASE_ANON_KEY=""
-ENV VITE_API_URL=${VITE_API_URL} \
-    VITE_SUPABASE_URL=${VITE_SUPABASE_URL} \
-    VITE_SUPABASE_ANON_KEY=${VITE_SUPABASE_ANON_KEY}
+ENV VITE_API_URL=${VITE_API_URL}
 COPY . .
 RUN test -n "$VITE_API_URL" || (echo "ERROR: falta el build-arg VITE_API_URL" >&2; exit 1)
-# Mientras exista el cliente Supabase legado, sin sus variables el bundle queda
-# reducido a un `throw` (Vite reemplaza la condición por una constante): fallar aquí.
-RUN if [ -f src/lib/supabase.ts ] && { [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; }; then \
-      echo "ERROR: el frontend actual aún requiere VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY" >&2; exit 1; \
-    fi
 RUN pnpm run build
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS production

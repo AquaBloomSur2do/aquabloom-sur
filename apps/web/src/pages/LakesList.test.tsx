@@ -15,7 +15,6 @@ vi.mock('../contexts/useAuth', () => ({
   useAuth: () => ({
     user: {
       app_metadata: { role: 'administrador' },
-      user_metadata: { role: 'administrador' },
     },
   }),
 }));

@@ -125,6 +125,21 @@
         "title": "CandidateVariableMetadata",
         "type": "object"
       },
+      "ConfirmationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ConfirmationInput",
+        "type": "object"
+      },
       "CoordinatesUpdate": {
         "properties": {
           "latitude": {
@@ -740,6 +755,214 @@
           "detail"
         ],
         "title": "DependencyHealth",
+        "type": "object"
+      },
+      "EstimateListOutput": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EstimatePointOutput"
+            },
+            "maxItems": 2500,
+            "title": "Items",
+            "type": "array"
+          },
+          "measurements": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 2000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurements"
+          },
+          "model_status": {
+            "const": "experimental",
+            "title": "Model Status",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "historical_dataset_points",
+              "historical_and_satellite_points"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "model_status",
+          "scope"
+        ],
+        "title": "EstimateListOutput",
+        "type": "object"
+      },
+      "EstimatePointOutput": {
+        "additionalProperties": true,
+        "properties": {
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lake_id": {
+            "format": "uuid",
+            "title": "Lake Id",
+            "type": "string"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "point_id": {
+            "title": "Point Id",
+            "type": "string"
+          },
+          "processing_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing Version"
+          },
+          "scene_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "const": "satellite_acquisition",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          },
+          "variable": {
+            "title": "Variable",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "lake_id",
+          "point_id",
+          "value",
+          "unit",
+          "variable",
+          "observed_at",
+          "status",
+          "warnings"
+        ],
+        "title": "EstimatePointOutput",
         "type": "object"
       },
       "EstimationConfig": {
@@ -1423,6 +1646,39 @@
           "updated_at"
         ],
         "title": "LakeDetail",
+        "type": "object"
+      },
+      "LakeSceneCreate": {
+        "properties": {
+          "acquisition_date": {
+            "format": "date",
+            "title": "Acquisition Date",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "provider": {
+            "default": "Sentinel-2",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "scene_identifier": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Scene Identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_identifier",
+          "acquisition_date"
+        ],
+        "title": "LakeSceneCreate",
         "type": "object"
       },
       "LakeSummary": {
@@ -2556,6 +2812,75 @@
         "title": "MembershipResponse",
         "type": "object"
       },
+      "MfaEnrollmentResponse": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "provisioning_uri": {
+            "title": "Provisioning Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provisioning_uri",
+          "expires_in",
+          "enabled"
+        ],
+        "title": "MfaEnrollmentResponse",
+        "type": "object"
+      },
+      "MfaSessionResponse": {
+        "description": "Sesión nueva (`mfa_verified`) más los 10 códigos de recuperación en claro.\n\nLos códigos se muestran una sola vez: en la BD solo queda su hash.",
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "mfa_required": {
+            "title": "Mfa Required",
+            "type": "boolean"
+          },
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          },
+          "refresh_token": {
+            "title": "Refresh Token",
+            "type": "string"
+          },
+          "token_type": {
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/SessionUser"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in",
+          "refresh_token",
+          "mfa_required",
+          "user",
+          "recovery_codes"
+        ],
+        "title": "MfaSessionResponse",
+        "type": "object"
+      },
       "ModelArtifactAccess": {
         "properties": {
           "checksum": {
@@ -3388,6 +3713,15 @@
         "title": "ProvenanceSource",
         "type": "object"
       },
+      "QualityEnum": {
+        "enum": [
+          "OPTIMA",
+          "ACEPTABLE",
+          "RECHAZADA"
+        ],
+        "title": "QualityEnum",
+        "type": "string"
+      },
       "RefreshInput": {
         "additionalProperties": false,
         "properties": {
@@ -4181,6 +4515,114 @@
         "title": "SessionUser",
         "type": "object"
       },
+      "SpectralObservationCreate": {
+        "properties": {
+          "bands": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Bands",
+            "type": "object"
+          },
+          "index_value": {
+            "title": "Index Value",
+            "type": "number"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/QualityEnum"
+          },
+          "sample_id": {
+            "format": "uuid",
+            "title": "Sample Id",
+            "type": "string"
+          },
+          "scene_id": {
+            "format": "uuid",
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "spectral_index": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Spectral Index",
+            "type": "string"
+          },
+          "unit": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_id",
+          "sample_id",
+          "bands",
+          "spectral_index",
+          "index_value",
+          "unit",
+          "quality"
+        ],
+        "title": "SpectralObservationCreate",
+        "type": "object"
+      },
+      "SpectralObservationResponse": {
+        "properties": {
+          "bands": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Bands",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "index_value": {
+            "title": "Index Value",
+            "type": "number"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/QualityEnum"
+          },
+          "sample_id": {
+            "format": "uuid",
+            "title": "Sample Id",
+            "type": "string"
+          },
+          "scene_id": {
+            "format": "uuid",
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "spectral_index": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Spectral Index",
+            "type": "string"
+          },
+          "unit": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_id",
+          "sample_id",
+          "bands",
+          "spectral_index",
+          "index_value",
+          "unit",
+          "quality",
+          "id"
+        ],
+        "title": "SpectralObservationResponse",
+        "type": "object"
+      },
       "StationCreate": {
         "properties": {
           "code": {
@@ -4221,6 +4663,10 @@
           "status": {
             "anyOf": [
               {
+                "enum": [
+                  "active",
+                  "inactive"
+                ],
                 "type": "string"
               },
               {
@@ -4238,6 +4684,26 @@
           "longitude"
         ],
         "title": "StationCreate",
+        "type": "object"
+      },
+      "StationCreated": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "const": "Estación creada exitosamente.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "message"
+        ],
+        "title": "StationCreated",
         "type": "object"
       },
       "StationOut": {
@@ -4318,6 +4784,8 @@
           "code": {
             "anyOf": [
               {
+                "maxLength": 100,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -4400,8 +4868,10 @@
           "status": {
             "anyOf": [
               {
-                "maxLength": 50,
-                "minLength": 1,
+                "enum": [
+                  "active",
+                  "inactive"
+                ],
                 "type": "string"
               },
               {
@@ -4840,7 +5310,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "6f784a3",
+      "commit": "65d45f7",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -7413,6 +7883,94 @@
         ]
       }
     },
+    "/api/v1/lakes/{lake_id}/estimates": {
+      "get": {
+        "operationId": "list_lake_estimates_api_v1_lakes__lake_id__estimates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lake_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lake Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Incluir estimaciones de adquisición satelital",
+            "in": "query",
+            "name": "include_satellite",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Incluir estimaciones de adquisición satelital",
+              "title": "Include Satellite",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstimateListOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
+                }
+              }
+            },
+            "description": "No autenticado"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Lake Estimates",
+        "tags": [
+          "Estimates"
+        ]
+      }
+    },
     "/api/v1/lakes/{lake_id}/scenes": {
       "get": {
         "operationId": "list_lake_scenes_api_v1_lakes__lake_id__scenes_get",
@@ -7502,6 +8060,111 @@
           }
         },
         "summary": "List Lake Scenes",
+        "tags": [
+          "Catalog"
+        ]
+      },
+      "post": {
+        "operationId": "create_lake_scene_api_v1_lakes__lake_id__scenes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lake_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lake Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LakeSceneCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
+                }
+              }
+            },
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "409": {
+            "description": "Escena duplicada en el lago"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Lake Scene",
         "tags": [
           "Catalog"
         ]
@@ -7633,7 +8296,6 @@
         ]
       },
       "post": {
-        "description": "Crea una nueva estación asociada a un lago utilizando el cliente oficial de Supabase.",
         "operationId": "create_station_api_v1_lakes__lake_id__stations_post",
         "parameters": [
           {
@@ -7661,20 +8323,83 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StationCreated"
+                }
               }
             },
             "description": "Successful Response"
           },
-          "422": {
+          "401": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "CONFLICT",
+                  "details": {
+                    "code": "EST-01"
+                  },
+                  "message": "El registro ya existe",
+                  "request_id": "req-126jkl"
+                }
+              }
+            },
+            "description": "Conflicto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
           }
         },
         "security": [
@@ -8986,6 +9711,278 @@
         ]
       }
     },
+    "/api/v1/observations": {
+      "get": {
+        "operationId": "list_observations_api_v1_observations_get",
+        "parameters": [
+          {
+            "description": "ID de la escena",
+            "in": "query",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "description": "ID de la escena",
+              "format": "uuid",
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ID de la muestra",
+            "in": "query",
+            "name": "sample_id",
+            "required": true,
+            "schema": {
+              "description": "ID de la muestra",
+              "format": "uuid",
+              "title": "Sample Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opcional. Si se envía, debe ser la organización del lago.",
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opcional. Si se envía, debe ser la organización del lago.",
+              "title": "X-Organization-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpectralObservationResponse"
+                  },
+                  "title": "Response List Observations Api V1 Observations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
+                }
+              }
+            },
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "CONFLICT",
+                  "details": {
+                    "code": "EST-01"
+                  },
+                  "message": "El registro ya existe",
+                  "request_id": "req-126jkl"
+                }
+              }
+            },
+            "description": "Conflicto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Observations",
+        "tags": [
+          "Observations"
+        ]
+      },
+      "post": {
+        "operationId": "create_observation_api_v1_observations_post",
+        "parameters": [
+          {
+            "description": "Opcional. Si se envía, debe ser la organización del lago.",
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opcional. Si se envía, debe ser la organización del lago.",
+              "title": "X-Organization-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpectralObservationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpectralObservationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
+                }
+              }
+            },
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "CONFLICT",
+                  "details": {
+                    "code": "EST-01"
+                  },
+                  "message": "El registro ya existe",
+                  "request_id": "req-126jkl"
+                }
+              }
+            },
+            "description": "Conflicto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Observation",
+        "tags": [
+          "Observations"
+        ]
+      }
+    },
     "/api/v1/organizations": {
       "post": {
         "operationId": "create_org_api_v1_organizations_post",
@@ -9594,10 +10591,137 @@
         ]
       }
     },
+    "/api/v1/scenes": {
+      "get": {
+        "operationId": "list_scenes_api_v1_scenes_get",
+        "parameters": [
+          {
+            "description": "ID del lago",
+            "in": "query",
+            "name": "lake_id",
+            "required": true,
+            "schema": {
+              "description": "ID del lago",
+              "format": "uuid",
+              "title": "Lake Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Fecha inicial",
+            "in": "query",
+            "name": "start_date",
+            "required": true,
+            "schema": {
+              "description": "Fecha inicial",
+              "format": "date",
+              "title": "Start Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Fecha final",
+            "in": "query",
+            "name": "end_date",
+            "required": true,
+            "schema": {
+              "description": "Fecha final",
+              "format": "date",
+              "title": "End Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedScenes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Rango de fechas invertido"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
+                }
+              }
+            },
+            "description": "No autenticado"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Scenes",
+        "tags": [
+          "Scenes"
+        ]
+      }
+    },
     "/api/v1/stations/{station_id}": {
       "patch": {
-        "description": "Actualiza parcialmente una estación. Protege el código y la relación con el lago.",
-        "operationId": "update_station_api_v1_stations__station_id__patch",
+        "operationId": "patch_station_api_v1_stations__station_id__patch",
         "parameters": [
           {
             "in": "path",
@@ -9624,7 +10748,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StationOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -9706,7 +10832,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Update Station",
+        "summary": "Patch Station",
         "tags": [
           "Catalog"
         ]
@@ -9824,6 +10950,78 @@
           }
         ],
         "summary": "Read Current User",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/mfa/confirm": {
+      "post": {
+        "operationId": "confirm_auth_mfa_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/auth/mfa/enroll": {
+      "post": {
+        "operationId": "enroll_auth_mfa_enroll_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaEnrollmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Enroll",
         "tags": [
           "Auth"
         ]

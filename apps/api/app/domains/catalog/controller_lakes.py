@@ -1,8 +1,8 @@
-"""Endpoints `GET /api/v1/lakes`, `GET /api/v1/lakes/{lake_id}` y `POST /api/v1/lakes`.
+"""Endpoints de `/api/v1/lakes`: `GET` (listado y detalle), `POST`, `PATCH` y `DELETE`.
 
 Contrato: `ENDPOINTS_API.md` (Lagos, estaciones y escenas). Los permisos se leen
 SIEMPRE desde PostgreSQL (`get_current_user` / `get_current_principal`), nunca desde
-los claims del token. `PATCH` y `DELETE` siguen en `controller_catalog.py` (Tanda 2).
+los claims del token.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ from apps.api.app.core.auth import (
     get_current_user,
     optional_verify_supabase_jwt,
     require_catalog_create_permission,
+    require_catalog_disable_permission,
+    require_catalog_update_permission,
 )
 from apps.api.app.core.permissions import CATALOG_ACTIONS, has_permission
 from apps.api.app.core.responses import COMMON_ERRORS
@@ -24,10 +26,21 @@ from apps.api.app.domains.catalog import service_lakes
 from apps.api.app.domains.catalog.schemas_lakes import (
     LakeCreate,
     LakeDetail,
+    LakeUpdate,
     PaginatedLakes,
 )
 
 router = APIRouter(prefix="/api/v1/lakes", tags=["Catalog"])
+
+LAKE_NAME_CONFLICT_DETAIL = "Ya existe un lago con ese nombre."
+FORBIDDEN_STATUS_CHANGE_DETAIL = "No tienes permisos para cambiar el estado de un lago."
+
+
+def _lake_not_found(lake_id: UUID) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"El lago con id {lake_id} no existe.",
+    )
 
 
 def get_optional_principal(
@@ -112,5 +125,53 @@ def create_lake(
     except service_lakes.LakeNameConflictError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Ya existe un lago con ese nombre.",
+            detail=LAKE_NAME_CONFLICT_DETAIL,
         ) from None
+
+
+@router.patch("/{lake_id}", response_model=LakeDetail, responses={**COMMON_ERRORS})
+def update_lake(
+    lake_id: UUID,
+    lake_update: LakeUpdate,
+    _payload: dict = Depends(require_catalog_update_permission),  # noqa: B008
+) -> dict[str, Any]:
+    # Edición parcial (`catalog:update`) de un lago activo o inactivo, con auditoría.
+    # Cambiar `status` exige además `catalog:disable`. Sin docstring para no cambiar
+    # la descripción publicada en el OpenAPI candidato.
+    try:
+        return service_lakes.update_lake(
+            lake_id,
+            lake_update,
+            actor_id=_payload["user_id"],
+            can_change_status=has_permission(_payload, CATALOG_ACTIONS["DISABLE"]),
+        )
+    except service_lakes.LakeNotFoundError:
+        raise _lake_not_found(lake_id) from None
+    except service_lakes.InvalidLakeGeometryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    except service_lakes.LakeStatusChangeForbiddenError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=FORBIDDEN_STATUS_CHANGE_DETAIL,
+        ) from None
+    except service_lakes.LakeNameConflictError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=LAKE_NAME_CONFLICT_DETAIL,
+        ) from None
+
+
+@router.delete("/{lake_id}", response_model=LakeDetail, responses={**COMMON_ERRORS})
+def delete_lake(
+    lake_id: UUID,
+    current_user: dict = Depends(require_catalog_disable_permission),  # noqa: B008
+) -> dict[str, Any]:
+    # Borrado lógico (`catalog:disable`): status 'inactive', idempotente y auditado.
+    # Sin docstring para no cambiar la descripción publicada en el OpenAPI candidato.
+    try:
+        return service_lakes.disable_lake(lake_id, actor_id=current_user["user_id"])
+    except service_lakes.LakeNotFoundError:
+        raise _lake_not_found(lake_id) from None

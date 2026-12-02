@@ -9,23 +9,18 @@ const API_URL = 'http://gateway.test/api/v1';
 const ACCESS_TOKEN = 'token-s3-40';
 const CORRELATION_ID = 'corr-s3-40-lakes';
 
-vi.mock('../lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn().mockResolvedValue({
-        data: { session: { access_token: 'token-s3-40' } },
-      }),
-      signOut: vi.fn(),
-    },
-  },
+vi.mock('../services/authSession', () => ({
+  getAccessToken: () => 'token-s3-40',
+  refreshSession: vi.fn().mockResolvedValue(null),
+  setSession: vi.fn(),
+  AUTH_BASE_URL: 'http://localhost:8000',
 }));
 
 vi.mock('../contexts/useAuth', () => ({
   useAuth: () => ({
     user: {
       id: '11111111-1111-4111-8111-111111111111',
-      app_metadata: {},
-      user_metadata: { role: 'administrador' },
+      app_metadata: { role: 'administrador' },
     },
     token: 'token-s3-40',
     isLoading: false,

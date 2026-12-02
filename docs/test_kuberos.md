@@ -7,7 +7,7 @@
 | Base | `origin/main` = `6f784a3` (*Merge pull request #352 from AquaBloomSur2do/feat/api-pg-core-base*), integrada por fast-forward con `git merge origin/main --no-edit` |
 | Cambios evaluados | `apps/api/Dockerfile`, `apps/web/Dockerfile`, `apps/web/nginx.conf`, `.dockerignore`, `apps/web/.dockerignore`, `compose.yaml` (`target: dev` en `web`), `.github/workflows/deploy-api-kubero.yml`, `.github/workflows/deploy-web-kubero.yml` |
 | Entorno | Local con Docker, contra **PostgreSQL 17.12** real (`postgres:17.12`, contenedor `aquabloom-pg-real-dev`, `127.0.0.1:5433`) |
-| Estado general | ✅ **Todas las verificaciones locales en PASS.** El despliegue en `kubero.inf.uct.cl` **todavía no se ejecutó**: ver la sección 6. |
+| Estado general | ✅ **Todas las verificaciones locales en PASS**, primero sobre `6f784a3` (secciones 1 a 5) y de nuevo sobre `main` = `b3a17bd` con #363 y #351 (sección 7). En `kubero.inf.uct.cl` la app `api` ya corre la imagen de esta rama (`6f784a3`); la configuración y la evidencia en vivo están en la sección 6. |
 
 > **Alcance honesto:**
 > - Todo lo de este documento se ejecutó localmente, simulando el hardening por defecto de Kubero: raíz de solo lectura, `/tmp` escribible, sin root, sin capabilities y `no-new-privileges`.
@@ -31,7 +31,7 @@
 | 11 | Caída de PostgreSQL | `docker stop aquabloom-pg-real-dev` + `curl` | 503 `degraded` | PASS |
 | 12 | Recuperación sin reiniciar la API | `docker start aquabloom-pg-real-dev` + `curl` | 200 `ok`, `RestartCount=0` | PASS |
 | 13 | Apagado limpio de la API | `docker stop` | `Application shutdown complete.`, `ExitCode=0` | PASS |
-| 14 | Protección del build web sin `VITE_SUPABASE_*` | `docker build --target production` sin esas variables | falla a propósito (exit 1) | PASS |
+| 14 | Protección del build web sin `VITE_SUPABASE_*` | `docker build --target production` sin esas variables | falla a propósito (exit 1). **Reemplazada en la sección 7**: con #351 en `main` el build web solo exige `VITE_API_URL`. | PASS |
 | 15 | Build de la imagen web | `docker build --target production …` | 77,3 MB · `User=101` · `8080/tcp` · nginx 1.27.5 | PASS |
 | 16 | Rutas SPA y health de la web | `curl -I /`, `/login`, `/lakes`, `/dashboard`, `/healthz` | 200 en las 5 | PASS |
 | 17 | Caché de assets y 404 | `curl -I /assets/*.js` y `/assets/no-existe.js` | 200 `public, max-age=31536000, immutable` · 404 | PASS |
@@ -165,6 +165,8 @@ Los dos avisos `Router opcional deshabilitado` son **esperados**: las rutas de `
 
 ### 4.1 Build e inspección
 
+> **Actualización (sección 7):** #351 ya está en `main` y eliminó `apps/web/src/lib/supabase.ts`. El Dockerfile y el workflow web ya no reciben `VITE_SUPABASE_*`; lo que sigue documenta la corrida anterior sobre `6f784a3`.
+
 Al momento de esta corrida, `main` **aún contiene** `apps/web/src/lib/supabase.ts`: el frontend con auth propia no está fusionado. Ese archivo lanza un error si faltan `VITE_SUPABASE_*`. Con esas variables vacías, Vite reemplaza la condición por una constante y el bundle queda reducido a un `throw`. Por eso el Dockerfile corta el build en ese caso, y para esta prueba se usaron **valores sintéticos**, no credenciales reales: `https://sintetico.supabase.invalid` y `sintetico-no-real`.
 
 ```
@@ -230,7 +232,8 @@ actionlint: 0 problemas en 4 workflows
 - **Disparo:** solo `push` a `main` (con filtro de `paths`) o `workflow_dispatch`. Cada job además exige `github.ref == 'refs/heads/main'`, así que **no corre en PR ni en ramas de trabajo**.
 - **Publicación:** `ghcr.io/<owner-en-minúsculas>/aquabloom-sur-{api,web}` con etiquetas `latest` y `sha-<commit>`.
 - **Redeploy:** `GET https://kubero.inf.uct.cl/api/apps/<KUBERO_PIPELINE>/production/<app>/restart` con `Authorization: Bearer ${{ secrets.KUBERO_TOKEN }}`. Un código distinto de 200 hace fallar el job.
-- **Verificación posterior de la API:** opcional, con la variable `KUBERO_API_PUBLIC_URL`. Espera hasta que `/api/v1/version` devuelva el commit nuevo.
+- **Verificación posterior de la API:** con la variable `KUBERO_API_PUBLIC_URL` (obligatoria desde la sección 7). Espera hasta que `/api/v1/version` devuelva el commit nuevo y exige `/api/v1/health` = 200 con `status` y `database.status` en `ok`.
+- **Configuración faltante:** si falta `KUBERO_TOKEN`, `KUBERO_PIPELINE` o la variable de la app, el job **falla** con un `::error::` que nombra exactamente lo que falta (antes solo avisaba).
 - `ci.yml` y `satellite-ci.yml` no se modificaron: son idénticos a `origin/main`.
 
 ### 5.2 Lint, pruebas y contrato
@@ -259,32 +262,99 @@ OK: Contrato candidato 'contracts/openapi/gateway-candidate.json' (commit=a3fb51
 
 Las suites de satellite y scientific se ejecutan por separado: comparten el nombre de paquete `tests` y fallan al recolectarlas juntas, algo que ya ocurría en `main`.
 
-## 6. Verificación en vivo en kubero.inf.uct.cl (post-merge a main)
+## 6. Configuración y verificación en vivo en kubero.inf.uct.cl
 
-**Pendiente.** Completar después de fusionar este PR a `main` y pegar la evidencia real debajo de cada punto. Los nombres son sugerencias: usar los que se creen de verdad y **no** tocar los pipelines existentes `facu` ni `web`.
+### 6.1 Evidencia ya obtenida en Kubero (imagen de esta rama, antes del merge)
 
-### GitHub (`AquaBloomSur2do/aquabloom-sur`)
-- [ ] La organización permite paquetes públicos y Actions puede escribir paquetes.
-- [ ] Secret `KUBERO_TOKEN`: token personal de Kubero (Perfil → Tokens de API), cuyo dueño pertenece al equipo del pipeline.
-- [ ] Variables: `KUBERO_PIPELINE`, `KUBERO_API_APP`, `KUBERO_WEB_APP`, `VITE_API_URL` (con `/api/v1`) y, opcionalmente, `KUBERO_API_PUBLIC_URL`.
-- [ ] Mientras `main` tenga `apps/web/src/lib/supabase.ts`: Variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` (valores públicos del proyecto).
-- [ ] Ejecución manual de **Deploy API to Kubero** y **Deploy Web to Kubero** en `main`: build en verde.
-- [ ] Paquetes `aquabloom-sur-api` y `aquabloom-sur-web` en ghcr.io marcados como **Public**.
+Pipeline `aquabloom-sur`, app `api`, dominio `https://api-aquabloom-sur.inf.uct.cl`. Sin contraseñas ni tokens.
 
-### Kubero
-- [ ] Pipeline propio creado (Dominio `inf.uct.cl`, fase Production, equipo del grupo).
-- [ ] App `api`:
-  - puerto `8000`, imagen `ghcr.io/aquabloomsur2do/aquabloom-sur-api:latest`, SSL;
-  - health check `/health/live` (90 / 3 / 10).
-- [ ] Variables de la app `api`: `ENVIRONMENT=production`, `DATABASE_URL`, `JWT_SECRET` (nuevo, de 32 caracteres o más), `ALLOW_REGISTRATION=false` y `CORS_ORIGINS`. Ninguna variable `SUPABASE_*`.
-- [ ] Addon PostgreSQL 17 en `api` (host `api-postgres`, `sslmode=disable`) y esquema creado según la decisión del equipo.
-- [ ] App `web`: puerto `8080`, imagen `ghcr.io/aquabloomsur2do/aquabloom-sur-web:latest`, SSL, health check `/healthz`.
-- [ ] El paso "Reiniciar la app en Kubero" de ambos workflows muestra `API: 200` y `Web: 200`.
+```
+# Consola del pod `api` (Acciones → Abrir consola), reportado por el equipo:
+$ python -m apps.api.app.core.database
+Precondiciones de esquema: ok
 
-### Evidencia a pegar
-- [ ] `python -m apps.api.app.core.database` desde **Acciones → Abrir consola** del pod `api` → `Precondiciones de esquema: ok`
-- [ ] `curl -i https://<dominio-api>/health/live` → 200
-- [ ] `curl -i https://<dominio-api>/api/v1/health` → 200 con `"engine":"postgresql"` y `revision` = commit de `main`
-- [ ] `curl -i https://<dominio-api>/api/v1/version` → `commit` = commit de `main`
-- [ ] `curl -I https://<dominio-web>/` y `https://<dominio-web>/login` → 200
-- [ ] Registros de Kubero (pestaña Run) de `api` con `Application startup complete.`
+# curl HTTPS desde fuera del clúster, 2026-12-01:
+$ curl -s https://api-aquabloom-sur.inf.uct.cl/                 -> 200 {"message":"API inicializada en ambiente: production"}
+$ curl -s https://api-aquabloom-sur.inf.uct.cl/health/live      -> 200 {"status":"ok","service":"AquaBloom Sur"}
+$ curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/health    -> 200 {"service":"AquaBloom Sur","version":"v1","revision":"6f784a3","status":"ok","database":{"status":"ok","engine":"postgresql"}}
+$ curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/version   -> 200 {"service":"AquaBloom Sur","version":"v1","commit":"6f784a3"}
+$ curl -s https://api-aquabloom-sur.inf.uct.cl/auth/me          -> 401 {"error":"HTTP Error","message":"Not authenticated",…}
+$ curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/stations  -> 404 {"error":"Not Found","message":"Not Found",…}
+```
+
+- La imagen corre en `production`, sin Supabase y conectada a PostgreSQL (`api-postgres`).
+- Esa imagen es `6f784a3`, **anterior** a #362, #363 y #351. Por eso `GET /api/v1/lakes` responde 500 y `/api/v1/scenes` y `/api/v1/observations` responden 503: el catálogo y las observaciones sobre PostgreSQL llegan con el redespliegue desde `main`.
+- El esquema de `api-postgres` **no necesita cambios**: `git diff 6f784a3..origin/main -- apps/api/tests/schema_pg_real.sql` está vacío, y la sección 7 confirma `Precondiciones de esquema: ok` con el código de `main`.
+
+### 6.2 Variables de la app `api` en Kubero
+
+| Variable | Valor | Notas |
+|---|---|---|
+| `ENVIRONMENT` | `production` | Activa el arranque estricto: sin `DATABASE_URL` válida la API no arranca. |
+| `DATABASE_URL` | `postgresql://<usuario>:<clave>@api-postgres:5432/<base>?sslmode=disable` | **Sin espacios al inicio ni al final** al pegarla en Kubero; un espacio inicial rompe la conexión. |
+| `JWT_SECRET` | aleatorio, 32 caracteres o más | Propio de producción. Cambiarlo invalida todas las sesiones. |
+| `MFA_ENCRYPTION_KEY` | base64url de 32 bytes | **Nueva desde #361.** Opcional: sin ella, `/auth/mfa/*` y el login de cuentas con MFA responden 503. Con un valor **mal formado la API no arranca**. Generar con `python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"`. No cambiarla después de enrolar cuentas. |
+| `ALLOW_REGISTRATION` | `false` | Registro público cerrado. |
+| `CORS_ORIGINS` | `https://<dominio-web>` | Separados por coma si hay más de uno. |
+
+- **No definir** `APP_REVISION` ni `GIT_SHA` en Kubero: la imagen ya los trae con el commit del build, y un valor fijo en Kubero haría que `/api/v1/version` mostrara siempre el mismo commit (el workflow fallaría al verificar).
+- **No definir** ninguna variable `SUPABASE_*`.
+
+### 6.3 GitHub Actions (`AquaBloomSur2do/aquabloom-sur`)
+
+| Tipo | Nombre | Valor |
+|---|---|---|
+| Secret | `KUBERO_TOKEN` | Token personal de Kubero (Perfil → Tokens de API) de alguien del equipo del pipeline. |
+| Variable | `KUBERO_PIPELINE` | `aquabloom-sur` |
+| Variable | `KUBERO_API_APP` | `api` |
+| Variable | `KUBERO_WEB_APP` | nombre de la app web en Kubero |
+| Variable | `KUBERO_API_PUBLIC_URL` | `https://api-aquabloom-sur.inf.uct.cl` (obligatoria: verifica commit y salud) |
+| Variable | `VITE_API_URL` | `https://api-aquabloom-sur.inf.uct.cl/api/v1` |
+| Variable | `KUBERO_WEB_PUBLIC_URL` | `https://<dominio-web>` (opcional: verifica `/healthz`) |
+
+- Borrar las variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` si existen: ya no se usan.
+- **ghcr.io:** los jobs piden `packages: write`. Después del primer push, en cada paquete (`aquabloom-sur-api`, `aquabloom-sur-web`) → *Package settings* → *Manage Actions access* → agregar el repositorio con rol **Write**, y marcarlo **Public** (o configurar credenciales de pull en Kubero).
+
+### 6.4 Checklist post-merge
+- [ ] Apps de Kubero apuntando a la **imagen** `ghcr.io/aquabloomsur2do/aquabloom-sur-{api,web}:latest` con *pull* en cada reinicio (no a un build desde la rama).
+- [ ] Ejecución de **Deploy API to Kubero** y **Deploy Web to Kubero** en `main`, ambas en verde (`API: 200`, `Web: 200`).
+- [ ] `curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/version` → `commit` = commit de `main`.
+- [ ] `curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/lakes` → 200.
+- [ ] `python -m apps.api.app.core.database` en la consola del pod → `Precondiciones de esquema: ok`.
+- [ ] `curl -I https://<dominio-web>/` y `/login` → 200.
+
+## 7. Re-verificación tras integrar `main` (`b3a17bd`: #362, #363 y #351)
+
+Merge de `origin/main` en la rama sin conflictos. Cambios de esta corrida:
+- `apps/web/Dockerfile` y `deploy-web-kubero.yml`: sin `VITE_SUPABASE_*`; `VITE_API_URL` es la única variable del build.
+- Ambos workflows fallan con `::error::` si falta un secret o una variable; el de la API exige `KUBERO_API_PUBLIC_URL` y valida `/api/v1/health`; el de la web verifica `/healthz` si existe `KUBERO_WEB_PUBLIC_URL`.
+
+```
+$ docker build -f apps/api/Dockerfile --build-arg GIT_SHA=b3a17bd -t aquabloom-sur-api:kubero-local .
+User=10001:10001 Ports={"8000/tcp":{}}
+
+$ docker build -f apps/web/Dockerfile --target production --build-arg VITE_API_URL=https://api-aquabloom-sur.inf.uct.cl/api/v1 -t aquabloom-sur-web:kubero-local apps/web
+User=101 Ports={"8080/tcp":{}} · VITE_API_URL en bundle: 1 archivo · "supabase" en bundle: 0
+$ docker build -f apps/web/Dockerfile --target production apps/web      # sin VITE_API_URL
+exit=1 (falla a propósito)
+
+# API: ENVIRONMENT=production, --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges,
+# PostgreSQL 17.12 desechable con schema_pg_real.sql y MFA_ENCRYPTION_KEY definida.
+id: uid=10001(appuser) gid=10001(appgroup)
+python -m apps.api.app.core.database -> Precondiciones de esquema: ok
+/health/live 200 · /api/v1/health 200 (revision b3a17bd, database ok) · /api/v1/version 200 (commit b3a17bd)
+/api/v1/lakes 200 · /auth/me 401 · /api/v1/observations 401 · /api/v1/stations 404
+logs: "Application startup complete." (y los 2 avisos esperados de "Router opcional deshabilitado")
+
+# Web con el mismo hardening: / 200 · /login 200 · /lakes 200 · /healthz 200 · errores en nginx: 0
+
+# Flujo de la APK contra la imagen local con datos SINTÉTICOS:
+login 200 → GET /lakes (sin geom) → GET /lakes/{id} (Polygon cerrado [lon, lat]) → /stations (Point [lon, lat])
+→ /estimates (2 items) → POST /observations 201 → GET /observations (1)
+
+$ actionlint 1.7.12 (con shellcheck) sobre los 4 workflows -> 0 problemas
+$ ruff check apps/api/ scripts/verify_deployment_health_catalog.py -> All checks passed!
+$ REQUIRE_PG_INTEGRATION=1 pytest apps/api/tests/ -q   (PostgreSQL 17.12) -> 774 passed
+$ pytest apps/satellite/tests/ -q -> 35 passed
+$ python scripts/export_candidate_openapi.py --check contracts/openapi/gateway-candidate.json -> OK (rutas=71)
+```

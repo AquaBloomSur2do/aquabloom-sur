@@ -5,6 +5,7 @@ import { PublicLayout } from './layouts/PublicLayout';
 import { PrivateLayout } from './layouts/PrivateLayout';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
+import { Register } from './pages/Register';
 import { Dashboard } from './pages/Dashboard';
 import { LakesList } from './pages/LakesList';
 import { StationsList } from './pages/StationsList';
@@ -31,6 +32,7 @@ function App() {
           <Route element={<PublicLayout />}>
             <Route path="/" element={<Home />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
             <Route path="/401" element={<Error401 />} />
             <Route path="/403" element={<Error403 />} />
           </Route>

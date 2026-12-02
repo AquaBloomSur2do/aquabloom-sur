@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   user: null as
     | {
         email?: string;
-        user_metadata?: Record<string, unknown>;
+        app_metadata?: Record<string, unknown>;
       }
     | null,
 }));
@@ -63,13 +63,13 @@ describe('Profile', () => {
     expect(await screen.findAllByText('Instituto de Lagos')).toHaveLength(2);
     expect(screen.getByText('researcher@example.org')).toBeInTheDocument();
     expect(screen.getByText('investigador')).toBeInTheDocument();
-    expect(mocks.getProfile).toHaveBeenCalledWith('auth/me');
+    expect(mocks.getProfile).toHaveBeenCalledWith(expect.stringMatching(/\/auth\/me$/));
   });
 
   it('handles missing membership data and organization safely', async () => {
     mocks.user = {
       email: 'fallback@example.org',
-      user_metadata: { full_name: '  Ana Ríos  ', role: 'auditor' },
+      app_metadata: { role: 'auditor' },
     };
     mocks.getProfile.mockResolvedValueOnce({
       id: 'user-2',
@@ -79,7 +79,8 @@ describe('Profile', () => {
 
     render(<Profile />);
 
-    expect(await screen.findByRole('heading', { name: 'Ana Ríos' })).toBeInTheDocument();
+    // /auth/me no expone nombre: se muestra el usuario del correo de la sesión.
+    expect(await screen.findByRole('heading', { name: 'fallback' })).toBeInTheDocument();
     expect(screen.getByText('fallback@example.org')).toBeInTheDocument();
     expect(screen.getAllByText('Sin organización')).toHaveLength(2);
     expect(screen.getByText('auditor')).toBeInTheDocument();

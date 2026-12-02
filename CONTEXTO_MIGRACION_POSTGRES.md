@@ -23,7 +23,7 @@ Reglas obligatorias para todo PR y ticket de Linear que migre un dominio de `app
 | `public.users` | `id` uuid (default), `email` text UNIQUE, `password_hash`, `role`, `status`, `created_at` | `CHECK (email = lower(email))`: normalizar con `email.strip().lower()`. `role` ∈ `administrador`/`supervisor`/`investigador`/`auditor` (default `auditor`). `status` ∈ `active`/`inactive`. **No existen** `full_name`, `is_active` ni `last_login_at`. |
 | `public.profiles` | `id` (PK y FK a users, ON DELETE CASCADE), `name` NOT NULL, `status`, `email`, `created_at`, `updated_at` | **No hay trigger de alta**: el perfil se inserta en la misma transacción que el usuario (`create_user_with_profile`). `full_name` en la API = `profiles.name`. |
 | `public.auth_sessions` | `id` uuid **sin default**, `user_id`, `refresh_hash` UNIQUE, `expires_at`, `created_at`, `last_activity_at`, `mfa_verified` | `id = uuid4()` en Python. Se guarda solo el SHA-256 del refresh. **No existen** `revoked_at` ni `token_hash`: logout = `DELETE`. |
-| `public.user_mfa`, `public.mfa_recovery_codes`, `public.login_attempts` | `encrypted_secret`, `enabled`, `last_counter` · `code_hash` · `key`, `attempts`, `window_start` | MFA y rate limiting existentes. **No inventar algoritmos.** |
+| `public.user_mfa`, `public.mfa_recovery_codes`, `public.login_attempts` | `encrypted_secret`, `enabled`, `last_counter` · `code_hash` · `key`, `attempts`, `window_start` | MFA y rate limiting existentes. **No inventar algoritmos.** Cifrado y reglas: ver §4, "Decisión: cifrado de `public.user_mfa.encrypted_secret`". |
 | `public.organizations` | `id`, `name`, `identifier` (NOT NULL, UNIQUE), `status`, `description` | |
 | `public.memberships` | `id`, `user_id`, `organization_id`, `role`, `status` | UNIQUE (`user_id`, `organization_id`). **Siempre con esquema explícito**: existe además `dataset.memberships`, que es otra cosa. |
 | `public.lakes` | `id`, `name` UNIQUE, `region`, `description`, `geom` **jsonb**, `status`, `organization_id`, `is_active` | `geom` es un GeoJSON `Polygon` (CHECK). `is_active` es **GENERADA** desde `status`: nunca se escribe. |
@@ -80,7 +80,7 @@ with get_db_connection() as conn:          # varias escrituras = UNA transacció
 | `hash_password` / `verify_password` | `scrypt$N$r$p$salt$hash` propio, con salt aleatorio y `compare_digest`. |
 | `create_auth_session(user_id, mfa_verified=False, connection=conn)` | Devuelve `(sesión, refresh_en_claro)`. El refresh se entrega una vez y en la BD solo queda el hash. |
 | `rotate_refresh_session(refresh)` | `SELECT … FOR UPDATE` + `UPDATE refresh_hash, last_activity_at`. No extiende `expires_at` ni eleva `mfa_verified`. Con dos refresh concurrentes, solo uno gana. |
-| `revoke_auth_session(id, user_id)` / `revoke_all_user_sessions(user_id)` | Logout = `DELETE`. |
+| `revoke_auth_session(id, user_id)` / `revoke_all_user_sessions(user_id, connection=conn)` | Logout = `DELETE`. Con `connection`, la revocación ocurre en la transacción del llamador (p. ej. al confirmar MFA). |
 | `create_access_token(user_id, email, role, session_id)` | Incluir `sid` para que el logout invalide el access token. |
 | `get_current_user` | Lee `public.users` + `profiles`. Rechaza usuarios inexistentes o `inactive`, sesiones `sid` borradas o vencidas, y MFA habilitada sin verificar. **El rol sale de la BD, no del token.** |
 | `get_user_memberships` / `require_organization_role(...)` | Solo membresías efectivas: usuario, membresía y organización `active`. **El rol global no da acceso a otras organizaciones.** |
@@ -88,7 +88,62 @@ with get_db_connection() as conn:          # varias escrituras = UNA transacció
 Pendientes declarados, que no son parte de la Base P0:
 
 - **Hashes `scrypt-v1$…` del entorno desplegado:** `verify_password` los **rechaza** hasta incorporar sus parámetros exactos (N, r, p, dklen, codificación) con un vector sintético. **No inventar parámetros.**
-- **MFA TOTP completo, códigos de recuperación y `login_attempts`:** van con el dominio Identity (Mathias), usando las tablas existentes.
+- **MFA para el rol `administrador` en producción** (el contrato lo exige para el "acceso normal", con una "sesión de vinculación MFA"): no está implementado. Hoy el MFA es opcional para todos los roles.
+
+### Guardas reutilizables (`apps/api/app/core/security_guards.py`)
+
+| Guarda | Uso | Error |
+|---|---|---|
+| `require_recent_session(minutes=5)` | Sesión del token (`sid`) iniciada hace menos de 5 minutos. Para `POST`/`PUT`/`PATCH`/`DELETE` administrativos y el alta de MFA. | 401 `SESSION_REQUIRED` (token sin `sid`) o `SESSION_NOT_RECENT` |
+| `require_recent_mfa(minutes=5)` | Además, la sesión se verificó con segundo factor (`auth_sessions.mfa_verified`). Para las operaciones **MFA reciente** de biblioteca e informes. | 401 `MFA_REQUIRED` o `MFA_NOT_RECENT` |
+| `consume_attempt(key, max_attempts=…, window_seconds=…)` / `release_attempt(key)` / `clear_attempts(*keys)` | Límite por ventana fija sobre `public.login_attempts`. **Cuenta primero y decide después:** el upsert atómico suma el intento antes de validar y responde 429 si supera el máximo. | 429 + `Retry-After` (segundos) |
+
+- Se usan como dependencia: `user: dict = Depends(require_recent_mfa())`. Ya incluyen `get_current_user`.
+- **No hay bypass por ambiente:** en desarrollo y staging también se exigen. En producción coinciden con el contrato; en otros ambientes son igual de estrictos. Para las pruebas, `create_pg_session(user, mfa_verified=True)`.
+- **Contar antes de validar** (no "leer el contador y sumar si falla"): si se lee primero, N solicitudes simultáneas ven `attempts < máximo` y todas se validan. El upsert sobre la PK `key` serializa los incrementos, así que como máximo `max_attempts` solicitudes se validan por ventana, aunque lleguen a la vez (cubierto por pruebas con 10 solicitudes concurrentes).
+- El intento se cuenta en su propia transacción, así queda registrado aunque la operación se revierta. El éxito llama a `clear_attempts`. `release_attempt` devuelve un intento que no era una adivinanza: el login con la clave correcta al que le falta el segundo factor.
+- Las claves no guardan correos en claro: `login_rate_limit_key(email)` usa su SHA-256.
+- **Limitación conocida (bloqueo por terceros):** la clave del login es solo el correo. Con 5 intentos fallidos, cualquiera puede dejar al dueño de la cuenta 15 minutos sin entrar, incluso con la clave correcta. Se acepta para el piloto. Mejora futura: combinar el correo con la IP del cliente (detrás del proxy de Kubero hay que leer la IP confiable de `X-Forwarded-For`) o sumar un límite global por IP.
+
+### MFA TOTP y códigos de recuperación (`domains/identity/*_mfa.py`)
+
+| Regla | Detalle |
+|---|---|
+| TOTP | RFC 6238 con la biblioteca estándar (`hmac`, SHA-1, 6 dígitos, pasos de 30 s, ±1 paso de tolerancia). Secreto aleatorio de 160 bits en base32. |
+| Un código, un uso | Un paso TOTP solo sirve si es mayor que `user_mfa.last_counter`, que se actualiza en la misma transacción que crea la sesión. |
+| `POST /auth/mfa/enroll` | Sesión de menos de 5 minutos. Crea o reinicia la vinculación pendiente (`enabled = false`), que vence a los 600 s. Si el MFA ya está activo, 409. Máximo 5 solicitudes cada 15 minutos (429). |
+| `POST /auth/mfa/confirm` | `{code}` de seis dígitos ASCII. Código inválido o vinculación vencida: 401. Sin vinculación pendiente: 409. En **una** transacción: activa el MFA, guarda el hash de 10 códigos de recuperación, revoca todas las sesiones y emite una nueva con `mfa_verified = true`. Máximo 5 intentos cada 15 minutos, contados antes de validar (429). Si el secreto pendiente no se puede descifrar, por ejemplo porque se rotó la clave, responde 401 `MFA_ENROLLMENT_EXPIRED` y lo registra con `logger.warning`. |
+| Códigos de recuperación | 10 códigos `XXXX-XXXX-XXXX-XXXX` (base32, 80 bits). Se muestran una sola vez; en `mfa_recovery_codes.code_hash` queda su SHA-256. Cada uno se borra al usarse. Al comparar se ignoran guiones, espacios y mayúsculas. |
+| Login | Con MFA activo exige `second_factor` (TOTP o código de recuperación). Sin él: 401 `MFA_REQUIRED` (el intento se devuelve). Inválido: 401 `INVALID_SECOND_FACTOR`. Máximo 5 intentos no exitosos por correo cada 15 minutos, contados antes de validar; después, 429 con `Retry-After`, aunque la clave sea correcta. Un login exitoso limpia el contador. |
+
+### Decisión: cifrado de `public.user_mfa.encrypted_secret`
+
+**Decidido (Tanda 2): AES-256-GCM con la biblioteca `cryptography`**, ya declarada en `apps/api/requirements.txt`. Antes llegaba como dependencia de `PyJWT[crypto]`.
+
+| Elemento | Valor |
+|---|---|
+| Algoritmo | AES-256-GCM (`cryptography.hazmat.primitives.ciphers.aead.AESGCM`), cifrado autenticado. |
+| Clave | `MFA_ENCRYPTION_KEY`: base64url de 32 bytes, distinta por ambiente y **nunca** en el repositorio. Sin ella, `/auth/mfa/*` y el TOTP del login responden 503; los códigos de recuperación siguen funcionando. Una clave mal formada impide arrancar la API. La validación es estricta y vive en una sola función, `core.config.decode_mfa_encryption_key`: solo admite el alfabeto base64url con `=` opcional al final y rechaza cualquier otro carácter. |
+| Nonce | 12 bytes aleatorios en cada cifrado. |
+| Dato asociado (AAD) | `aquabloom-sur:user_mfa:<user_id>`: un secreto copiado a la fila de otro usuario no se descifra. |
+| Formato guardado | `v1:<nonce base64url>:<cifrado+tag base64url>`. El prefijo permite rotar clave o esquema más adelante (`v2`). |
+| Código | `apps/api/app/domains/identity/domain_mfa.py` (`encrypt_totp_secret`, `decrypt_totp_secret`, `load_mfa_key`, `generate_mfa_key`). |
+
+Generar una clave:
+```bash
+python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+```
+
+**Por qué esta opción y no otra:**
+- **Fernet** (la otra opción de `cryptography`) también es segura, pero usa AES-128 en modo CBC + HMAC y no admite datos asociados. Con AES-GCM el secreto queda **ligado a su usuario** sin código extra.
+- **Solo la biblioteca estándar:** Python no trae AES. Armar un cifrado propio con `hmac`/`hashlib` sería "inventar algoritmos", que la §1 prohíbe.
+- **`pgcrypto` en PostgreSQL:** exige una extensión y una migración en el servidor desplegado, y deja la clave viajando en cada consulta SQL.
+- **Guardar el secreto en claro:** cualquier respaldo o filtración de la BD permitiría generar códigos válidos.
+
+**Antes de desplegar en Kubero (obligatorio):**
+1. Quien administra Kubero revisa `SELECT count(*) FROM public.user_mfa;` y `SELECT count(*) FROM public.mfa_recovery_codes;`.
+2. Si hay filas creadas por otro sistema, su formato no es `v1:` y **no se pueden descifrar**: esas cuentas no podrán entrar con TOTP ni con sus códigos antiguos. Hay que acordar con el equipo cómo volver a enrolarlas (por ejemplo, desactivar su MFA para que repitan `enroll` + `confirm`). No se inventan parámetros para leer el formato anterior.
+3. Definir `MFA_ENCRYPTION_KEY` en Kubero como secreto. **Perder o cambiar la clave invalida todos los MFA activos**: guardarla en el gestor de secretos del equipo.
 
 ## 5. GeoJSON en JSONB (lagos y estaciones)
 
@@ -98,6 +153,9 @@ Pendientes declarados, que no son parte de la Base P0:
 - **Geoprocesamiento** (solo si se confirma PostGIS en el servidor): `ST_SetSRID(ST_GeomFromGeoJSON(geom::text), 4326)`. Almacenar geometrías nativas requiere una migración de diseño aparte.
 - **Ámbito organizacional:**
   - Un lago con `organization_id` NULL **no** es público por defecto: hay que respetar la política vigente.
+  - **Política vigente (decisión de equipo, #363):** en los recursos con ámbito organizacional (por ahora, observaciones espectrales), un lago con `organization_id` NULL solo lo puede usar el **administrador global** (`public.users.role` = `administrador`). El resto de los usuarios recibe 403.
+  - En un lago **con** organización, el acceso exige una membresía efectiva en esa organización (usuario, membresía y organización activos). El rol global **no** concede acceso a organizaciones ajenas.
+  - La organización se obtiene del lago, no de un header. `X-Organization-ID` es opcional: si llega y no coincide con la organización del lago, 403.
   - Las estaciones heredan el ámbito del lago, y las muestras el de su estación.
 
 ## 6. Formato de errores (RNF-25, RNF-48, RF-82)
@@ -129,6 +187,7 @@ Fuente: `ENDPOINTS_API.md`, sección "Errores, cabeceras y redirecciones". **Man
   - `create_pg_lake` (Polygon en Jsonb), `create_pg_station` (Point en Jsonb)
 - **Solo datos sintéticos.** **Nunca** copiar filas, correos, hashes ni sesiones del entorno desplegado a tests, fixtures, PR o Linear.
 - **Limpieza:** solo por id y en orden de FKs, sin `TRUNCATE` ni `CASCADE` masivo, y siempre sobre una base desechable.
+- **Límite de intentos:** `create_pg_user` ya registra sus claves de `public.login_attempts` para borrarlas. Si una prueba falla un login con un correo que no es de un usuario creado, debe llamar a `pg_cleanup.track_login_email(email)`.
 - **CI** (`api-ci`) levanta `postgres:17.12`, carga `schema_pg_real.sql`, valida las precondiciones y corre con `REQUIRE_PG_INTEGRATION=1`. Si falta la BD, las pruebas **fallan**; un *skip* hace fallar el job.
 
 ## 8. Evidencia obligatoria en cada PR y ticket de Linear

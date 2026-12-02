@@ -19,9 +19,6 @@ from apps.api.app.core.dependencies import require_permission
 from apps.api.app.core.handlers import register_exception_handlers
 from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 from apps.api.app.core.system import router as system_router
-from apps.api.app.domains.catalog.controller_catalog import (
-    router as catalog_router,
-)
 from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.catalog.controller_scenes import router as scenes_router
 from apps.api.app.domains.catalog.controller_stations import router as stations_router
@@ -38,6 +35,7 @@ from apps.api.app.domains.identity.controller_auth import router as auth_router
 from apps.api.app.domains.identity.controller_identity import (
     router as identity_router,
 )
+from apps.api.app.domains.identity.controller_mfa import router as mfa_router
 from apps.api.app.domains.identity.controller_organizations import (
     router as organizations_router,
 )
@@ -55,6 +53,9 @@ from apps.api.app.domains.library.review_requests_controller_library import (
 )
 from apps.api.app.domains.library.version_reviews_controller_library import (
     router as library_version_reviews_router,
+)
+from apps.api.app.domains.observations.controller_observations import (
+    router as observations_router,
 )
 from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
@@ -189,6 +190,7 @@ COMMON_RESPONSES = {
 register_exception_handlers(app)
 
 app.include_router(auth_router)
+app.include_router(mfa_router)
 app.include_router(system_router)
 app.include_router(gateway_router)
 if executions_bridge_router is not None:
@@ -200,7 +202,7 @@ app.include_router(stations_router)
 app.include_router(lakes_router)
 app.include_router(scenes_router)
 app.include_router(estimates_router)
-app.include_router(catalog_router)
+app.include_router(observations_router)
 app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)

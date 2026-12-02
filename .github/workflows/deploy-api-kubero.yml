@@ -84,9 +84,15 @@ jobs:
           KUBERO_APP: ${{ vars.KUBERO_API_APP }}
         run: |
           set -euo pipefail
-          if [ -z "${KUBERO_TOKEN}" ] || [ -z "${KUBERO_PIPELINE}" ] || [ -z "${KUBERO_APP}" ]; then
-            echo "::warning::Falta KUBERO_TOKEN (secret) o KUBERO_PIPELINE / KUBERO_API_APP (variables). La imagen se publicó, pero no se redesplegó."
-            exit 0
+          missing=()
+          [ -n "${KUBERO_TOKEN}" ] || missing+=("secret KUBERO_TOKEN")
+          [ -n "${KUBERO_PIPELINE}" ] || missing+=("variable KUBERO_PIPELINE")
+          [ -n "${KUBERO_APP}" ] || missing+=("variable KUBERO_API_APP")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            for item in "${missing[@]}"; do
+              echo "::error::Falta ${item} (Settings → Secrets and variables → Actions). La imagen se publicó en ghcr.io, pero Kubero NO se redesplegó."
+            done
+            exit 1
           fi
           for value in "${KUBERO_PIPELINE}" "${KUBERO_APP}"; do
             if ! [[ "${value}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
@@ -114,15 +120,27 @@ jobs:
         run: |
           set -uo pipefail
           if [ -z "${API_PUBLIC_URL}" ]; then
-            echo "::notice::KUBERO_API_PUBLIC_URL no definida: se omite la verificación posterior."
-            exit 0
+            echo "::error::Falta la variable KUBERO_API_PUBLIC_URL (p. ej. https://api-aquabloom-sur.inf.uct.cl): sin ella no se puede confirmar el despliegue."
+            exit 1
           fi
+          base="${API_PUBLIC_URL%/}"
           for attempt in $(seq 1 30); do
-            commit=$(curl -fsS --max-time 10 "${API_PUBLIC_URL%/}/api/v1/version" \
+            commit=$(curl -fsS --max-time 10 "${base}/api/v1/version" \
               | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
             if [ "${commit}" = "${EXPECTED}" ]; then
               echo "API en producción con commit ${commit}."
-              curl -sS --max-time 10 "${API_PUBLIC_URL%/}/api/v1/health" || true
+              health=$(curl -sS --max-time 10 -w '\n%{http_code}' "${base}/api/v1/health" || true)
+              code="${health##*$'\n'}"
+              body="${health%$'\n'*}"
+              echo "GET /api/v1/health -> ${code} ${body}"
+              if [ "${code}" != "200" ] || ! printf '%s' "${body}" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          ok = data.get("status") == "ok" and data.get("database", {}).get("status") == "ok"
+          sys.exit(0 if ok else 1)'; then
+                echo "::error::/api/v1/health no está sano (se espera 200 con status y database.status = ok). Revisa DATABASE_URL y los Registros de Kubero."
+                exit 1
+              fi
               exit 0
             fi
             echo "Intento ${attempt}/30: commit desplegado='${commit:-sin respuesta}', esperado='${EXPECTED}'."

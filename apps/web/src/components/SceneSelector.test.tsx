@@ -4,15 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '../services/apiClient';
 import { SceneSelector } from './SceneSelector';
 
-vi.mock('../lib/supabase', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
-      signOut: vi.fn(),
-    },
-  },
-}));
-
 vi.mock('../services/apiClient', async (importOriginal) => {
   const original = await importOriginal<typeof import('../services/apiClient')>();
   return { ...original, apiClient: { ...original.apiClient, get: vi.fn() } };
