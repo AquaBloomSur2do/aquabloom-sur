@@ -19,6 +19,9 @@ from apps.api.app.core.system import router as system_router
 from apps.api.app.domains.acquisition.controller_acquisition import (
     router as acquisition_router,
 )
+from apps.api.app.domains.acquisition.controller_preview import (
+    router as satellite_preview_router,
+)
 from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.catalog.controller_scenes import router as scenes_router
 from apps.api.app.domains.catalog.controller_stations import router as stations_router
@@ -187,6 +190,7 @@ app.include_router(scenes_router)
 app.include_router(estimates_router)
 app.include_router(observations_router)
 app.include_router(acquisition_router, responses=COMMON_RESPONSES)
+app.include_router(satellite_preview_router, responses=COMMON_RESPONSES)
 app.include_router(samples_router)
 app.include_router(ingestion_router)
 app.include_router(library_resources_router, responses=COMMON_RESPONSES)

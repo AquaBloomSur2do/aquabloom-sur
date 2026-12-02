@@ -1,0 +1,116 @@
+/* Paneles de Copernicus en el detalle del lago: variables y clases base de index.css. */
+.copernicus-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.copernicus-kinds legend {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.copernicus-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.copernicus-scene-list {
+  display: grid;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.copernicus-scene {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.copernicus-scene:hover {
+  background: var(--ice);
+}
+
+.copernicus-scene.is-active {
+  border-color: var(--teal-2);
+  background: var(--teal-soft);
+}
+
+.copernicus-scene:focus-visible {
+  outline: 3px solid var(--aqua);
+  outline-offset: 2px;
+}
+
+/* Identificadores SAFE (~65 caracteres sin espacios): se parten para no desbordar. */
+.copernicus-scene__id {
+  display: block;
+  max-width: 100%;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
+}
+
+.copernicus-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.copernicus-controls input[type='range'] {
+  width: 100%;
+  accent-color: var(--teal);
+}
+
+.copernicus-legend {
+  display: grid;
+  gap: 6px;
+}
+
+.copernicus-legend__bar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+
+.copernicus-legend__labels {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.copernicus-caption {
+  margin: 4px 0 -4px;
+}
+
+.copernicus-flag {
+  display: inline-block;
+  margin-top: 4px;
+}

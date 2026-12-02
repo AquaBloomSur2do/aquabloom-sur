@@ -463,6 +463,16 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
             cfg.supabase_jwt_secret,
             "secreto JWT definido pero vacío.",
         ),
+        (
+            "COPERNICUS_CLIENT_ID",
+            cfg.copernicus_client_id,
+            "cliente OAuth de Copernicus definido pero vacío.",
+        ),
+        (
+            "COPERNICUS_CLIENT_SECRET",
+            cfg.copernicus_client_secret,
+            "secreto OAuth de Copernicus definido pero vacío.",
+        ),
     )
     for var_name, secret_obj, reason in optional_secrets:
         if secret_obj is not None and not secret_obj.get_secret_value().strip():
@@ -525,6 +535,14 @@ class Settings(BaseSettings):
     # volumen persistente (`/app/data`). Obligatoria en producción; fuera de ella, si
     # falta, se usa `<carpeta temporal del sistema>/aquabloom-storage`.
     storage_root: str | None = None
+
+    # Adquisición Sentinel-2 desde Copernicus Data Space (worker satelital y vista
+    # previa). Las credenciales OAuth son del cliente CDSE del proyecto: solo desde el
+    # entorno (Kubero), nunca en el repositorio ni en la web.
+    satellite_acquisition_enabled: bool = False
+    satellite_preview_enabled: bool = False
+    copernicus_client_id: SecretStr | None = None
+    copernicus_client_secret: SecretStr | None = None
 
     # Legado Supabase: opcional y sin uso en el núcleo; se elimina al terminar Tanda 1.
     supabase_url: str | None = None
