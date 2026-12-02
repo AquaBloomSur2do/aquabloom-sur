@@ -35,7 +35,7 @@ import hashlib
 import hmac
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -617,6 +617,23 @@ def require_organization_role(
         return {**payload, "membership": membership}
 
     return checker
+
+
+def verify_organization_role(
+    user_id: UUID | str,
+    organization_id: UUID | str,
+    allowed_roles: Iterable[str],
+) -> dict[str, Any]:
+    """Misma regla que `require_organization_role`, cuando la organización sale del recurso.
+
+    Sirve para endpoints cuya organización no viene en la ruta ni en un header, sino
+    que se deduce del recurso (p. ej. la organización dueña de un dataset). Exige
+    membresía EFECTIVA con alguno de los roles; si no, 403. El rol global no cuenta.
+    """
+    normalized = {role.strip().lower() for role in allowed_roles}
+    return _verify_organization_membership(
+        str(user_id), UUID(str(organization_id)), normalized
+    )
 
 
 def require_admin(
