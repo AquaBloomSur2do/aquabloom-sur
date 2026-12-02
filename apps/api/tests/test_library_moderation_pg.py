@@ -437,12 +437,23 @@ def test_moderation_writes_rate_limit_and_legacy_reports_removed(
         visibility="organization",
     )
 
-    assert api_client.get("/api/v1/reports", headers=user["headers"]).status_code == 404
+    # `/api/v1/reports` ahora es de informes piloto (B3, AQU-498): la moderación vieja
+    # ya no existe ahí. Su `resolve` desapareció y un reporte de moderación no se acepta.
+    assert api_client.patch(
+        f"/api/v1/reports/{uuid4()}/resolve",
+        json={"resolution": "legacy"},
+        headers=user["headers"],
+    ).status_code in (404, 405)
+    assert set(api_client.get("/api/v1/reports", headers=user["headers"]).json()) == {
+        "items",
+        "limit",
+        "offset",
+    }
     assert (
         api_client.post(
             "/api/v1/reports", json={"reason": "legacy"}, headers=user["headers"]
         ).status_code
-        == 404
+        == 422
     )
 
     for _ in range(LIBRARY_WRITE_MAX_ATTEMPTS):

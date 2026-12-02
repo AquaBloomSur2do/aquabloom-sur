@@ -1221,6 +1221,45 @@
         "title": "EstimationConfig",
         "type": "object"
       },
+      "EvidenceReference": {
+        "additionalProperties": true,
+        "description": "Referencia de evidencia; según su tipo agrega campos (`value`, `version`, ...).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          }
+        },
+        "required": [
+          "id",
+          "available",
+          "href"
+        ],
+        "title": "EvidenceReference",
+        "type": "object"
+      },
       "FileOutput": {
         "properties": {
           "checksum": {
@@ -3018,6 +3057,339 @@
         "title": "PilotFixtureMetadata",
         "type": "object"
       },
+      "PilotReportInput": {
+        "additionalProperties": false,
+        "description": "Alta de un informe piloto a partir de una estimación y versiones publicadas.",
+        "properties": {
+          "estimate_id": {
+            "format": "uuid",
+            "title": "Estimate Id",
+            "type": "string"
+          },
+          "expected_dataset_version": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Dataset Version"
+          },
+          "limitations": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Limitations",
+            "type": "string"
+          },
+          "method": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Method",
+            "type": "string"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "resource_version_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Resource Version Ids",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "organization"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organization_id",
+          "estimate_id",
+          "title",
+          "method",
+          "limitations"
+        ],
+        "title": "PilotReportInput",
+        "type": "object"
+      },
+      "PilotReportListItem": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "estimate_id": {
+            "format": "uuid",
+            "title": "Estimate Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "organization"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "owner_id",
+          "estimate_id",
+          "visibility",
+          "title",
+          "created_at"
+        ],
+        "title": "PilotReportListItem",
+        "type": "object"
+      },
+      "PilotReportListOutput": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PilotReportListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "title": "PilotReportListOutput",
+        "type": "object"
+      },
+      "PilotReportOutput": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "estimate_id": {
+            "format": "uuid",
+            "title": "Estimate Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "limitations": {
+            "title": "Limitations",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/PilotReportPayload"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "organization"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "owner_id",
+          "visibility",
+          "title",
+          "method",
+          "limitations",
+          "estimate_id",
+          "payload",
+          "created_at"
+        ],
+        "title": "PilotReportOutput",
+        "type": "object"
+      },
+      "PilotReportPayload": {
+        "properties": {
+          "content_format": {
+            "const": "plain_text",
+            "title": "Content Format",
+            "type": "string"
+          },
+          "experimental": {
+            "const": true,
+            "title": "Experimental",
+            "type": "boolean"
+          },
+          "limitations": {
+            "title": "Limitations",
+            "type": "string"
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measurement"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReferenceMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metrics_scope": {
+            "title": "Metrics Scope",
+            "type": "string"
+          },
+          "missing_references": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing References",
+            "type": "array"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality"
+          },
+          "references": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EvidenceReference"
+            },
+            "title": "References",
+            "type": "object"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ReportResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "schema": {
+            "const": "aquabloom-pilot-report-v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema",
+          "title",
+          "method",
+          "limitations",
+          "content_format",
+          "experimental",
+          "warnings",
+          "references",
+          "resources",
+          "quality",
+          "measurement",
+          "metrics",
+          "metrics_scope",
+          "missing_references"
+        ],
+        "title": "PilotReportPayload",
+        "type": "object"
+      },
       "PreparedInputCreate": {
         "properties": {
           "metadata": {
@@ -3216,6 +3588,50 @@
         "title": "QualityEnum",
         "type": "string"
       },
+      "ReferenceMetrics": {
+        "properties": {
+          "mae": {
+            "minimum": 0.0,
+            "title": "Mae",
+            "type": "number"
+          },
+          "r2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R2"
+          },
+          "rmse": {
+            "minimum": 0.0,
+            "title": "Rmse",
+            "type": "number"
+          },
+          "sample_count": {
+            "minimum": 2.0,
+            "title": "Sample Count",
+            "type": "integer"
+          },
+          "unit": {
+            "const": "µg/L",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sample_count",
+          "mae",
+          "rmse",
+          "r2",
+          "unit"
+        ],
+        "title": "ReferenceMetrics",
+        "type": "object"
+      },
       "RefreshInput": {
         "additionalProperties": false,
         "properties": {
@@ -3272,6 +3688,64 @@
           "full_name"
         ],
         "title": "RegisterInput",
+        "type": "object"
+      },
+      "ReportResource": {
+        "description": "Versión publicada de biblioteca citada por el informe.",
+        "properties": {
+          "attribution": {
+            "title": "Attribution",
+            "type": "string"
+          },
+          "checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "resource_id": {
+            "format": "uuid",
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "resource_id",
+          "version",
+          "license",
+          "source_url",
+          "attribution",
+          "checksum",
+          "href"
+        ],
+        "title": "ReportResource",
         "type": "object"
       },
       "ResolveReportInput": {
@@ -10883,6 +11357,225 @@
         "summary": "List Organization Members",
         "tags": [
           "Organizations"
+        ]
+      }
+    },
+    "/api/v1/reports": {
+      "get": {
+        "operationId": "list_pilot_reports_api_v1_reports_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PilotReportListOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Pilot Reports",
+        "tags": [
+          "Pilot Reports"
+        ]
+      },
+      "post": {
+        "operationId": "create_pilot_report_api_v1_reports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PilotReportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PilotReportOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Sin permiso de autor o cita incompatible."
+          },
+          "404": {
+            "description": "Estimación o recurso inexistente."
+          },
+          "409": {
+            "description": "Límite de informes, versión sin publicar o versión de dataset distinta."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Pilot Report",
+        "tags": [
+          "Pilot Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{report_id}": {
+      "get": {
+        "operationId": "get_pilot_report_api_v1_reports__report_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PilotReportOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Informe ausente o invisible."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Pilot Report",
+        "tags": [
+          "Pilot Reports"
         ]
       }
     },
