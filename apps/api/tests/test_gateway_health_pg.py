@@ -3,13 +3,49 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Generator
 
+import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from apps.api.app.core import database
 from apps.api.app.core.config import settings
+from apps.api.app.gateway.health_gateway import get_health_http_client_factory
+from apps.api.app.main import app as core_app
 
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
+
+
+@pytest.fixture
+def gateway_stub_client(
+    api_client: TestClient,
+) -> Generator[Callable[..., TestClient], None, None]:
+    """Usa `api_client` sobre PostgreSQL real con stubs HTTP opcionales para microservicios."""
+    previous_overrides = dict(core_app.dependency_overrides)
+
+    def _configure(
+        *,
+        handler: Callable[[httpx.Request], httpx.Response],
+    ) -> TestClient:
+        transport = httpx.MockTransport(handler)
+
+        def _stub_client_factory(timeout_seconds: float) -> httpx.AsyncClient:
+            return httpx.AsyncClient(
+                timeout=timeout_seconds,
+                transport=transport,
+            )
+
+        core_app.dependency_overrides[get_health_http_client_factory] = (
+            lambda: _stub_client_factory
+        )
+        return api_client
+
+    try:
+        yield _configure
+    finally:
+        core_app.dependency_overrides.clear()
+        core_app.dependency_overrides.update(previous_overrides)
 
 
 def test_liveness_and_postgres_health_real(api_client):
@@ -40,48 +76,84 @@ def test_liveness_and_postgres_health_real(api_client):
     }
 
 
-def test_gateway_health_dependencies_reports_real_postgres_ok_without_leaks(
+def test_gateway_health_requires_bearer_token_and_active_session(
     api_client,
+    create_pg_user,
+    create_pg_session,
 ):
-    response = api_client.get(
-        "/api/v1/health/dependencies",
-        headers={"X-Correlation-ID": "corr-deps-pg-ok"},
+    unauthenticated = api_client.get(
+        "/api/v1/gateway/health",
+        headers={"X-Correlation-ID": "corr-gw-health-401"},
+    )
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.headers["WWW-Authenticate"] == "Bearer"
+    assert unauthenticated.headers["X-Correlation-ID"] == "corr-gw-health-401"
+
+    user = create_pg_user(role="auditor")
+    session = create_pg_session(user)
+    database.execute(
+        "DELETE FROM public.auth_sessions WHERE user_id = %s",
+        (user["id"],),
+    )
+
+    revoked = api_client.get(
+        "/api/v1/gateway/health",
+        headers=session["headers"],
+    )
+    assert revoked.status_code == 401
+
+
+def test_gateway_health_returns_200_with_no_store_when_all_dependencies_ok(
+    gateway_stub_client,
+    create_pg_user,
+    create_pg_session,
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        if request.url.path == "/api/v1/health":
+            return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(404)
+
+    admin = create_pg_user(role="administrador")
+    session = create_pg_session(admin)
+    client = gateway_stub_client(handler=handler)
+
+    response = client.get(
+        "/api/v1/gateway/health",
+        headers={
+            **session["headers"],
+            "X-Correlation-ID": "corr-gw-health-200",
+        },
     )
 
     assert response.status_code == 200
-    assert response.headers["X-Correlation-ID"] == "corr-deps-pg-ok"
-    data = response.json()
-    assert data["service"] == "AquaBloom Sur"
-    assert data["version"] == "v1"
-    assert data["database"] == {
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Correlation-ID"] == "corr-gw-health-200"
+    assert response.json() == {
         "status": "ok",
-        "engine": "postgresql",
+        "revision": settings.deployed_commit,
+        "dependencies": {
+            "core_database": "ok",
+            "satellite": "ok",
+            "scientific": "ok",
+        },
     }
-    assert data["dependencies"]["database"] == {
-        "status": "ok",
-        "healthy": True,
-        "detail": "Base de datos operativa.",
-        "http_status": None,
-    }
-    assert "database" not in data["unhealthy_dependencies"]
-
-    raw_body = response.text
-    sensitive_candidates = [
-        os.environ.get("TEST_DATABASE_URL", ""),
-        os.environ.get("DATABASE_URL", ""),
-        settings.jwt_secret.get_secret_value(),
-        settings.satellite_service_url,
-        settings.scientific_service_url,
-    ]
-    for secret in sensitive_candidates:
-        if secret:
-            assert secret not in raw_body
 
 
-def test_gateway_health_dependencies_degraded_when_postgres_unreachable(
-    api_client,
+def test_gateway_health_returns_503_without_leaking_dsn_when_postgres_unreachable(
+    gateway_stub_client,
+    create_pg_user,
+    create_pg_session,
     restore_pg_pool,
 ):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "ok"})
+
+    admin = create_pg_user(role="administrador")
+    session = create_pg_session(admin)
+    client = gateway_stub_client(handler=handler)
+
     unreachable_dsn = (
         "postgresql://aquabloom:secreto_pg_no_exponer@127.0.0.1:1/"
         "aquabloom?connect_timeout=1"
@@ -92,21 +164,93 @@ def test_gateway_health_dependencies_degraded_when_postgres_unreachable(
     except database.DatabaseUnavailableError:
         pass
 
-    response = api_client.get(
-        "/api/v1/health/dependencies",
-        headers={"X-Correlation-ID": "corr-deps-pg-down"},
+    response = client.get(
+        "/api/v1/gateway/health",
+        headers={
+            **session["headers"],
+            "X-Correlation-ID": "corr-gw-health-503-pg",
+        },
     )
 
-    assert response.status_code == 200
-    assert response.headers["X-Correlation-ID"] == "corr-deps-pg-down"
-    data = response.json()
-    assert data["status"] == "degraded"
-    assert data["database"]["status"] == "error"
-    assert "database" in data["unhealthy_dependencies"]
-    assert data["dependencies"]["database"]["healthy"] is False
-    assert data["dependencies"]["database"]["status"] == "error"
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Correlation-ID"] == "corr-gw-health-503-pg"
+    assert response.json() == {
+        "status": "degraded",
+        "revision": settings.deployed_commit,
+        "dependencies": {
+            "core_database": "error",
+            "satellite": "ok",
+            "scientific": "ok",
+        },
+    }
     assert "secreto_pg_no_exponer" not in response.text
     assert "127.0.0.1:1" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("failing_service", "expected_deps"),
+    [
+        (
+            "satellite",
+            {
+                "core_database": "ok",
+                "satellite": "unavailable",
+                "scientific": "ok",
+            },
+        ),
+        (
+            "scientific",
+            {
+                "core_database": "ok",
+                "satellite": "ok",
+                "scientific": "unavailable",
+            },
+        ),
+    ],
+)
+def test_gateway_health_returns_503_when_satellite_or_scientific_unavailable(
+    gateway_stub_client,
+    create_pg_user,
+    create_pg_session,
+    failing_service: str,
+    expected_deps: dict[str, str],
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            if failing_service == "satellite":
+                raise httpx.ConnectError("connection refused", request=request)
+            return httpx.Response(200, json={"status": "ok"})
+        if request.url.path == "/api/v1/health":
+            if failing_service == "scientific":
+                raise httpx.ReadTimeout("read timed out", request=request)
+            return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(404)
+
+    user = create_pg_user(role="investigador")
+    session = create_pg_session(user)
+    client = gateway_stub_client(handler=handler)
+
+    response = client.get(
+        "/api/v1/gateway/health",
+        headers=session["headers"],
+    )
+
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "status": "degraded",
+        "revision": settings.deployed_commit,
+        "dependencies": expected_deps,
+    }
+    raw_body = response.text
+    for secret in (
+        os.environ.get("TEST_DATABASE_URL", ""),
+        os.environ.get("DATABASE_URL", ""),
+        settings.jwt_secret.get_secret_value(),
+    ):
+        if secret:
+            assert secret not in raw_body
 
 
 @pytest.mark.parametrize("non_admin_role", ["auditor", "investigador", "supervisor"])

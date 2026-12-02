@@ -7,11 +7,17 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Security
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from apps.api.app.core.auth import get_current_user, verify_supabase_jwt
 from apps.api.app.core.config import Settings, settings
-from apps.api.app.core.database import check_database_connection
+from apps.api.app.core.database import (
+    DatabaseNotConfiguredError,
+    DatabaseUnavailableError,
+    check_database_connection,
+)
 from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 
 HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
@@ -49,13 +55,33 @@ class GatewayHealthResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class GatewayDependenciesStatus(BaseModel):
+    """Estado resumido de dependencias para `GET /api/v1/gateway/health`."""
+
+    core_database: Literal["ok", "error"]
+    satellite: Literal["ok", "unavailable"]
+    scientific: Literal["ok", "unavailable"]
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class GatewayStatusResponse(BaseModel):
+    """Contrato de `GET /api/v1/gateway/health` (200 ok / 503 degraded)."""
+
+    status: Literal["ok", "degraded"]
+    revision: str
+    dependencies: GatewayDependenciesStatus
+
+    model_config = ConfigDict(extra="forbid")
+
+
 def get_health_settings() -> Settings:
     """Proveedor inyectable de configuración para aislar estado en pruebas."""
     return settings
 
 
 def get_database_health_checker() -> DatabaseChecker:
-    """Proveedor inyectable del diagnóstico de PostgreSQL."""
+    """Proveedor del diagnóstico de PostgreSQL real."""
     return check_database_connection
 
 
@@ -66,6 +92,16 @@ def _default_http_client_factory(timeout_seconds: float) -> httpx.AsyncClient:
 def get_health_http_client_factory() -> HttpClientFactory:
     """Proveedor inyectable del cliente HTTP asíncrono para sondeos de salud."""
     return _default_http_client_factory
+
+
+def _authenticate_gateway_health(
+    payload: Annotated[dict[str, Any], Security(verify_supabase_jwt)],
+) -> dict[str, Any] | None:
+    """Valida Bearer en PostgreSQL; si PG cae tras verificar JWT, permite reportar 503."""
+    try:
+        return get_current_user(payload)
+    except (DatabaseUnavailableError, DatabaseNotConfiguredError):
+        return None
 
 
 def _safe_check_database(
@@ -265,4 +301,48 @@ async def health_dependencies(
         database=db_status,
         dependencies=dependencies,
         unhealthy_dependencies=unhealthy,
+    )
+
+
+@router.get(
+    "/api/v1/gateway/health",
+    response_model=GatewayStatusResponse,
+    summary="Estado del gateway y sus dependencias sobre PostgreSQL real",
+    responses={
+        503: {
+            "model": GatewayStatusResponse,
+            "description": "Una o más dependencias del gateway no están disponibles",
+        }
+    },
+)
+async def gateway_health(
+    request: Request,
+    _principal: Annotated[dict[str, Any] | None, Depends(_authenticate_gateway_health)],
+    config: Annotated[Settings, Depends(get_health_settings)],
+    db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
+    http_client_factory: Annotated[
+        HttpClientFactory, Depends(get_health_http_client_factory)
+    ],
+) -> JSONResponse:
+    correlation_id = getattr(request.state, "correlation_id", None)
+    _db_status, dependencies, unhealthy = await check_pilot_dependencies(
+        db_checker=db_checker,
+        satellite_url=config.satellite_service_url,
+        scientific_url=config.scientific_service_url,
+        correlation_id=correlation_id,
+        http_client_factory=http_client_factory,
+    )
+    payload = GatewayStatusResponse(
+        status="ok" if not unhealthy else "degraded",
+        revision=config.deployed_commit,
+        dependencies=GatewayDependenciesStatus(
+            core_database="ok" if dependencies["database"].healthy else "error",
+            satellite="ok" if dependencies["satellite"].healthy else "unavailable",
+            scientific="ok" if dependencies["scientific"].healthy else "unavailable",
+        ),
+    )
+    return JSONResponse(
+        status_code=200 if payload.status == "ok" else 503,
+        content=payload.model_dump(),
+        headers={"Cache-Control": "no-store"},
     )
