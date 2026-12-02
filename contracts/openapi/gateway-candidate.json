@@ -181,41 +181,6 @@
         "title": "AcquisitionStatusOutput",
         "type": "object"
       },
-      "BaselineInfo": {
-        "properties": {
-          "prediction_value": {
-            "title": "Prediction Value",
-            "type": "number"
-          },
-          "strategy": {
-            "default": "mean_clorofila_a",
-            "title": "Strategy",
-            "type": "string"
-          },
-          "target_variable": {
-            "default": "clorofila_a",
-            "title": "Target Variable",
-            "type": "string"
-          },
-          "train_sample_count": {
-            "minimum": 1.0,
-            "title": "Train Sample Count",
-            "type": "integer"
-          },
-          "validation_sample_count": {
-            "minimum": 1.0,
-            "title": "Validation Sample Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "prediction_value",
-          "train_sample_count",
-          "validation_sample_count"
-        ],
-        "title": "BaselineInfo",
-        "type": "object"
-      },
       "Body_create_import_api_v1_imports_post": {
         "properties": {
           "file": {
@@ -745,69 +710,6 @@
           "sources"
         ],
         "title": "DatasetProvenance",
-        "type": "object"
-      },
-      "DatasetProvenanceInfo": {
-        "properties": {
-          "dataset_id": {
-            "minLength": 1,
-            "title": "Dataset Id",
-            "type": "string"
-          },
-          "manifest_checksum": {
-            "maxLength": 64,
-            "minLength": 64,
-            "title": "Manifest Checksum",
-            "type": "string"
-          },
-          "origin": {
-            "enum": [
-              "synthetic",
-              "real",
-              "mixed",
-              "unknown"
-            ],
-            "title": "Origin",
-            "type": "string"
-          },
-          "pilot_fixture": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pilot Fixture"
-          },
-          "sources": {
-            "items": {
-              "$ref": "#/components/schemas/ProvenanceSource"
-            },
-            "title": "Sources",
-            "type": "array"
-          },
-          "version_id": {
-            "minLength": 1,
-            "title": "Version Id",
-            "type": "string"
-          },
-          "version_number": {
-            "minLength": 1,
-            "title": "Version Number",
-            "type": "string"
-          }
-        },
-        "required": [
-          "dataset_id",
-          "version_id",
-          "version_number",
-          "manifest_checksum",
-          "origin"
-        ],
-        "title": "DatasetProvenanceInfo",
         "type": "object"
       },
       "DatasetVersionBase": {
@@ -1612,7 +1514,7 @@
             "type": "string"
           },
           "message": {
-            "default": "Job accepted and processing in background",
+            "default": "Trabajo científico aceptado y encolado.",
             "title": "Message",
             "type": "string"
           },
@@ -1715,9 +1617,6 @@
           "result": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TrainingResult"
-              },
-              {
                 "additionalProperties": true,
                 "type": "object"
               },
@@ -1757,12 +1656,14 @@
           "traceability_evidence": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TraceabilityEvidence"
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Traceability Evidence"
           },
           "updated_at": {
             "anyOf": [
@@ -3128,67 +3029,20 @@
         "title": "MfaSessionResponse",
         "type": "object"
       },
-      "ModelArtifactAccess": {
-        "properties": {
-          "checksum": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Checksum"
-          },
-          "download_url": {
-            "title": "Download Url",
-            "type": "string"
-          },
-          "expires_in": {
-            "exclusiveMinimum": 0.0,
-            "title": "Expires In",
-            "type": "integer"
-          },
-          "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
-          },
-          "size_bytes": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Size Bytes"
-          }
-        },
-        "required": [
-          "job_id",
-          "download_url",
-          "expires_in"
-        ],
-        "title": "ModelArtifactAccess",
-        "type": "object"
-      },
       "ModelConfig": {
         "properties": {
           "model_name": {
+            "minLength": 1,
             "title": "Model Name",
             "type": "string"
           },
           "parameters": {
             "additionalProperties": true,
-            "default": {},
             "title": "Parameters",
             "type": "object"
           },
           "version": {
+            "minLength": 1,
             "title": "Version",
             "type": "string"
           }
@@ -3552,323 +3406,6 @@
         "title": "PilotFixtureMetadata",
         "type": "object"
       },
-      "PilotManifestLink": {
-        "properties": {
-          "manifest_checksum": {
-            "maxLength": 64,
-            "minLength": 64,
-            "title": "Manifest Checksum",
-            "type": "string"
-          },
-          "sources": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/PilotReportSource"
-                },
-                "type": "array"
-              },
-              {
-                "const": "No informado",
-                "type": "string"
-              }
-            ],
-            "default": "No informado",
-            "title": "Sources"
-          },
-          "storage_path": {
-            "default": "No informado",
-            "title": "Storage Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "manifest_checksum"
-        ],
-        "title": "PilotManifestLink",
-        "type": "object"
-      },
-      "PilotReport": {
-        "properties": {
-          "generated_at": {
-            "format": "date-time",
-            "title": "Generated At",
-            "type": "string"
-          },
-          "job_type": {
-            "default": "training",
-            "enum": [
-              "training",
-              "estimation"
-            ],
-            "title": "Job Type",
-            "type": "string"
-          },
-          "limitations": {
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "title": "Limitations",
-            "type": "array"
-          },
-          "method": {
-            "$ref": "#/components/schemas/PilotReportMethod"
-          },
-          "provenance": {
-            "$ref": "#/components/schemas/PilotReportProvenance"
-          },
-          "results": {
-            "$ref": "#/components/schemas/PilotReportResults"
-          },
-          "status": {
-            "default": "completed",
-            "enum": [
-              "completed",
-              "failed"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "method",
-          "results",
-          "limitations",
-          "provenance"
-        ],
-        "title": "PilotReport",
-        "type": "object"
-      },
-      "PilotReportListResponse": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/SavedPilotReport"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "total": {
-            "minimum": 0.0,
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total"
-        ],
-        "title": "PilotReportListResponse",
-        "type": "object"
-      },
-      "PilotReportMethod": {
-        "properties": {
-          "code_version": {
-            "minLength": 1,
-            "title": "Code Version",
-            "type": "string"
-          },
-          "configuration": {
-            "additionalProperties": true,
-            "title": "Configuration",
-            "type": "object"
-          },
-          "environment": {
-            "minLength": 1,
-            "title": "Environment",
-            "type": "string"
-          },
-          "model": {
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
-          },
-          "split_ratio": {
-            "exclusiveMaximum": 1.0,
-            "exclusiveMinimum": 0.0,
-            "title": "Split Ratio",
-            "type": "number"
-          },
-          "split_strategy": {
-            "minLength": 1,
-            "title": "Split Strategy",
-            "type": "string"
-          },
-          "strategy": {
-            "minLength": 1,
-            "title": "Strategy",
-            "type": "string"
-          },
-          "target_variable": {
-            "minLength": 1,
-            "title": "Target Variable",
-            "type": "string"
-          }
-        },
-        "required": [
-          "model",
-          "strategy",
-          "target_variable",
-          "split_strategy",
-          "split_ratio",
-          "code_version",
-          "environment"
-        ],
-        "title": "PilotReportMethod",
-        "type": "object"
-      },
-      "PilotReportProvenance": {
-        "properties": {
-          "dataset_id": {
-            "default": "No informado",
-            "title": "Dataset Id",
-            "type": "string"
-          },
-          "dataset_version_id": {
-            "minLength": 1,
-            "title": "Dataset Version Id",
-            "type": "string"
-          },
-          "execution_job_id": {
-            "default": "No informado",
-            "title": "Execution Job Id",
-            "type": "string"
-          },
-          "manifest": {
-            "$ref": "#/components/schemas/PilotManifestLink"
-          },
-          "model_version_id": {
-            "default": "No informado",
-            "title": "Model Version Id",
-            "type": "string"
-          },
-          "processing_revision": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Processing Revision"
-          },
-          "scene_id": {
-            "default": "No informado",
-            "title": "Scene Id",
-            "type": "string"
-          },
-          "scene_identifier": {
-            "default": "No informado",
-            "title": "Scene Identifier",
-            "type": "string"
-          }
-        },
-        "required": [
-          "dataset_version_id",
-          "manifest"
-        ],
-        "title": "PilotReportProvenance",
-        "type": "object"
-      },
-      "PilotReportResults": {
-        "properties": {
-          "metrics": {
-            "$ref": "#/components/schemas/TrainingMetrics"
-          },
-          "prediction_value": {
-            "title": "Prediction Value",
-            "type": "number"
-          },
-          "predictions": {
-            "items": {
-              "type": "number"
-            },
-            "minItems": 1,
-            "title": "Predictions",
-            "type": "array"
-          },
-          "train_sample_count": {
-            "minimum": 1.0,
-            "title": "Train Sample Count",
-            "type": "integer"
-          },
-          "unit": {
-            "default": "ug/L",
-            "minLength": 1,
-            "title": "Unit",
-            "type": "string"
-          },
-          "validation_sample_count": {
-            "minimum": 1.0,
-            "title": "Validation Sample Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "prediction_value",
-          "predictions",
-          "metrics",
-          "train_sample_count",
-          "validation_sample_count"
-        ],
-        "title": "PilotReportResults",
-        "type": "object"
-      },
-      "PilotReportSaveRequest": {
-        "properties": {
-          "report": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PilotReport"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "title": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          }
-        },
-        "title": "PilotReportSaveRequest",
-        "type": "object"
-      },
-      "PilotReportSource": {
-        "properties": {
-          "checksum": {
-            "pattern": "^[0-9a-fA-F]{64}$",
-            "title": "Checksum",
-            "type": "string"
-          },
-          "id": {
-            "minLength": 1,
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "checksum"
-        ],
-        "title": "PilotReportSource",
-        "type": "object"
-      },
       "PreparedInputCreate": {
         "properties": {
           "metadata": {
@@ -3969,45 +3506,6 @@
         "title": "ProfileOption",
         "type": "object"
       },
-      "ProvenanceSource": {
-        "properties": {
-          "checksum": {
-            "title": "Checksum",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "is_experimental": {
-            "default": false,
-            "title": "Is Experimental",
-            "type": "boolean"
-          },
-          "is_synthetic": {
-            "default": false,
-            "title": "Is Synthetic",
-            "type": "boolean"
-          },
-          "source_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Name"
-          }
-        },
-        "required": [
-          "id",
-          "checksum"
-        ],
-        "title": "ProvenanceSource",
-        "type": "object"
-      },
       "QualityEnum": {
         "enum": [
           "OPTIMA",
@@ -4073,64 +3571,6 @@
           "full_name"
         ],
         "title": "RegisterInput",
-        "type": "object"
-      },
-      "ReproducibilityMetadata": {
-        "properties": {
-          "code_version": {
-            "minLength": 1,
-            "title": "Code Version",
-            "type": "string"
-          },
-          "configuration": {
-            "additionalProperties": true,
-            "title": "Configuration",
-            "type": "object"
-          },
-          "dataset_version_id": {
-            "title": "Dataset Version Id",
-            "type": "string"
-          },
-          "environment": {
-            "minLength": 1,
-            "title": "Environment",
-            "type": "string"
-          },
-          "partition": {
-            "$ref": "#/components/schemas/TrainingPartitionMetadata"
-          },
-          "processing_revision": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Processing Revision"
-          },
-          "seed": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Seed"
-          }
-        },
-        "required": [
-          "dataset_version_id",
-          "partition",
-          "seed",
-          "configuration",
-          "code_version",
-          "environment"
-        ],
-        "title": "ReproducibilityMetadata",
         "type": "object"
       },
       "ResourceAuthor": {
@@ -4657,101 +4097,6 @@
         "title": "SampleResponse",
         "type": "object"
       },
-      "SavedPilotReport": {
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "created_by": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created By"
-          },
-          "dataset_version_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dataset Version Id"
-          },
-          "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
-          },
-          "model_version_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Version Id"
-          },
-          "organization_id": {
-            "format": "uuid",
-            "title": "Organization Id",
-            "type": "string"
-          },
-          "report": {
-            "$ref": "#/components/schemas/PilotReport"
-          },
-          "report_id": {
-            "format": "uuid",
-            "title": "Report Id",
-            "type": "string"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          }
-        },
-        "required": [
-          "report_id",
-          "job_id",
-          "organization_id",
-          "report",
-          "created_at"
-        ],
-        "title": "SavedPilotReport",
-        "type": "object"
-      },
       "SceneOut": {
         "properties": {
           "acquisition_date": {
@@ -4791,10 +4136,12 @@
       },
       "ScientificJobStatusEnum": {
         "enum": [
+          "pending",
           "queued",
           "running",
           "completed",
-          "failed"
+          "failed",
+          "cancelled"
         ],
         "title": "ScientificJobStatusEnum",
         "type": "string"
@@ -5255,44 +4602,6 @@
         "title": "StationUpdate",
         "type": "object"
       },
-      "TraceabilityEvidence": {
-        "properties": {
-          "dataset_version_id": {
-            "format": "uuid",
-            "title": "Dataset Version Id",
-            "type": "string"
-          },
-          "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
-          },
-          "model_id": {
-            "minLength": 1,
-            "title": "Model Id",
-            "type": "string"
-          },
-          "processing_id": {
-            "format": "uuid",
-            "title": "Processing Id",
-            "type": "string"
-          },
-          "scene_id": {
-            "format": "uuid",
-            "title": "Scene Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "job_id",
-          "scene_id",
-          "dataset_version_id",
-          "model_id",
-          "processing_id"
-        ],
-        "title": "TraceabilityEvidence",
-        "type": "object"
-      },
       "TrainingConfig": {
         "properties": {
           "dataset_id": {
@@ -5384,174 +4693,6 @@
           "download_url"
         ],
         "title": "TrainingManifestResponse",
-        "type": "object"
-      },
-      "TrainingMetrics": {
-        "properties": {
-          "mae": {
-            "minimum": 0.0,
-            "title": "Mae",
-            "type": "number"
-          },
-          "rmse": {
-            "minimum": 0.0,
-            "title": "Rmse",
-            "type": "number"
-          }
-        },
-        "required": [
-          "mae",
-          "rmse"
-        ],
-        "title": "TrainingMetrics",
-        "type": "object"
-      },
-      "TrainingPartitionMetadata": {
-        "properties": {
-          "split_ratio": {
-            "exclusiveMaximum": 1.0,
-            "exclusiveMinimum": 0.0,
-            "title": "Split Ratio",
-            "type": "number"
-          },
-          "strategy": {
-            "const": "sequential",
-            "title": "Strategy",
-            "type": "string"
-          },
-          "train_sample_count": {
-            "minimum": 1.0,
-            "title": "Train Sample Count",
-            "type": "integer"
-          },
-          "validation_sample_count": {
-            "minimum": 1.0,
-            "title": "Validation Sample Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "strategy",
-          "split_ratio",
-          "train_sample_count",
-          "validation_sample_count"
-        ],
-        "title": "TrainingPartitionMetadata",
-        "type": "object"
-      },
-      "TrainingResult": {
-        "properties": {
-          "baseline": {
-            "$ref": "#/components/schemas/BaselineInfo"
-          },
-          "dataset_version_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dataset Version Id"
-          },
-          "limitations": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Limitations",
-            "type": "array"
-          },
-          "metrics": {
-            "$ref": "#/components/schemas/TrainingMetrics"
-          },
-          "model": {
-            "default": "baseline",
-            "title": "Model",
-            "type": "string"
-          },
-          "model_version_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Version Id"
-          },
-          "pilot_report": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PilotReport"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "prediction_value": {
-            "title": "Prediction Value",
-            "type": "number"
-          },
-          "predictions": {
-            "items": {
-              "type": "number"
-            },
-            "title": "Predictions",
-            "type": "array"
-          },
-          "provenance": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DatasetProvenanceInfo"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reproducibility": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ReproducibilityMetadata"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "status": {
-            "$ref": "#/components/schemas/ScientificJobStatusEnum",
-            "default": "completed"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version"
-          },
-          "warnings": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Warnings",
-            "type": "array"
-          }
-        },
-        "required": [
-          "baseline",
-          "prediction_value",
-          "predictions",
-          "metrics"
-        ],
-        "title": "TrainingResult",
         "type": "object"
       },
       "UserOrganizationResponse": {
@@ -5653,42 +4794,6 @@
         ],
         "title": "VersionState",
         "type": "string"
-      },
-      "WebExecutionJobCreate": {
-        "properties": {
-          "config": {
-            "additionalProperties": true,
-            "title": "Config",
-            "type": "object"
-          },
-          "dataset_version_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dataset Version Id"
-          },
-          "job_type": {
-            "enum": [
-              "TRAINING",
-              "ESTIMATION",
-              "training",
-              "estimation"
-            ],
-            "title": "Job Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "job_type"
-        ],
-        "title": "WebExecutionJobCreate",
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -5703,7 +4808,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "e2c2bf2",
+      "commit": "db8c697",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -7031,8 +6136,11 @@
           "401": {
             "description": "Credencial interna o token de usuario ausente o inválido."
           },
+          "403": {
+            "description": "Sin membresía activa en la organización solicitada."
+          },
           "404": {
-            "description": "Organización sin membresía activa o versión del dataset no encontrada."
+            "description": "Versión del dataset no encontrada en la organización."
           },
           "409": {
             "description": "Versión no publicada o clave de idempotencia reutilizada con otro contenido."
@@ -7047,9 +6155,6 @@
             },
             "description": "Validation Error"
           },
-          "502": {
-            "description": "La base de datos rechazó el registro del trabajo."
-          },
           "503": {
             "description": "Base de datos o autenticación interna no disponible."
           }
@@ -7059,217 +6164,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Create Execution Job",
-        "tags": [
-          "Executions"
-        ]
-      }
-    },
-    "/api/v1/executions/jobs": {
-      "post": {
-        "operationId": "submit_web_execution_job_api_v1_executions_jobs_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Idempotency-Key",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 255,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Idempotency-Key"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WebExecutionJobCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "No autenticado o token inválido."
-          },
-          "404": {
-            "description": "No se encontró la versión del dataset."
-          },
-          "409": {
-            "description": "La versión del dataset no está publicada."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
-            "description": "Servicio de base de datos no disponible."
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Submit Web Execution Job",
-        "tags": [
-          "Gateway"
-        ]
-      }
-    },
-    "/api/v1/executions/pilot-reports": {
-      "get": {
-        "operationId": "list_pilot_reports_api_v1_executions_pilot_reports_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "job_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Job Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PilotReportListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Listar informes piloto guardados de la organización",
-        "tags": [
-          "Executions"
-        ]
-      }
-    },
-    "/api/v1/executions/pilot-reports/{report_id}": {
-      "get": {
-        "operationId": "get_pilot_report_by_id_api_v1_executions_pilot_reports__report_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "report_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Report Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedPilotReport"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Consultar un informe piloto guardado por identificador",
+        "summary": "Crear un trabajo científico asíncrono (uso interno entre servicios)",
         "tags": [
           "Executions"
         ]
@@ -7277,7 +6172,7 @@
     },
     "/api/v1/executions/{job_id}": {
       "get": {
-        "operationId": "get_job_status_api_v1_executions__job_id__get",
+        "operationId": "get_execution_job_status_api_v1_executions__job_id__get",
         "parameters": [
           {
             "in": "path",
@@ -7312,10 +6207,13 @@
             "description": "Successful Response"
           },
           "401": {
-            "description": "No autenticado o token inválido."
+            "description": "Usuario no autenticado o token inválido."
+          },
+          "403": {
+            "description": "Sin membresía activa en la organización solicitada."
           },
           "404": {
-            "description": "Trabajo no encontrado o sin acceso en la organización."
+            "description": "Trabajo no encontrado en la organización indicada."
           },
           "422": {
             "content": {
@@ -7337,204 +6235,6 @@
           }
         ],
         "summary": "Consultar estado y resultado de un trabajo científico",
-        "tags": [
-          "Executions"
-        ]
-      }
-    },
-    "/api/v1/executions/{job_id}/artifact": {
-      "get": {
-        "operationId": "get_job_artifact_access_api_v1_executions__job_id__artifact_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelArtifactAccess"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "No autenticado o token inválido."
-          },
-          "404": {
-            "description": "Trabajo no encontrado o sin acceso en la organización."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
-            "description": "Servicio de base de datos no disponible."
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Solicitar acceso temporal al artefacto de un trabajo científico",
-        "tags": [
-          "Executions"
-        ]
-      }
-    },
-    "/api/v1/executions/{job_id}/pilot-report": {
-      "get": {
-        "operationId": "get_pilot_report_by_job_api_v1_executions__job_id__pilot_report_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedPilotReport"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Consultar el informe piloto guardado de un trabajo",
-        "tags": [
-          "Executions"
-        ]
-      },
-      "post": {
-        "operationId": "save_pilot_report_api_v1_executions__job_id__pilot_report_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Job Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/PilotReportSaveRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedPilotReport"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Guardar o actualizar el informe piloto vinculado a un trabajo",
         "tags": [
           "Executions"
         ]
@@ -12637,6 +11337,10 @@
     {
       "description": "Estado y encolado de trabajos de adquisición satelital.",
       "name": "Satellite Acquisition"
+    },
+    {
+      "description": "Creación y consulta de trabajos de ejecución científica.",
+      "name": "Executions"
     }
   ]
 }
