@@ -51,6 +51,9 @@ export default function BaseMap({
 }: BaseMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  // Última geometría dibujada (JSON). Solo se llama a setData y fitBounds cuando
+  // cambia: un re-render con la misma geometría no debe descartar el zoom del usuario.
+  const renderedGeometryRef = useRef<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const navigate = useNavigate();
 
@@ -104,6 +107,7 @@ export default function BaseMap({
       map.off('load', handleLoad);
       map.remove();
       mapRef.current = null;
+      renderedGeometryRef.current = null;
       setMapLoaded(false);
     };
   }, [center, zoom]);
@@ -113,10 +117,15 @@ export default function BaseMap({
     if (!map || !mapLoaded || !geometries) return;
 
     const mapData = geometries as Parameters<GeoJSONSource['setData']>[0];
+    const geometryKey = JSON.stringify(geometries);
+    const geometryChanged = geometryKey !== renderedGeometryRef.current;
+    renderedGeometryRef.current = geometryKey;
     const existingSource = map.getSource(sourceId);
 
     if (existingSource) {
-      (existingSource as GeoJSONSource).setData(mapData);
+      if (geometryChanged) {
+        (existingSource as GeoJSONSource).setData(mapData);
+      }
     } else {
       map.addSource(sourceId, { type: 'geojson', data: mapData });
 
@@ -152,7 +161,7 @@ export default function BaseMap({
     }
 
     const [minX, minY, maxX, maxY] = collectBounds(geometries);
-    if (Number.isFinite(minX) && Number.isFinite(maxY)) {
+    if (geometryChanged && Number.isFinite(minX) && Number.isFinite(maxY)) {
       map.fitBounds(
         [
           [minX, minY],

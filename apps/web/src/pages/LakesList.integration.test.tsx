@@ -107,7 +107,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   const headers = new Headers(init?.headers);
 
   // Vista previa de cobertura del Dashboard (lakes?page=1&limit=5): no es LakesList.
-  if (url.pathname === '/api/v1/lakes' && url.searchParams.has('limit')) {
+  if (url.pathname === '/api/v1/lakes' && url.searchParams.get('limit') === '5') {
     return jsonResponse(paginated([]));
   }
 
@@ -243,8 +243,10 @@ function expectLakesRequests(count: number) {
   expect(lakesRequests).toHaveLength(count);
   for (const request of lakesRequests) {
     expect(request.url.origin + request.url.pathname).toBe(`${API_URL}/lakes`);
-    // LakesList consulta sin parámetros: el Gateway aplica page=1 y limit=10.
-    expect([...request.url.searchParams.keys()]).toEqual([]);
+    // LakesList pide el catálogo completo por páginas de 100 (el máximo del Gateway);
+    // con estas fixtures basta la primera.
+    expect(request.url.searchParams.get('page')).toBe('1');
+    expect(request.url.searchParams.get('limit')).toBe('100');
     expect(request.method).toBe('GET');
     expect(request.authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
   }

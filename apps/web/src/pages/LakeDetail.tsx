@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ApiError, apiClient } from '../services/apiClient';
@@ -115,15 +115,23 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
   const activeStations = stations.filter(
     (station) => station.status?.toLowerCase() === 'active'
   );
-  const geomFeature =
-    !sandbox && lake?.geom
-      ? {
-          type: 'Feature' as const,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          geometry: lake.geom as any,
-          properties: { id: lake.id, nombre: lake.name },
-        }
-      : undefined;
+  // Memoizado: un objeto nuevo en cada render haría que BaseMap repita setData y
+  // fitBounds (y descarte el zoom del usuario) al cambiar cualquier estado del detalle.
+  const lakeId = lake?.id;
+  const lakeGeom = lake?.geom;
+  const lakeName = lake?.name;
+  const geomFeature = useMemo(
+    () =>
+      !sandbox && lakeId && lakeGeom
+        ? {
+            type: 'Feature' as const,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            geometry: lakeGeom as any,
+            properties: { id: lakeId, nombre: lakeName },
+          }
+        : undefined,
+    [sandbox, lakeId, lakeGeom, lakeName],
+  );
 
   const isLakeActive =
     lakeToDisplay?.status?.toLowerCase() === 'active' ||

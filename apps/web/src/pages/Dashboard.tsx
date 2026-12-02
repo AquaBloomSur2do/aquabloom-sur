@@ -281,7 +281,7 @@ export const Dashboard: React.FC = () => {
         <section className="card" aria-labelledby="pilot-title">
           <div className="card-head">
             <div>
-              <h2 id="pilot-title">Estado del piloto científico</h2>
+              <h2 id="pilot-title">Piloto científico</h2>
               <p className="card-note">Accesos a las tareas del equipo.</p>
             </div>
           </div>
@@ -290,7 +290,11 @@ export const Dashboard: React.FC = () => {
               <span className="pilot-dot">C</span>
               <div>
                 <strong>Cobertura actual</strong>
-                <p>Monitoreo activo en lagos del sur de Chile.</p>
+                <p>
+                  {summary
+                    ? `${summary.active_lakes_count} ${summary.active_lakes_count === 1 ? 'lago activo' : 'lagos activos'} en el sur de Chile.`
+                    : 'Lagos monitoreados en el sur de Chile.'}
+                </p>
               </div>
             </li>
             <li>
@@ -298,8 +302,8 @@ export const Dashboard: React.FC = () => {
               <div>
                 <strong>Revisión de datasets</strong>
                 <p>
-                  Operativa.{' '}
-                  <Link to="/datasets/review">Aprobar candidatos pendientes</Link>
+                  <Link to="/datasets/review">Revisar y aprobar candidatos</Link>{' '}
+                  antes de publicarlos.
                 </p>
               </div>
             </li>
