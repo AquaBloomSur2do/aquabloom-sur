@@ -4,8 +4,10 @@ import base64
 import binascii
 import os
 import re
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
@@ -43,6 +45,8 @@ SENSITIVE_ENV_MARKERS: tuple[str, ...] = (
     "PASSWD",
 )
 CONTROL_OR_SPACE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
+# Sin STORAGE_ROOT (solo fuera de producción) los archivos van a una carpeta temporal.
+DEFAULT_LOCAL_STORAGE_DIRNAME = "aquabloom-storage"
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,6 +340,81 @@ def _validate_gateway_limits(
         )
 
 
+def _probe_writable_directory(path: Path) -> None:
+    """Crea la carpeta si falta y verifica que se pueda escribir en ella (`OSError` si no)."""
+    path.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=path):
+        pass
+
+
+def _validate_storage(
+    cfg: Settings,
+    issues: list[ConfigValidationIssue],
+) -> None:
+    """`STORAGE_ROOT` (volumen persistente) y la carpeta temporal de las subidas.
+
+    - Producción: `STORAGE_ROOT` es obligatoria, absoluta y escribible.
+    - Staging: si se define, debe cumplir lo mismo.
+    - Producción: debe existir una carpeta temporal escribible (`TMPDIR`). Con la raíz
+      de solo lectura de Kubero, Starlette no puede volcar las partes multipart a
+      `/tmp`; si `TMPDIR` apunta a una carpeta que aún no existe dentro del volumen,
+      se crea aquí.
+    """
+    is_production = cfg.environment.strip().lower() == "production"
+    raw_root = (cfg.storage_root or "").strip()
+    if not raw_root:
+        if is_production:
+            issues.append(
+                ConfigValidationIssue(
+                    variable="STORAGE_ROOT",
+                    reason="carpeta de almacenamiento obligatoria no definida.",
+                    sanitized_value="",
+                )
+            )
+    else:
+        root = Path(raw_root).expanduser()
+        if not root.is_absolute():
+            issues.append(
+                ConfigValidationIssue(
+                    variable="STORAGE_ROOT",
+                    reason="debe ser una ruta absoluta.",
+                    sanitized_value=raw_root,
+                )
+            )
+        else:
+            try:
+                _probe_writable_directory(root)
+            except OSError:
+                issues.append(
+                    ConfigValidationIssue(
+                        variable="STORAGE_ROOT",
+                        reason="no es una carpeta escribible.",
+                        sanitized_value=raw_root,
+                    )
+                )
+
+    if not is_production:
+        return
+    raw_tmpdir = os.environ.get("TMPDIR", "").strip()
+    try:
+        if raw_tmpdir:
+            Path(raw_tmpdir).mkdir(parents=True, exist_ok=True)
+            tempfile.tempdir = None  # recalcula la carpeta temporal con TMPDIR ya creada
+        with tempfile.TemporaryFile():
+            pass
+    except OSError:
+        issues.append(
+            ConfigValidationIssue(
+                variable="TMPDIR",
+                reason=(
+                    "no hay una carpeta temporal escribible para las subidas "
+                    "(definir TMPDIR dentro del volumen, p. ej. /app/data/tmp)."
+                ),
+                sanitized_value=raw_tmpdir,
+            )
+        )
+
+
 def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
     """Valida la configuración de dependencias y credenciales al arrancar."""
     secret_values = _collect_secret_values(cfg)
@@ -396,6 +475,7 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
             )
 
     _validate_gateway_limits(cfg, issues)
+    _validate_storage(cfg, issues)
 
     diagnostic = build_startup_diagnostic(
         cfg,
@@ -441,6 +521,10 @@ class Settings(BaseSettings):
     # Clave AES-256-GCM (base64url de 32 bytes) que cifra `user_mfa.encrypted_secret`.
     # Opcional: sin ella, los endpoints MFA y el login de cuentas con MFA responden 503.
     mfa_encryption_key: SecretStr | None = None
+    # Carpeta de archivos importados (`core/file_storage.py`). En Kubero apunta al
+    # volumen persistente (`/app/data`). Obligatoria en producción; fuera de ella, si
+    # falta, se usa `<carpeta temporal del sistema>/aquabloom-storage`.
+    storage_root: str | None = None
 
     # Legado Supabase: opcional y sin uso en el núcleo; se elimina al terminar Tanda 1.
     supabase_url: str | None = None
@@ -483,6 +567,14 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",")]
+
+    @property
+    def resolved_storage_root(self) -> Path:
+        """Raíz efectiva del almacenamiento de archivos (ver `storage_root`)."""
+        raw_root = (self.storage_root or "").strip()
+        if raw_root:
+            return Path(raw_root).expanduser()
+        return Path(tempfile.gettempdir()) / DEFAULT_LOCAL_STORAGE_DIRNAME
 
     @property
     def deployed_commit(self) -> str:
