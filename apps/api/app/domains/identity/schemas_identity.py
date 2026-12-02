@@ -6,12 +6,6 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 
-class ErrorResponse(BaseModel):
-    error: str
-    message: str
-    details: dict | None = None
-
-
 class MembershipCreate(BaseModel):
     profile_id: UUID
     role: Literal["admin", "member"]

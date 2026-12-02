@@ -43,6 +43,7 @@ from uuid import UUID, uuid4
 import jwt
 import psycopg
 from fastapi import Depends, Header, HTTPException, Request, Security, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
 
@@ -589,9 +590,15 @@ def require_organization_role(
             try:
                 organization_id = UUID(str(raw_org_id))
             except (TypeError, ValueError) as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="Identificador de organización inválido en la ruta.",
+                raise RequestValidationError(
+                    [
+                        {
+                            "type": "uuid_parsing",
+                            "loc": ("path", org_id_param),
+                            "msg": "Input should be a valid UUID",
+                            "input": raw_org_id,
+                        }
+                    ]
                 ) from exc
             membership = _verify_organization_membership(
                 str(current_user["id"]), organization_id, normalized

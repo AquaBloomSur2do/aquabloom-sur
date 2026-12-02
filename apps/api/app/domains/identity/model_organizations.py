@@ -90,11 +90,15 @@ def get_active_membership(
 ) -> dict | None:
     return fetch_one(
         """
-        SELECT id, user_id, organization_id, role, status
-        FROM public.memberships
-        WHERE organization_id = %s
-          AND user_id = %s
-          AND status = 'active'
+        SELECT m.id, m.user_id, m.organization_id, m.role, m.status
+        FROM public.memberships AS m
+        JOIN public.organizations AS o ON o.id = m.organization_id
+        JOIN public.users AS u ON u.id = m.user_id
+        WHERE m.organization_id = %s
+          AND m.user_id = %s
+          AND m.status = 'active'
+          AND o.status = 'active'
+          AND u.status = 'active'
         """,
         (str(organization_id), str(user_id)),
     )

@@ -10,6 +10,8 @@ from apps.api.app.core.auth import create_access_token
 from apps.api.app.domains.identity import model_organizations
 from apps.api.tests.test_openapi_contracts import assert_response_matches_openapi
 
+UNREACHABLE_DSN = "postgresql://nadie:nada@127.0.0.1:1/inexistente?connect_timeout=1"
+
 
 def _assert_correlation(response) -> dict:
     body = response.json()
@@ -182,6 +184,20 @@ def test_create_organization_duplicate_identifier_returns_409_and_rolls_back(
         _cleanup_org_audit(org_id)
 
 
+def test_create_organization_uppercase_identifier_returns_422(
+    api_client, create_pg_user
+) -> None:
+    admin = create_pg_user(role="administrador")
+    response = api_client.post(
+        "/api/v1/organizations",
+        json={"name": "Org Mayúsculas", "identifier": "Con_Mayusculas"},
+        headers=admin["headers"],
+    )
+    assert response.status_code == 422
+    body = _assert_correlation(response)
+    assert body["error"] == "Validation Error"
+
+
 @pytest.mark.parametrize("non_admin_role", ["auditor", "investigador", "supervisor"])
 def test_create_organization_requires_global_admin(
     api_client, create_pg_user, non_admin_role: str
@@ -305,6 +321,24 @@ def test_list_organization_members_404_and_403(
     _assert_correlation(forbidden_inactive)
 
 
+def test_list_organization_members_inactive_organization_returns_403(
+    api_client, create_pg_user, create_pg_organization
+) -> None:
+    member = create_pg_user()
+    org = create_pg_organization(members=[(member, "member", "active")])
+    database.execute(
+        "UPDATE public.organizations SET status = 'inactive' WHERE id = %s",
+        (org["id"],),
+    )
+
+    response = api_client.get(
+        f"/api/v1/organizations/{org['id']}/members",
+        headers=member["headers"],
+    )
+    assert response.status_code == 403
+    _assert_correlation(response)
+
+
 def test_add_organization_member_returns_200_and_validates_business_rules(
     api_client, create_pg_user, create_pg_organization
 ) -> None:
@@ -368,6 +402,41 @@ def test_add_organization_member_returns_200_and_validates_business_rules(
     _assert_correlation(already_admin_elsewhere)
 
 
+def test_add_organization_member_invalid_path_uuid_returns_422_validation_error(
+    api_client, create_pg_user, create_pg_organization
+) -> None:
+    org_admin = create_pg_user()
+    target = create_pg_user()
+    create_pg_organization(members=[(org_admin, "admin", "active")])
+
+    response = api_client.post(
+        "/api/v1/organizations/no-es-uuid/members",
+        json={"profile_id": str(target["id"]), "role": "member"},
+        headers=org_admin["headers"],
+    )
+    assert response.status_code == 422
+    body = _assert_correlation(response)
+    assert body["error"] == "Validation Error"
+    assert body["details"][0]["loc"] == ["path", "id"]
+
+
+def test_add_organization_member_invalid_role_returns_422(
+    api_client, create_pg_user, create_pg_organization
+) -> None:
+    org_admin = create_pg_user()
+    target = create_pg_user()
+    org = create_pg_organization(members=[(org_admin, "admin", "active")])
+
+    response = api_client.post(
+        f"/api/v1/organizations/{org['id']}/members",
+        json={"profile_id": str(target["id"]), "role": "owner"},
+        headers=org_admin["headers"],
+    )
+    assert response.status_code == 422
+    body = _assert_correlation(response)
+    assert body["error"] == "Validation Error"
+
+
 def test_add_organization_member_requires_org_admin_403(
     api_client, create_pg_user, create_pg_organization
 ) -> None:
@@ -419,3 +488,48 @@ def test_add_organization_member_rejects_revoked_session(
     assert response.status_code == 401
     assert response.json()["details"] == {"code": "SESSION_REVOKED"}
     _assert_correlation(response)
+
+
+def test_organizations_endpoints_require_authentication_401(
+    api_client, create_pg_organization
+) -> None:
+    org = create_pg_organization()
+
+    r1 = api_client.post(
+        "/api/v1/organizations",
+        json={"name": "Sin Token", "identifier": f"no-tok-{uuid4().hex[:8]}"},
+    )
+    assert r1.status_code == 401
+    _assert_correlation(r1)
+
+    r2 = api_client.get("/api/v1/organizations/profiles")
+    assert r2.status_code == 401
+    _assert_correlation(r2)
+
+    r3 = api_client.get(f"/api/v1/organizations/{org['id']}/members")
+    assert r3.status_code == 401
+    _assert_correlation(r3)
+
+    r4 = api_client.post(
+        f"/api/v1/organizations/{org['id']}/members",
+        json={"profile_id": str(uuid4()), "role": "member"},
+    )
+    assert r4.status_code == 401
+    _assert_correlation(r4)
+
+
+def test_create_organization_database_unavailable_returns_503(
+    api_client, create_pg_user, restore_pg_pool
+) -> None:
+    admin = create_pg_user(role="administrador")
+    database.init_db_pool(UNREACHABLE_DSN, timeout=1)
+
+    response = api_client.post(
+        "/api/v1/organizations",
+        json={"name": "Org Sin BD", "identifier": f"no-db-{uuid4().hex[:8]}"},
+        headers=admin["headers"],
+    )
+    assert response.status_code == 503
+    body = _assert_correlation(response)
+    assert body["error"] == "ServiceUnavailable"
+    assert "postgresql://" not in response.text
