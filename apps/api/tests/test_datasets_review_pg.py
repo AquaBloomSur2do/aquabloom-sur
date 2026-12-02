@@ -10,7 +10,7 @@
 - Al publicar, el CSV (`acquisition_date,ndci,chlorophyll_a`) queda en `STORAGE_ROOT`
   y su SHA-256 coincide con `dataset.training_manifests`.
 
-Sin FakeSupabase, sin mocks de BD y sin `dependency_overrides`. Datos sintéticos que
+Sin mocks de BD y sin `dependency_overrides`. Datos sintéticos que
 se borran por id; al final se comprueba que no quede ninguna fila.
 """
 

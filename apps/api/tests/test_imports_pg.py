@@ -600,10 +600,6 @@ def _set_production_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "DATABASE_URL", "postgresql://aquabloom:clave-sintetica@db:5432/aquabloom"
     )
     monkeypatch.setenv("JWT_SECRET", "jwt-sintetico-de-produccion-de-32-caracteres")
-    monkeypatch.setenv("SATELLITE_SERVICE_URL", "http://satellite:8002")
-    monkeypatch.setenv("SCIENTIFIC_SERVICE_URL", "http://scientific:8003")
-    for name in ("SUPABASE_URL", "SUPABASE_KEY", "SUPABASE_JWT_SECRET", "CORE_API_URL"):
-        monkeypatch.delenv(name, raising=False)
 
 
 def _startup_issue_variables(excinfo: pytest.ExceptionInfo) -> set[str]:

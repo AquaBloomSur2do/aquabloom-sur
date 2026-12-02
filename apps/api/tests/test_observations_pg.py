@@ -1,7 +1,7 @@
 """Alta de escenas (`POST /api/v1/lakes/{lake_id}/scenes`) y observaciones espectrales
 (`POST` y `GET /api/v1/observations`) contra PostgreSQL REAL (`schema_pg_real.sql`).
 
-Sin FakeSupabase, sin mocks de BD y sin `dependency_overrides`. Usuarios, organizaciones,
+Sin mocks de BD y sin `dependency_overrides`. Usuarios, organizaciones,
 lagos, estaciones, muestras, escenas y observaciones son filas SINTÉTICAS que se borran
 por id y en orden de claves foráneas. Al final se verifica que no quede ninguna fila.
 """
@@ -17,7 +17,6 @@ from starlette.routing import NoMatchFound
 
 from apps.api.app.core import database
 from apps.api.app.core.database import Jsonb
-from apps.api.app.gateway import service_gateway
 from apps.api.tests.test_openapi_contracts import assert_response_matches_openapi
 
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
@@ -810,10 +809,6 @@ def test_listar_observaciones_de_escena_inexistente_da_404(
 def test_observaciones_no_pasan_por_el_proxy_de_satellite(
     api_client, org_scope, sat_cleanup, monkeypatch
 ):
-    def _proxy_prohibido(*_args, **_kwargs):
-        raise AssertionError("/api/v1/observations no debe reenviarse a satellite")
-
-    monkeypatch.setattr(service_gateway.httpx, "AsyncClient", _proxy_prohibido)
 
     created = _post_observation(
         api_client, sat_cleanup, org_scope["headers"], _observation_body(org_scope)

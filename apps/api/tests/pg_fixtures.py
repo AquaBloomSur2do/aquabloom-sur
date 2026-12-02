@@ -1,6 +1,6 @@
 """Fixtures reutilizables para pruebas contra PostgreSQL 17.12 REAL (esquema desplegado).
 
-Sin FakeSupabase, sin FakeDatabase, sin MagicMock de BD y sin dependency_overrides:
+Sin FakeDatabase, sin MagicMock de BD y sin dependency_overrides:
 las pruebas usan el mismo pool (`apps.api.app.core.database`) que la API en vivo.
 
 Registro en un archivo de pruebas de Tanda 1:

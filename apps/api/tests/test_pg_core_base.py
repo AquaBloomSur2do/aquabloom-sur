@@ -1,6 +1,6 @@
 """PR Base P0: núcleo de la API contra PostgreSQL 17.12 REAL (esquema desplegado).
 
-CERO FakeSupabase, CERO FakeDatabase, CERO MagicMock de BD y CERO
+CERO FakeDatabase, CERO MagicMock de BD y CERO
 dependency_overrides de BD o auth. Datos 100 % sintéticos. Ejecutar con:
 
     REQUIRE_PG_INTEGRATION=1 TEST_DATABASE_URL=postgresql://... \\
@@ -917,7 +917,7 @@ def test_refresh_tokens_son_unicos_y_hash_sha256():
         ),
         (lambda: _signed_token(exp=int(time.time()) - 10), "TOKEN_EXPIRED"),
         (
-            lambda: _signed_token(iss="https://proyecto.supabase.co/auth/v1"),
+            lambda: _signed_token(iss="https://emisor-externo.example/auth/v1"),
             "INVALID_ISSUER",
         ),
         (lambda: _signed_token(aud="authenticated"), "INVALID_AUDIENCE"),
@@ -1015,17 +1015,14 @@ def test_correlation_id_invalido_se_reemplaza_por_uuid(api_client):
     assert len(correlation_id) == 36
 
 
-# --- 10. Configuración sin Supabase ------------------------------------------------
+# --- 10. Configuración por defecto -----------------------------------------------
 
 
-def test_settings_funciona_sin_variables_de_supabase(monkeypatch):
-    for name in ("SUPABASE_URL", "SUPABASE_KEY", "SUPABASE_JWT_SECRET"):
-        monkeypatch.delenv(name, raising=False)
+def test_settings_usa_valores_por_defecto_del_jwt_propio(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", "secreto-de-prueba-de-al-menos-32-caracteres")
 
     cfg = Settings(_env_file=None)
 
-    assert cfg.supabase_url is None and cfg.supabase_key is None
     assert cfg.jwt_issuer == "aquabloom-sur"
     assert cfg.access_token_ttl_seconds == 1200
     assert cfg.refresh_token_ttl_seconds == 604800
@@ -1051,12 +1048,12 @@ def test_settings_rechaza_jwt_secret_corto(monkeypatch):
         Settings(_env_file=None)
 
 
-def test_app_importa_sin_supabase_en_un_proceso_limpio(tmp_path, pg_conninfo):
-    """Proceso nuevo, sin .env ni variables SUPABASE_*: la app importa y responde."""
+def test_app_importa_en_un_proceso_limpio(tmp_path, pg_conninfo):
+    """Proceso nuevo, sin .env: la app importa y responde."""
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("SUPABASE") and key != "PYTEST_CURRENT_TEST"
+        if key != "PYTEST_CURRENT_TEST"
     }
     env.update(
         PYTHONPATH=str(REPO_ROOT),

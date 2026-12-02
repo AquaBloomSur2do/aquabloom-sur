@@ -1,4 +1,4 @@
-"""SQL de muestras in situ sobre `public.samples` (PostgreSQL, sin Supabase).
+"""SQL de muestras in situ sobre `public.samples` (PostgreSQL).
 
 - `public.samples` no tiene `organization_id`: el ámbito sale de la estación → lago
   → `lakes.organization_id`.

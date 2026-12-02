@@ -6,7 +6,6 @@ import { ApiError, apiClient } from '../services/apiClient';
 import {
   createResource,
   createVersion,
-  decideLibraryReviewRequest,
   deleteVersionFile,
   downloadVersionFile,
   fetchActiveLibraryLakes,
@@ -24,7 +23,6 @@ vi.mock('../services/library', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/library')>()),
   createResource: vi.fn(),
   createVersion: vi.fn(),
-  decideLibraryReviewRequest: vi.fn(),
   deleteVersionFile: vi.fn(),
   downloadVersionFile: vi.fn(),
   fetchActiveLibraryLakes: vi.fn(),
@@ -415,7 +413,6 @@ describe('Library pages', () => {
         reason: 'Aprobado tras revisión técnica',
       }),
     );
-    expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
   });
 
   describe('archivo de la versión (A3)', () => {

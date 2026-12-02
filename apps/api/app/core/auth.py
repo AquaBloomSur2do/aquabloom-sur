@@ -424,12 +424,7 @@ def verify_bearer_token(
     return verify_jwt(credentials.credentials)
 
 
-# Alias temporal: los dominios (y sus pruebas) dependen de este nombre. Ya NO valida
-# tokens de Supabase: es exactamente `verify_bearer_token`.
-verify_supabase_jwt = verify_bearer_token
-
-
-def optional_verify_supabase_jwt(
+def optional_verify_bearer_token(
     credentials: HTTPAuthorizationCredentials | None = Security(optional_security),  # noqa: B008
 ) -> dict | None:
     if credentials is None:
@@ -438,7 +433,7 @@ def optional_verify_supabase_jwt(
 
 
 def get_current_user(
-    payload: dict = Security(verify_supabase_jwt),  # noqa: B008
+    payload: dict = Security(verify_bearer_token),  # noqa: B008
 ) -> dict[str, Any]:
     """Usuario ACTUAL desde PostgreSQL (`public.users` + `public.profiles`).
 
@@ -619,7 +614,7 @@ def require_organization_role(
 
     def checker(
         organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
-        payload: dict = Security(verify_supabase_jwt),  # noqa: B008
+        payload: dict = Security(verify_bearer_token),  # noqa: B008
     ) -> dict[str, Any]:
         membership = _verify_organization_membership(
             str(payload["sub"]), organization_id, normalized

@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from apps.api.app.core.auth import (
     get_current_principal,
     get_current_user,
-    optional_verify_supabase_jwt,
+    optional_verify_bearer_token,
     require_catalog_create_permission,
     require_catalog_disable_permission,
     require_catalog_update_permission,
@@ -44,7 +44,7 @@ def _lake_not_found(lake_id: UUID) -> HTTPException:
 
 
 def get_optional_principal(
-    payload: dict | None = Depends(optional_verify_supabase_jwt),  # noqa: B008
+    payload: dict | None = Depends(optional_verify_bearer_token),  # noqa: B008
 ) -> dict[str, Any] | None:
     """Bearer opcional: sin token es anónimo; con token, el usuario vigente de la BD.
 

@@ -8,7 +8,7 @@
   SOLO de la versión pedida (escenas de `dataset.memberships`, sus observaciones y
   las muestras de esas observaciones), checksums determinísticos, 401/403/404/503.
 
-Sin FakeSupabase, sin mocks de BD y sin `dependency_overrides`. Todos los datos son
+Sin mocks de BD y sin `dependency_overrides`. Todos los datos son
 sintéticos y se borran por id; al final se comprueba que no quede ninguna fila.
 """
 

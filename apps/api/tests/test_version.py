@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import ExitStack
 
-import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -15,7 +14,6 @@ from apps.api.app.core.system import get_system_settings
 from apps.api.app.core.system import router as system_router
 from apps.api.app.gateway.health_gateway import (
     get_database_health_checker,
-    get_health_http_client_factory,
     get_health_settings,
 )
 from apps.api.app.main import app as core_app
@@ -23,13 +21,9 @@ from apps.api.app.main import app as core_app
 FORBIDDEN_CONFIG_KEYS = {
     "environment",
     "cors_origins",
-    "core_api_url",
-    "satellite_service_url",
-    "scientific_service_url",
     "internal_service_token",
-    "supabase_url",
-    "supabase_key",
-    "supabase_jwt_secret",
+    "database_url",
+    "jwt_secret",
     "settings",
     "env",
 }
@@ -45,12 +39,8 @@ def _build_settings(
         environment="test",
         git_sha=git_sha,
         app_version=app_version,
-        supabase_url="https://internal-project.supabase.co",
-        supabase_key="super-secret-supabase-key",
-        supabase_jwt_secret="super-secret-jwt-value",
         internal_service_token="super-secret-internal-token",
-        satellite_service_url="http://satellite-internal:8002",
-        scientific_service_url="http://scientific-internal:8003",
+        database_url="postgresql://interno:clave-db-secreta@db-interna:5432/aquabloom",
     )
 
 
@@ -92,8 +82,6 @@ def core_app_client() -> Generator[Callable[..., TestClient], None, None]:
 def test_settings_resolves_deployed_commit_from_environment(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
-    monkeypatch.setenv("SUPABASE_KEY", "test-key")
     monkeypatch.delenv("GIT_SHA", raising=False)
     monkeypatch.setenv("APP_VERSION", "f082c02")
 
@@ -161,15 +149,6 @@ def test_version_and_health_do_not_leak_internal_configuration(
 ):
     test_settings = _build_settings(git_sha="deadbeef")
 
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"status": "ok"})
-
-    def http_client_factory(timeout_seconds: float) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            timeout=timeout_seconds,
-            transport=httpx.MockTransport(handler),
-        )
-
     monkeypatch.setitem(
         core_app.dependency_overrides,
         get_health_settings,
@@ -180,21 +159,14 @@ def test_version_and_health_do_not_leak_internal_configuration(
         get_database_health_checker,
         lambda: lambda: {"status": "ok"},
     )
-    monkeypatch.setitem(
-        core_app.dependency_overrides,
-        get_health_http_client_factory,
-        lambda: http_client_factory,
-    )
     client = core_app_client(test_settings)
 
     internal_values = [
-        test_settings.supabase_url,
-        test_settings.supabase_key.get_secret_value(),
-        test_settings.satellite_service_url,
-        test_settings.scientific_service_url,
+        test_settings.database_url.get_secret_value(),
+        "clave-db-secreta",
         test_settings.cors_origins,
         test_settings.internal_service_token.get_secret_value(),
-        test_settings.supabase_jwt_secret.get_secret_value(),
+        test_settings.jwt_secret.get_secret_value(),
     ]
 
     version_response = client.get("/api/v1/version")

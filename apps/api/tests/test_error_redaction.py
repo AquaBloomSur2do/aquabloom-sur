@@ -1,17 +1,13 @@
 import logging
-import os
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_KEY", "test-service-key")
-
 from apps.api.app.core import database as api_database
-from apps.api.app.core.auth import verify_supabase_jwt
+from apps.api.app.core.auth import verify_bearer_token
 from apps.api.app.main import app
 
-FAKE_SECRET = "supabase-service-key-S3-87-DO-NOT-LEAK"
+FAKE_SECRET = "service-key-S3-87-DO-NOT-LEAK"
 FAKE_JWT = "eyJhbGciOiJIUzI1NiJ9.FAKE-JWT-S3-87"
 FAKE_INTERNAL_TOKEN = "internal-token-S3-87-DO-NOT-LEAK"
 TRACE_ID = "trace-s3-87-api"
@@ -62,13 +58,13 @@ def test_unhandled_exception_returns_generic_error_with_correlation(caplog):
             f"Traceback (most recent call last): {FAKE_SECRET} {FAKE_JWT}"
         )
 
-    app.dependency_overrides[verify_supabase_jwt] = raise_internal
+    app.dependency_overrides[verify_bearer_token] = raise_internal
     try:
         response = TestClient(app, raise_server_exceptions=False).get(
             "/api/test-permission", headers=_headers()
         )
     finally:
-        app.dependency_overrides.pop(verify_supabase_jwt, None)
+        app.dependency_overrides.pop(verify_bearer_token, None)
 
     _assert_generic_internal_error(response)
     _assert_logs_are_safe(caplog, "apps.api.app.core.handlers")
@@ -83,13 +79,13 @@ def test_http_500_detail_is_sanitized(caplog):
             detail=f"Fallo interno {FAKE_SECRET} {FAKE_JWT}",
         )
 
-    app.dependency_overrides[verify_supabase_jwt] = raise_http_500
+    app.dependency_overrides[verify_bearer_token] = raise_http_500
     try:
         response = TestClient(app, raise_server_exceptions=False).get(
             "/api/test-permission", headers=_headers()
         )
     finally:
-        app.dependency_overrides.pop(verify_supabase_jwt, None)
+        app.dependency_overrides.pop(verify_bearer_token, None)
 
     _assert_generic_internal_error(response)
     _assert_logs_are_safe(caplog, "apps.api.app.main")

@@ -19,21 +19,6 @@ export interface LibraryLakeOption {
 
 export type LibraryReviewDecision = 'approved' | 'changes_requested';
 
-export type LibraryReviewRequestStatus = 'submitted' | LibraryReviewDecision;
-
-export interface LibraryReviewRequest {
-  id: string;
-  resource_version_id: string;
-  organization_id: string;
-  author_id: string;
-  status: LibraryReviewRequestStatus;
-  decision: LibraryReviewDecision | null;
-  reason: string | null;
-  submitted_at: string;
-  decided_by: string | null;
-  decided_at: string | null;
-}
-
 export interface LibraryReviewDecisionInput {
   decision: LibraryReviewDecision;
   reason: string;
@@ -285,33 +270,6 @@ export async function reviewLibraryVersion(
   }
   return apiClient.post<LibraryVersionReviewResponse>(
     `library/versions/${encodeURIComponent(versionId)}/reviews`,
-    { decision: input.decision, reason: trimmedReason },
-    { signal }
-  );
-}
-
-export async function submitLibraryVersionForReview(
-  versionId: string,
-  signal?: AbortSignal
-): Promise<LibraryReviewRequest> {
-  return apiClient.post<LibraryReviewRequest>(
-    `library/versions/${encodeURIComponent(versionId)}/review-requests`,
-    undefined,
-    { signal }
-  );
-}
-
-export async function decideLibraryReviewRequest(
-  reviewRequestId: string,
-  input: LibraryReviewDecisionInput,
-  signal?: AbortSignal
-): Promise<LibraryReviewRequest> {
-  const trimmedReason = input.reason.trim();
-  if (trimmedReason === '') {
-    throw new Error('Debes indicar un motivo para registrar la decisión.');
-  }
-  return apiClient.post<LibraryReviewRequest>(
-    `library/review-requests/${encodeURIComponent(reviewRequestId)}/decision`,
     { decision: input.decision, reason: trimmedReason },
     { signal }
   );

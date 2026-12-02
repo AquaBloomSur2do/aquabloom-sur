@@ -1,6 +1,6 @@
 """Auth propio contra PostgreSQL 17.12 REAL: register, login, refresh, logout y me.
 
-CERO FakeSupabase, CERO mocks de BD y CERO dependency_overrides. Solo se ajusta
+CERO mocks de BD y CERO dependency_overrides. Solo se ajusta
 `settings.allow_registration` (configuración, no BD). Datos 100 % sintéticos que se
 borran al terminar. Ejecutar con:
 

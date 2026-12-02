@@ -1,4 +1,4 @@
-"""SQL del manifiesto de una versión de dataset (PostgreSQL, sin Supabase).
+"""SQL del manifiesto de una versión de dataset (PostgreSQL).
 
 Todo se lee filtrando por la versión pedida (nunca de forma global):
 - **Versión:** `dataset.versions` unida a `dataset.datasets` (dueña: organización).

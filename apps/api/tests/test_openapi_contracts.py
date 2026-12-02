@@ -8,12 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
+
 from apps.api.app.core.auth import get_current_principal, get_current_user
-from apps.api.app.core.auth import verify_supabase_jwt as api_verify_jwt
+from apps.api.app.core.auth import verify_bearer_token as api_verify_jwt
 from apps.api.app.core.config import settings as api_settings
 from apps.api.app.domains.dataset import training_service_dataset
 from apps.api.app.domains.dataset.training_schemas_dataset import (
@@ -21,20 +20,8 @@ from apps.api.app.domains.dataset.training_schemas_dataset import (
 )
 from apps.api.app.domains.executions import controller_executions
 from apps.api.app.main import app as api_app
-from apps.satellite.app.core.auth import (
-    verify_supabase_jwt as satellite_verify_jwt,
-)
-from apps.satellite.app.domains.scenes import controller_scenes
-from apps.satellite.app.main import app as satellite_app
-from apps.scientific.app.core.config import settings as scientific_settings
-from apps.scientific.app.core.dependencies import require_authenticated_user
-from apps.scientific.app.domains.execution import controller_execution
-from apps.scientific.app.domains.prediction import controller_prediction
-from apps.scientific.app.main import app as scientific_app
 
 api_client = TestClient(api_app)
-satellite_client = TestClient(satellite_app)
-scientific_client = TestClient(scientific_app)
 
 USER_ID = "11111111-1111-4111-8111-111111111111"
 ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
@@ -258,58 +245,8 @@ def override_auth_and_internal_token(monkeypatch):
         "internal_service_token",
         SecretStr("test-secret-token"),
     )
-    monkeypatch.setattr(
-        scientific_settings,
-        "internal_service_token",
-        SecretStr("test-secret-token"),
-    )
     monkeypatch.setitem(api_app.dependency_overrides, api_verify_jwt, _fake_user)
-    monkeypatch.setitem(
-        satellite_app.dependency_overrides, satellite_verify_jwt, _fake_user
-    )
     monkeypatch.setitem(api_app.dependency_overrides, get_current_user, _fake_user)
-    monkeypatch.setitem(
-        scientific_app.dependency_overrides, require_authenticated_user, _fake_user
-    )
-
-
-def test_scene_endpoint_response_matches_openapi(monkeypatch):
-    """Verifica respuesta real de listado de escenas contra OpenAPI (S2-180)."""
-    monkeypatch.setattr(controller_scenes, "supabase", object())
-    monkeypatch.setattr(
-        controller_scenes,
-        "list_scenes_service",
-        lambda *_args, **_kwargs: {
-            "items": [
-                {
-                    "id": SCENE_ID,
-                    "lake_id": LAKE_ID,
-                    "scene_identifier": "S2A_MSIL2A_20261120_VILLARRICA",
-                    "acquisition_date": "2026-11-20",
-                    "created_at": datetime.now(UTC).isoformat(),
-                }
-            ],
-            "page": 1,
-            "page_size": 10,
-            "total": 1,
-        },
-    )
-
-    response = satellite_client.get(
-        "/api/v1/scenes",
-        params={
-            "lake_id": LAKE_ID,
-            "start_date": "2026-11-01",
-            "end_date": "2026-11-30",
-            "page": 1,
-            "page_size": 10,
-        },
-    )
-
-    assert response.status_code == 200
-    assert_response_matches_openapi(
-        satellite_client, "/api/v1/scenes", "get", 200, response.json()
-    )
 
 
 def test_dataset_training_manifest_response_matches_openapi(monkeypatch):
@@ -429,68 +366,4 @@ def test_execution_job_create_and_status_responses_match_openapi(monkeypatch):
         "get",
         200,
         status_response.json(),
-    )
-
-
-def test_estimation_and_prediction_responses_match_openapi(monkeypatch):
-    """Verifica respuestas reales de estimación y predicción contra OpenAPI (S2-180)."""
-    monkeypatch.setattr(controller_execution, "supabase", object())
-    monkeypatch.setattr(
-        controller_execution,
-        "create_execution_job_service",
-        lambda *_args, **_kwargs: {
-            "job_id": JOB_ID,
-            "status": "queued",
-            "status_url": f"/api/v1/executions/{JOB_ID}",
-        },
-    )
-
-    estimation_response = scientific_client.post(
-        "/api/v1/executions/",
-        json={
-            "job_type": "estimation",
-            "config": {"model_id": MODEL_VERSION_ID, "scene_id": SCENE_ID},
-        },
-        headers=EXECUTION_HEADERS,
-    )
-    assert estimation_response.status_code == 202
-    assert_response_matches_openapi(
-        scientific_client,
-        "/api/v1/executions/",
-        "post",
-        202,
-        estimation_response.json(),
-    )
-
-    monkeypatch.setattr(controller_prediction, "supabase", object())
-    monkeypatch.setattr(
-        controller_prediction,
-        "create_prediction_service",
-        lambda *_args, **_kwargs: {
-            "id": str(uuid.uuid4()),
-            "model_version_id": MODEL_VERSION_ID,
-            "scene_id": SCENE_ID,
-            "result": {"chlorophyll_a": 12.5, "unit": "ug/L"},
-            "rules": [{"rule_id": "cloud-mask", "version": "1.0", "parameters": {}}],
-            "created_at": datetime.now(UTC).isoformat(),
-        },
-    )
-
-    prediction_response = scientific_client.post(
-        "/api/v1/predictions/",
-        json={
-            "model_version_id": MODEL_VERSION_ID,
-            "scene_id": SCENE_ID,
-            "result": {"chlorophyll_a": 12.5, "unit": "ug/L"},
-            "rules": [{"rule_id": "cloud-mask", "version": "1.0"}],
-        },
-        headers=INTERNAL_HEADERS,
-    )
-    assert prediction_response.status_code == 201
-    assert_response_matches_openapi(
-        scientific_client,
-        "/api/v1/predictions/",
-        "post",
-        201,
-        prediction_response.json(),
     )

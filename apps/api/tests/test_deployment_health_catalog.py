@@ -3,22 +3,17 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_KEY", "test-key")
-
 from apps.api.app.core.config import Settings
 from apps.api.app.core.system import get_system_settings
 from apps.api.app.domains.catalog import service_lakes
 from apps.api.app.gateway.health_gateway import (
     get_database_health_checker,
-    get_health_http_client_factory,
     get_health_settings,
 )
 from apps.api.app.main import app
@@ -308,28 +303,9 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
         _env_file=None,
         environment="staging",
         database_url="postgresql://aquabloom@localhost:5432/aquabloom",
-        supabase_url="https://example.supabase.co",
-        supabase_key="test-key",
-        supabase_jwt_secret=None,
         internal_service_token=None,
         git_sha="349e8b6",
     )
-
-    class FakeHttpResponse:
-        status_code = 200
-
-        def json(self) -> dict[str, str]:
-            return {"status": "ok"}
-
-    class FakeAsyncClient:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-        async def get(self, _url: str, headers: dict[str, str] | None = None):
-            return FakeHttpResponse()
 
     def fake_db_checker() -> dict[str, Any]:
         return {"status": "ok", "detail": "Conectado"}
@@ -358,9 +334,6 @@ def test_verify_deployment_integrates_with_real_gateway_routes(
     app.dependency_overrides[get_system_settings] = lambda: candidate_settings
     app.dependency_overrides[get_health_settings] = lambda: candidate_settings
     app.dependency_overrides[get_database_health_checker] = lambda: fake_db_checker
-    app.dependency_overrides[get_health_http_client_factory] = (
-        lambda: lambda _timeout: FakeAsyncClient()
-    )
 
     try:
         base = "https://api.aquabloomsur.example"

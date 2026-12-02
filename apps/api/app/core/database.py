@@ -376,16 +376,6 @@ def verify_schema_preconditions() -> dict[str, Any]:
     }
 
 
-# --- Compatibilidad temporal de arranque (Tanda 1) ---------------------------------
-# Los dominios aún no migrados importan `supabase` y responden 503 cuando es `None`
-# (`if supabase is None: raise HTTPException(503)`). Al migrar cada dominio a los
-# helpers de arriba, eliminar su import de `supabase`; al terminar, borrar esto.
-supabase = None
-
-# `gateway/health_gateway.py` aún importa este nombre; ahora consulta PostgreSQL real.
-check_supabase_connection = check_database_connection
-
-
 def _main() -> int:
     """CLI de despliegue/CI: `python -m apps.api.app.core.database` (usa DATABASE_URL)."""
     try:

@@ -30,27 +30,3 @@ export interface SceneListResponse {
   page: number;
   page_size: number;
 }
-
-/**
- * Esquema para registrar una nueva escena
- */
-export interface SceneCreateRequest {
-  lake_id: string;
-  scene_identifier: string;
-  acquisition_date: string;
-  cloud_cover_percentage: number;
-  metadata?: Record<string, unknown>; // Cambio: unknown en vez de any
-  file_references?: Record<string, unknown>[]; // Cambio: unknown en vez de any
-}
-
-/**
- * Parámetros para buscar y filtrar escenas (Query Params)
- */
-export interface SceneQueryParams {
-  lake_id?: string;
-  start_date?: string;
-  end_date?: string;
-  max_cloud_cover?: number;
-  page?: number;
-  page_size?: number;
-}
