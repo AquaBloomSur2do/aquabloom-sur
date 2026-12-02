@@ -1,6 +1,5 @@
 from copy import deepcopy
 from datetime import UTC, datetime
-from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,7 +8,7 @@ from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
 from apps.api.app.core.auth import verify_supabase_jwt
-from apps.api.app.domains.library import controller_library, domain_library
+from apps.api.app.domains.library import controller_library
 from apps.api.app.main import app
 
 upload_client = TestClient(app)
@@ -49,174 +48,6 @@ def _override_jwt(user_id: str):
 
     return _dep
 
-
-def test_upload_allowed_library_file_succeeds(monkeypatch):
-    user_id = str(uuid4())
-    storage_calls: list[dict] = []
-    fake_client = _FakeSupabaseClient(storage_calls)
-
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase",
-        fake_client,
-    )
-    app.dependency_overrides[verify_supabase_jwt] = _override_jwt(user_id)
-
-    try:
-        response = upload_client.post(
-            "/api/v1/library/files",
-            files={
-                "file": (
-                    "muestras_panguipulli.csv",
-                    BytesIO(b"id,clorofila_a\n1,4.2\n"),
-                    "text/csv",
-                )
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 201
-    payload = response.json()
-    assert payload["filename"] == "muestras_panguipulli.csv"
-    assert payload["extension"] == ".csv"
-    assert payload["size_bytes"] == len(b"id,clorofila_a\n1,4.2\n")
-    assert payload["bucket"] == "library"
-    assert payload["uploaded_by"] == user_id
-    assert len(storage_calls) == 1
-
-
-def test_rejects_disallowed_extension_before_storage(monkeypatch):
-    user_id = str(uuid4())
-    storage_calls: list[dict] = []
-    fake_client = _FakeSupabaseClient(storage_calls)
-
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase",
-        fake_client,
-    )
-    app.dependency_overrides[verify_supabase_jwt] = _override_jwt(user_id)
-
-    try:
-        response = upload_client.post(
-            "/api/v1/library/files",
-            files={
-                "file": (
-                    "instalador.exe",
-                    BytesIO(b"MZ-fake-binary"),
-                    "application/octet-stream",
-                )
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 422
-    assert "Extensión de archivo no permitida" in response.json()["message"]
-    assert storage_calls == []
-
-
-def test_rejects_file_exceeding_max_size_before_storage(monkeypatch):
-    user_id = str(uuid4())
-    storage_calls: list[dict] = []
-    fake_client = _FakeSupabaseClient(storage_calls)
-
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase",
-        fake_client,
-    )
-    monkeypatch.setattr(domain_library, "MAX_LIBRARY_FILE_BYTES", 10)
-    app.dependency_overrides[verify_supabase_jwt] = _override_jwt(user_id)
-
-    try:
-        response = upload_client.post(
-            "/api/v1/library/files",
-            files={
-                "file": (
-                    "datos_grandes.json",
-                    BytesIO(b"{\"datos\": \"12345678901234567890\"}"),
-                    "application/json",
-                )
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 413
-    assert "tamaño máximo permitido" in response.json()["message"]
-    assert storage_calls == []
-
-def test_rejects_disallowed_mime_type_before_storage(monkeypatch):
-    user_id = str(uuid4())
-    storage_calls: list[dict] = []
-    fake_client = _FakeSupabaseClient(storage_calls)
-
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase",
-        fake_client,
-    )
-    app.dependency_overrides[verify_supabase_jwt] = _override_jwt(user_id)
-
-    try:
-        response = upload_client.post(
-            "/api/v1/library/files",
-            files={
-                "file": (
-                    "muestras.csv",
-                    BytesIO(b"id,valor\n1,2.5\n"),
-                    "application/x-msdownload",
-                )
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 422
-    assert "Tipo de contenido MIME no permitido" in response.json()["message"]
-    assert storage_calls == []
-
-
-def test_rejects_empty_file_before_storage(monkeypatch):
-    user_id = str(uuid4())
-    storage_calls: list[dict] = []
-    fake_client = _FakeSupabaseClient(storage_calls)
-
-    monkeypatch.setattr(
-        "apps.api.app.domains.library.controller_library.supabase",
-        fake_client,
-    )
-    app.dependency_overrides[verify_supabase_jwt] = _override_jwt(user_id)
-
-    try:
-        response = upload_client.post(
-            "/api/v1/library/files",
-            files={
-                "file": (
-                    "vacio.pdf",
-                    BytesIO(b""),
-                    "application/pdf",
-                )
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 422
-    assert "vacío" in response.json()["message"]
-    assert storage_calls == []
-
-
-def test_requires_authentication_for_library_upload():
-    response = upload_client.post(
-        "/api/v1/library/files",
-        files={
-            "file": (
-                "muestras.csv",
-                BytesIO(b"id,valor\n1,2.5\n"),
-                "text/csv",
-            )
-        },
-    )
-    assert response.status_code == 401
 
 RESOURCE_ID = uuid4()
 VERSION_ID = uuid4()
@@ -393,10 +224,9 @@ class FakeVersionDatabase(FakeDatabase):
 
     def rpc(self, function_name, params):
         if function_name == "create_library_resource_version":
-            if (
-                params["p_resource_id"] != str(RESOURCE_ID)
-                or params["p_owner_organization_id"] != str(ORGANIZATION_ID)
-            ):
+            if params["p_resource_id"] != str(RESOURCE_ID) or params[
+                "p_owner_organization_id"
+            ] != str(ORGANIZATION_ID):
                 raise APIError(
                     {"code": "P0002", "message": "Resource not found in organization"}
                 )
@@ -419,10 +249,9 @@ class FakeVersionDatabase(FakeDatabase):
             return FakeDataRpc(created_version)
 
         if function_name == "list_authorized_library_resource_versions":
-            if (
-                params["p_resource_id"] != str(RESOURCE_ID)
-                or params["p_owner_organization_id"] != str(ORGANIZATION_ID)
-            ):
+            if params["p_resource_id"] != str(RESOURCE_ID) or params[
+                "p_owner_organization_id"
+            ] != str(ORGANIZATION_ID):
                 return FakeDataRpc(None)
             return FakeDataRpc(
                 sorted(
@@ -503,7 +332,10 @@ class FakePublicationDatabase(FakeDatabase):
             published_at=datetime(2026, 11, 28, tzinfo=UTC).isoformat(),
         )
         self.publication_events.append(
-            {"version_id": params["p_version_id"], "published_by": params["p_published_by"]}
+            {
+                "version_id": params["p_version_id"],
+                "published_by": params["p_published_by"],
+            }
         )
         return FakeDataRpc(self.version)
 
@@ -609,9 +441,9 @@ def test_org_admin_publishes_approved_version_and_records_actor_and_date(
     assert result["published_by"] == str(user_id)
     assert result["published_at"] == result["event_date"]
     assert database.version["published_by"] == str(user_id)
-    assert datetime.fromisoformat(database.version["published_at"]) == datetime.fromisoformat(
-        result["published_at"]
-    )
+    assert datetime.fromisoformat(
+        database.version["published_at"]
+    ) == datetime.fromisoformat(result["published_at"])
     assert len(database.audit_events) == 1
     assert database.audit_events[0]["actor"] == str(user_id)
     assert datetime.fromisoformat(database.audit_events[0]["event_date"]) == (

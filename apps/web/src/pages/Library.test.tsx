@@ -7,12 +7,15 @@ import {
   createResource,
   createVersion,
   decideLibraryReviewRequest,
+  deleteVersionFile,
+  downloadVersionFile,
   fetchActiveLibraryLakes,
   getResource,
   listResources,
   listVersions,
   reviewLibraryVersion,
   updateVersion,
+  uploadVersionFile,
 } from '../services/library';
 import type { LibraryVersion } from '../types/library';
 import { LibraryPage, LibraryResourceDetail } from './Library';
@@ -22,12 +25,15 @@ vi.mock('../services/library', async (importOriginal) => ({
   createResource: vi.fn(),
   createVersion: vi.fn(),
   decideLibraryReviewRequest: vi.fn(),
+  deleteVersionFile: vi.fn(),
+  downloadVersionFile: vi.fn(),
   fetchActiveLibraryLakes: vi.fn(),
   getResource: vi.fn(),
   listResources: vi.fn(),
   listVersions: vi.fn(),
   reviewLibraryVersion: vi.fn(),
   updateVersion: vi.fn(),
+  uploadVersionFile: vi.fn(),
 }));
 
 vi.mock('../services/apiClient', async (importOriginal) => ({
@@ -410,6 +416,123 @@ describe('Library pages', () => {
       }),
     );
     expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
+  });
+
+  describe('archivo de la versión (A3)', () => {
+    const fileInfo = {
+      filename: 'protocolo.md',
+      content_type: 'text/plain; charset=utf-8',
+      checksum: 'a'.repeat(64),
+      size: 75,
+    };
+    const draft = buildVersion({
+      id: 'version-2',
+      number: 2,
+      revision: 3,
+      status: 'draft',
+      selected_version_id: 'version-2',
+    });
+
+    it('el propietario sube un .md con la revisión vigente y recarga la versión', async () => {
+      vi.mocked(getResource).mockResolvedValue(draft);
+      vi.mocked(listVersions)
+        .mockResolvedValueOnce({ items: [draft] })
+        .mockResolvedValueOnce({ items: [{ ...draft, revision: 4, file: fileInfo }] });
+      vi.mocked(uploadVersionFile).mockResolvedValue({ ...draft, revision: 4, file: fileInfo });
+
+      renderLibraryApp('/library/resource-1');
+
+      const input = await screen.findByLabelText('Subir archivo (.md o .txt)');
+      fireEvent.change(input, {
+        target: { files: [new File(['# Protocolo\n'], 'protocolo.md', { type: 'text/markdown' })] },
+      });
+
+      await waitFor(() =>
+        expect(uploadVersionFile).toHaveBeenCalledWith(
+          'resource-1',
+          'version-2',
+          'protocolo.md',
+          3,
+          '# Protocolo\n',
+        ),
+      );
+      expect(await screen.findByText('Archivo protocolo.md cargado.')).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Descargar archivo' })).toBeInTheDocument();
+    });
+
+    it('rechaza en el navegador archivos que no son .md ni .txt', async () => {
+      vi.mocked(getResource).mockResolvedValue(draft);
+      vi.mocked(listVersions).mockResolvedValue({ items: [draft] });
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.change(await screen.findByLabelText('Subir archivo (.md o .txt)'), {
+        target: { files: [new File(['%PDF'], 'informe.pdf', { type: 'application/pdf' })] },
+      });
+
+      expect(await screen.findByText('Solo se aceptan archivos .md o .txt.')).toBeInTheDocument();
+      expect(uploadVersionFile).not.toHaveBeenCalled();
+    });
+
+    it('quita el archivo con la revisión vigente y muestra la versión actualizada', async () => {
+      const withFile = { ...draft, file: fileInfo };
+      vi.mocked(getResource).mockResolvedValue(withFile);
+      vi.mocked(listVersions)
+        .mockResolvedValueOnce({ items: [withFile] })
+        .mockResolvedValueOnce({ items: [{ ...draft, revision: 4, file: null }] });
+      vi.mocked(deleteVersionFile).mockResolvedValue({ ...draft, revision: 4, file: null });
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Quitar archivo' }));
+
+      await waitFor(() =>
+        expect(deleteVersionFile).toHaveBeenCalledWith('resource-1', 'version-2', 3),
+      );
+      expect(await screen.findByText('Archivo eliminado.')).toBeInTheDocument();
+      expect(await screen.findByText('La versión no tiene archivo adjunto.')).toBeInTheDocument();
+    });
+
+    it('ante un 409 al subir recarga la versión y avisa que cambió', async () => {
+      vi.mocked(getResource).mockResolvedValue(draft);
+      vi.mocked(listVersions).mockResolvedValue({ items: [draft] });
+      vi.mocked(uploadVersionFile).mockRejectedValue(
+        new ApiError({ message: 'La revisión cambió.', status: 409 }),
+      );
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.change(await screen.findByLabelText('Subir archivo (.md o .txt)'), {
+        target: { files: [new File(['# A\n'], 'a.md', { type: 'text/markdown' })] },
+      });
+
+      expect(
+        await screen.findByText(/La versión cambió mientras la editabas/),
+      ).toBeInTheDocument();
+      expect(listVersions).toHaveBeenCalledTimes(2);
+    });
+
+    it('quien no es propietario solo puede descargar el archivo', async () => {
+      const foreign = { ...draft, owner_id: 'otra-persona', status: 'published' as const, file: fileInfo };
+      vi.mocked(getResource).mockResolvedValue(foreign);
+      vi.mocked(listVersions).mockResolvedValue({ items: [foreign] });
+      vi.mocked(downloadVersionFile).mockResolvedValue('# Protocolo\n');
+      const createObjectURL = vi.fn(() => 'blob:protocolo');
+      const revokeObjectURL = vi.fn();
+      vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Descargar archivo' }));
+
+      await waitFor(() =>
+        expect(downloadVersionFile).toHaveBeenCalledWith('resource-1', 'version-2'),
+      );
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:protocolo'));
+      expect(screen.queryByRole('button', { name: 'Quitar archivo' })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/Subir archivo|Reemplazar archivo/)).not.toBeInTheDocument();
+      vi.unstubAllGlobals();
+    });
   });
 
   describe('versiones (A2)', () => {

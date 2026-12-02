@@ -60,6 +60,9 @@ from apps.api.app.domains.internal.controller_internal import (
 from apps.api.app.domains.library.controller_library import (
     router as library_router,
 )
+from apps.api.app.domains.library.files_controller_library import (
+    router as library_files_router,
+)
 from apps.api.app.domains.library.moderation_controller_library import (
     router as library_moderation_router,
 )
@@ -198,6 +201,7 @@ app.include_router(samples_router)
 app.include_router(ingestion_router)
 app.include_router(library_resources_router, responses=COMMON_RESPONSES)
 app.include_router(library_versions_router, responses=COMMON_RESPONSES)
+app.include_router(library_files_router, responses=COMMON_RESPONSES)
 app.include_router(library_moderation_router, responses=COMMON_RESPONSES)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_drafts_router, responses=COMMON_RESPONSES)
