@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from '../components/ProtectedRoute';
 import { ApiError } from '../services/apiClient';
-import { getActiveOrganizationId } from '../services/executions';
-import type { LibraryResource } from '../services/library';
+import type { LibraryVersion } from '../types/library';
 import Catalog from './Catalog';
 import { LibraryPage, LibraryResourceDetail } from './Library';
 import { Login } from './Login';
@@ -32,10 +31,6 @@ vi.mock('../services/apiClient', async (importOriginal) => {
   };
 });
 
-vi.mock('../services/executions', () => ({
-  getActiveOrganizationId: vi.fn(),
-}));
-
 const catalogResponse = {
   items: [
     {
@@ -56,24 +51,31 @@ const catalogResponse = {
   total: 2,
 };
 
-const orgAResource: LibraryResource = {
-  id: 'resource-org-a',
-  owner_organization_id: 'org-a-staging',
+const orgAResource: LibraryVersion = {
+  id: 'version-org-a-1',
+  resource_id: 'resource-org-a',
   title: 'Informe privado Piloto Villarrica',
-  resource_type: 'document',
+  author: 'Equipo Org A',
+  resource_type: 'report',
+  license: 'CC-BY-4.0',
+  source_url: 'https://example.org/informe',
   lake_id: 'lake-villarrica',
   visibility: 'private',
+  description: '',
+  number: 1,
+  revision: 1,
+  status: 'published',
+  organization_id: 'org-a-staging',
+  owner_id: 'user-org-a',
+  selected_version_id: 'version-org-a-1',
+  published_version_id: 'version-org-a-1',
+  is_official_dataset: false,
+  attribution: 'Equipo Org A; CC-BY-4.0; versión 1; https://example.org/informe',
+  created_by: 'user-org-a',
   created_at: '2026-11-29T00:00:00Z',
-  version: {
-    id: 'version-org-a-1',
-    resource_id: 'resource-org-a',
-    version: '1.0.0',
-    status: 'published',
-    author: { status: 'known', name: 'Equipo Org A' },
-    license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/cc-by-4' },
-    source: { name: 'Repositorio científico', url: null },
-    created_at: '2026-11-29T00:00:00Z',
-  },
+  published_by: 'user-org-a',
+  published_at: '2026-11-29T00:00:00Z',
+  file: null,
 };
 
 function TestNavigationHub() {
@@ -136,14 +138,16 @@ describe('S3-93 recorrido final con cuentas de prueba', () => {
   afterEach(cleanup);
 
   it('completa el recorrido autorizado desde inicio de sesión hasta catálogo y consulta de recurso', async () => {
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-a-staging');
     mockGet.mockImplementation(async (path: string) => {
-      if (path === 'library/resources') {
-        return [orgAResource];
+      if (path.startsWith('library/resources?')) {
+        return { items: [orgAResource], total: 1, limit: 20, offset: 0 };
       }
-      // El detalle consulta las versiones del recurso además del listado.
+      if (path === 'library/resources/resource-org-a') {
+        return orgAResource;
+      }
+      // El detalle también consulta el historial de versiones (rutas de A2).
       if (path === 'library/resources/resource-org-a/versions') {
-        return [orgAResource.version];
+        return [];
       }
       return catalogResponse;
     });
@@ -176,13 +180,14 @@ describe('S3-93 recorrido final con cuentas de prueba', () => {
       name: 'Informe privado Piloto Villarrica',
     });
     expect(resourceLink).toHaveAttribute('href', '/library/resource-org-a');
-    // LibraryPage envía un AbortSignal real; se verifica el encabezado de organización.
-    expect(mockGet).toHaveBeenCalledWith(
-      'library/resources',
-      expect.objectContaining({
-        headers: { 'X-Organization-ID': 'org-a-staging' },
-      })
+    // La biblioteca ya no envía X-Organization-ID: la API decide por membresías.
+    const libraryCalls = mockGet.mock.calls.filter(([path]) =>
+      String(path).startsWith('library/'),
     );
+    expect(libraryCalls.length).toBeGreaterThan(0);
+    for (const [, options] of libraryCalls) {
+      expect(options?.headers?.['X-Organization-ID']).toBeUndefined();
+    }
 
     fireEvent.click(resourceLink);
     expect(
@@ -194,9 +199,8 @@ describe('S3-93 recorrido final con cuentas de prueba', () => {
   });
 
   it('permite catálogo pero rechaza el acceso a recurso protegido con la cuenta restringida', async () => {
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-b-staging');
     mockGet.mockImplementation(async (path: string) => {
-      if (path === 'library/resources') {
+      if (path.startsWith('library/resources')) {
         throw new ApiError({
           message: 'No tienes permiso para consultar recursos de otra organización.',
           status: 403,

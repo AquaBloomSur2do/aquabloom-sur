@@ -1,78 +1,126 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from './apiClient';
-import { getActiveOrganizationId } from './executions';
 import {
+  createResource,
   decideLibraryReviewRequest,
   fetchActiveLibraryLakes,
-  getLibraryResource,
-  listLibraryResources,
+  getResource,
+  listLibraryResourceVersions,
+  listResources,
   reviewLibraryVersion,
   submitLibraryVersionForReview,
-  type LibraryResource,
 } from './library';
+import type { LibraryResourceInput, LibraryVersion } from '../types/library';
 
 vi.mock('./apiClient', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
-}));
-
-vi.mock('./executions', () => ({
-  getActiveOrganizationId: vi.fn(),
 }));
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
-function buildResource(
-  id: string,
-  lakeId: string | null = null
-): LibraryResource {
+function buildVersion(overrides: Partial<LibraryVersion> = {}): LibraryVersion {
   return {
-    id,
-    owner_organization_id: 'org-1',
-    title: `Resource ${id}`,
-    resource_type: 'document',
-    lake_id: lakeId,
-    visibility: 'private',
-    created_at: '2026-11-29T00:00:00Z',
-    version: null,
+    id: 'version-1',
+    resource_id: 'resource-1',
+    title: 'Protocolo de muestreo',
+    author: 'Carla Soto',
+    resource_type: 'protocol',
+    license: 'CC-BY-4.0',
+    source_url: 'https://example.invalid/protocolo',
+    lake_id: 'lake-1',
+    visibility: 'organization',
+    description: '',
+    number: 1,
+    revision: 1,
+    status: 'draft',
+    organization_id: 'org-1',
+    owner_id: 'user-1',
+    selected_version_id: 'version-1',
+    published_version_id: null,
+    is_official_dataset: false,
+    attribution: 'Carla Soto; CC-BY-4.0; versión 1; https://example.invalid/protocolo',
+    created_by: 'user-1',
+    created_at: '2026-11-11T14:30:00Z',
+    published_by: null,
+    published_at: null,
+    file: null,
+    ...overrides,
   };
 }
 
+/** Ninguna llamada de biblioteca debe enviar X-Organization-ID. */
+function expectNoOrganizationHeader() {
+  const calls = [...vi.mocked(apiClient.get).mock.calls, ...vi.mocked(apiClient.post).mock.calls];
+  for (const call of calls) {
+    const options = call[call.length - 1] as { headers?: Record<string, string> } | undefined;
+    expect(options?.headers?.['X-Organization-ID']).toBeUndefined();
+  }
+}
+
 describe('library service', () => {
-  it('consulta recursos enviando la organización activa', async () => {
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
-    vi.mocked(apiClient.get).mockResolvedValue([]);
+  it('lista recursos con limit y offset por defecto y devuelve {items, total, limit, offset}', async () => {
+    const page = { items: [buildVersion()], total: 1, limit: 20, offset: 0 };
+    vi.mocked(apiClient.get).mockResolvedValue(page);
 
-    await expect(listLibraryResources()).resolves.toEqual([]);
+    await expect(listResources()).resolves.toEqual(page);
 
-    expect(apiClient.get).toHaveBeenCalledWith('library/resources', {
-      headers: { 'X-Organization-ID': 'org-1' },
+    expect(apiClient.get).toHaveBeenCalledWith('library/resources?limit=20&offset=0', {
       signal: undefined,
     });
+    expectNoOrganizationHeader();
   });
 
-  it('envía lake_id y filtra recursos por lake_id', async () => {
+  it('envía lake_id, limit y offset al listar, sin filtrar en el navegador', async () => {
     const controller = new AbortController();
-    const r1 = buildResource('resource-1', 'lake-panguipulli');
-    const r2 = buildResource('resource-2', 'lake-villarrica');
+    const page = { items: [], total: 0, limit: 5, offset: 10 };
+    vi.mocked(apiClient.get).mockResolvedValue(page);
 
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
-    vi.mocked(apiClient.get).mockResolvedValue([r1, r2]);
-
-    const filtered = await listLibraryResources({
-      lakeId: 'lake-panguipulli',
-      signal: controller.signal,
-    });
+    await expect(listResources(5, 10, 'lake-panguipulli', controller.signal)).resolves.toBe(
+      page,
+    );
 
     expect(apiClient.get).toHaveBeenCalledWith(
-      'library/resources?lake_id=lake-panguipulli',
-      {
-        headers: { 'X-Organization-ID': 'org-1' },
-        signal: controller.signal,
-      }
+      'library/resources?limit=5&offset=10&lake_id=lake-panguipulli',
+      { signal: controller.signal },
     );
-    expect(filtered).toEqual([r1]);
+    expectNoOrganizationHeader();
+  });
+
+  it('obtiene un recurso por resource_id con encodeURIComponent', async () => {
+    const version = buildVersion({ resource_id: 'recurso/1' });
+    vi.mocked(apiClient.get).mockResolvedValue(version);
+
+    await expect(getResource('recurso/1')).resolves.toBe(version);
+
+    expect(apiClient.get).toHaveBeenCalledWith('library/resources/recurso%2F1', {
+      signal: undefined,
+    });
+    expectNoOrganizationHeader();
+  });
+
+  it('crea un recurso con organization_id en el cuerpo y sin header de organización', async () => {
+    const input: LibraryResourceInput = {
+      title: 'Protocolo de muestreo',
+      author: 'Carla Soto',
+      resource_type: 'protocol',
+      license: 'CC-BY-4.0',
+      source_url: 'https://example.invalid/protocolo',
+      lake_id: 'lake-1',
+      visibility: 'organization',
+      description: 'Registra turbidez y temperatura.',
+      organization_id: 'org-1',
+    };
+    const created = buildVersion();
+    vi.mocked(apiClient.post).mockResolvedValue(created);
+
+    await expect(createResource(input)).resolves.toBe(created);
+
+    expect(apiClient.post).toHaveBeenCalledWith('library/resources', input, {
+      signal: undefined,
+    });
+    expectNoOrganizationHeader();
   });
 
   it('carga páginas de /lakes filtrando activos y propagando AbortSignal', async () => {
@@ -108,48 +156,34 @@ describe('library service', () => {
     ]);
   });
 
-  it('falla explícitamente si no hay organización activa', async () => {
-    vi.mocked(getActiveOrganizationId).mockResolvedValue(null);
+  it('consulta versiones, envía a revisión y decide sin X-Organization-ID', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue([]);
+    vi.mocked(apiClient.post).mockResolvedValue({ id: 'review-1' });
 
-    await expect(listLibraryResources()).rejects.toThrow(
-      'No se pudo determinar la organización activa.'
-    );
-    expect(apiClient.get).not.toHaveBeenCalled();
-  });
+    await listLibraryResourceVersions('resource-1');
+    await submitLibraryVersionForReview('version-1');
+    await decideLibraryReviewRequest('review-1', {
+      decision: 'approved',
+      reason: '  Revisión completa.  ',
+    });
 
-  it('busca el recurso visible solicitado en el listado', async () => {
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
-    vi.mocked(apiClient.get).mockResolvedValue([
-      buildResource('resource-1'),
-      buildResource('resource-2'),
-    ]);
-
-    await expect(getLibraryResource('resource-2')).resolves.toEqual(
-      buildResource('resource-2')
-    );
-    await expect(getLibraryResource('hidden')).resolves.toBeNull();
-  });
-
-  it('envía una versión a revisión con la organización activa', async () => {
-    const reviewRequest = { id: 'review-1' };
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
-    vi.mocked(apiClient.post).mockResolvedValue(reviewRequest);
-
-    await expect(submitLibraryVersionForReview('version-1')).resolves.toBe(
-      reviewRequest
-    );
-
+    expect(apiClient.get).toHaveBeenCalledWith('library/resources/resource-1/versions', {
+      signal: undefined,
+    });
     expect(apiClient.post).toHaveBeenCalledWith(
       'library/versions/version-1/review-requests',
       undefined,
-      {
-        headers: { 'X-Organization-ID': 'org-1' },
-        signal: undefined,
-      }
+      { signal: undefined },
     );
+    expect(apiClient.post).toHaveBeenCalledWith(
+      'library/review-requests/review-1/decision',
+      { decision: 'approved', reason: 'Revisión completa.' },
+      { signal: undefined },
+    );
+    expectNoOrganizationHeader();
   });
 
-  it('registra una decisión de revisión con el contrato actual de la API', async () => {
+  it('registra una decisión de revisión con el motivo normalizado', async () => {
     const reviewResponse = { review_id: 'review-1' };
     vi.mocked(apiClient.post).mockResolvedValue(reviewResponse);
 
@@ -157,35 +191,12 @@ describe('library service', () => {
       reviewLibraryVersion('version-1', {
         decision: 'approved',
         reason: '  Revisión completa.  ',
-      })
+      }),
     ).resolves.toBe(reviewResponse);
     expect(apiClient.post).toHaveBeenCalledWith(
       'library/versions/version-1/reviews',
       { decision: 'approved', reason: 'Revisión completa.' },
-      { signal: undefined }
-    );
-    expect(getActiveOrganizationId).not.toHaveBeenCalled();
-  });
-
-  it('registra una decisión con el motivo normalizado', async () => {
-    const reviewRequest = { id: 'review-1' };
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
-    vi.mocked(apiClient.post).mockResolvedValue(reviewRequest);
-
-    await expect(
-      decideLibraryReviewRequest('review-1', {
-        decision: 'approved',
-        reason: '  Revisión completa.  ',
-      })
-    ).resolves.toBe(reviewRequest);
-
-    expect(apiClient.post).toHaveBeenCalledWith(
-      'library/review-requests/review-1/decision',
-      { decision: 'approved', reason: 'Revisión completa.' },
-      {
-        headers: { 'X-Organization-ID': 'org-1' },
-        signal: undefined,
-      }
+      { signal: undefined },
     );
   });
 
@@ -194,10 +205,9 @@ describe('library service', () => {
       decideLibraryReviewRequest('review-1', {
         decision: 'changes_requested',
         reason: '   ',
-      })
+      }),
     ).rejects.toThrow('Debes indicar un motivo para registrar la decisión.');
 
-    expect(getActiveOrganizationId).not.toHaveBeenCalled();
     expect(apiClient.post).not.toHaveBeenCalled();
   });
 });

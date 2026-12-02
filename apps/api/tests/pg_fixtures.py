@@ -41,6 +41,9 @@ from apps.api.app.core.auth import (
 )
 from apps.api.app.core.database import Jsonb
 from apps.api.app.core.security_guards import login_rate_limit_key, mfa_rate_limit_key
+from apps.api.app.domains.library.access_service_library import (
+    library_write_rate_limit_key,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema_pg_real.sql"
@@ -123,8 +126,11 @@ class PgCleanup:
     lake_ids: list[str] = field(default_factory=list)
     organization_ids: list[str] = field(default_factory=list)
     user_ids: list[str] = field(default_factory=list)
-    # Claves de `public.login_attempts` (límite de intentos de login y MFA).
+    # Claves de `public.login_attempts` (límite de intentos de login, MFA y escrituras
+    # de biblioteca).
     rate_limit_keys: list[str] = field(default_factory=list)
+    # Recursos de `library.*` creados fuera de una organización registrada aquí.
+    library_resource_ids: list[str] = field(default_factory=list)
 
     def track_user(self, user_id: Any, email: str | None = None) -> None:
         """Registra el usuario y sus claves de límite de intentos para borrarlas."""
@@ -133,6 +139,7 @@ class PgCleanup:
             [
                 mfa_rate_limit_key("enroll", user_id),
                 mfa_rate_limit_key("confirm", user_id),
+                library_write_rate_limit_key(user_id),
             ]
         )
         if email is not None:
@@ -142,7 +149,56 @@ class PgCleanup:
         """Para logins fallidos con correos que no pertenecen a un usuario creado."""
         self.rate_limit_keys.append(login_rate_limit_key(email))
 
+    def purge_library(self) -> None:
+        """Borra `library.*` de las organizaciones y recursos registrados.
+
+        Incluye los recursos creados por la API (`POST /library/resources`) en una
+        organización de la prueba, aunque la prueba no haya registrado su id. Todo va en
+        UNA transacción: las FK `selected/published_version_id` son DEFERRABLE y se
+        comprueban en el COMMIT, cuando recursos y versiones ya no existen.
+        """
+        if not (self.organization_ids or self.library_resource_ids):
+            return
+        with database.get_db_connection() as connection:
+            resource_ids = [
+                row["id"]
+                for row in connection.execute(
+                    """
+                    SELECT id FROM library.resources
+                    WHERE organization_id = ANY(%s::uuid[]) OR id = ANY(%s::uuid[])
+                    """,
+                    (self.organization_ids, self.library_resource_ids),
+                ).fetchall()
+            ]
+            if not resource_ids:
+                return
+            version_scope = (
+                "SELECT id FROM library.versions WHERE resource_id = ANY(%s::uuid[])"
+            )
+            connection.execute(
+                "DELETE FROM library.audit WHERE resource_id = ANY(%s::uuid[])",
+                (resource_ids,),
+            )
+            for table in (
+                "library.files",
+                "library.reviews",
+                "library.resource_reports",
+            ):
+                connection.execute(
+                    f"DELETE FROM {table} WHERE version_id IN ({version_scope})",
+                    (resource_ids,),
+                )
+            connection.execute(
+                "DELETE FROM library.versions WHERE resource_id = ANY(%s::uuid[])",
+                (resource_ids,),
+            )
+            connection.execute(
+                "DELETE FROM library.resources WHERE id = ANY(%s::uuid[])",
+                (resource_ids,),
+            )
+
     def purge(self) -> None:
+        self.purge_library()
         if self.rate_limit_keys:
             database.execute(
                 "DELETE FROM public.login_attempts WHERE key = ANY(%s)",
@@ -365,5 +421,137 @@ def create_pg_station(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
         )
         pg_cleanup.station_ids.append(str(station["id"]))
         return station
+
+    return factory
+
+
+@pytest.fixture
+def create_pg_library_resource(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
+    """Inserta un recurso de `library.*` con su versión 1 seleccionada (sin la API).
+
+    `status="published"` también la deja como versión publicada del recurso. Devuelve la
+    fila de la versión con `organization_id` y `owner_id` del recurso. Se borra con
+    `PgCleanup.purge_library` (por organización o por id).
+    """
+
+    def factory(
+        *,
+        organization_id: Any,
+        owner: dict[str, Any],
+        lake_id: Any,
+        status: str = "draft",
+        visibility: str = "private",
+        title: str | None = None,
+    ) -> dict[str, Any]:
+        resource_id = uuid4()
+        version_id = uuid4()
+        published = status == "published"
+        with database.get_db_connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO library.resources
+                    (id, organization_id, owner_id, selected_version_id,
+                     published_version_id)
+                VALUES (%s, %s, %s, %s, %s)
+                """,
+                (
+                    resource_id,
+                    organization_id,
+                    owner["id"],
+                    version_id,
+                    version_id if published else None,
+                ),
+            )
+            version = connection.execute(
+                """
+                INSERT INTO library.versions (
+                    id, resource_id, number, revision, status, title, author,
+                    resource_type, license, source_url, lake_id, visibility,
+                    description, created_by, published_by, published_at
+                )
+                VALUES (%s, %s, 1, 1, %s, %s, 'Autora Sintética', 'protocol',
+                        'CC-BY-4.0', 'https://example.invalid/recurso', %s, %s,
+                        'Recurso sintético de prueba.', %s, %s,
+                        CASE WHEN %s THEN now() END)
+                RETURNING *
+                """,
+                (
+                    version_id,
+                    resource_id,
+                    status,
+                    title or f"Recurso Pytest {uuid4().hex[:8]}",
+                    lake_id,
+                    visibility,
+                    owner["id"],
+                    owner["id"] if published else None,
+                    published,
+                ),
+            ).fetchone()
+        pg_cleanup.library_resource_ids.append(str(resource_id))
+        return {**version, "organization_id": organization_id, "owner_id": owner["id"]}
+
+    return factory
+
+
+@pytest.fixture
+def add_pg_library_version(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
+    """Agrega otra versión a un recurso existente y, si se pide, la selecciona o publica."""
+
+    def factory(
+        resource_id: Any,
+        *,
+        created_by: dict[str, Any],
+        lake_id: Any,
+        status: str = "draft",
+        visibility: str = "private",
+        select: bool = True,
+    ) -> dict[str, Any]:
+        version_id = uuid4()
+        published = status == "published"
+        with database.get_db_connection() as connection:
+            number = connection.execute(
+                """
+                SELECT coalesce(max(number), 0) + 1 AS next
+                FROM library.versions WHERE resource_id = %s
+                """,
+                (resource_id,),
+            ).fetchone()["next"]
+            version = connection.execute(
+                """
+                INSERT INTO library.versions (
+                    id, resource_id, number, revision, status, title, author,
+                    resource_type, license, source_url, lake_id, visibility,
+                    description, created_by, published_by, published_at
+                )
+                VALUES (%s, %s, %s, 1, %s, %s, NULL, 'article', 'CC0-1.0',
+                        'https://example.invalid/version', %s, %s, '', %s, %s,
+                        CASE WHEN %s THEN now() END)
+                RETURNING *
+                """,
+                (
+                    version_id,
+                    resource_id,
+                    number,
+                    status,
+                    f"Versión Pytest {number}",
+                    lake_id,
+                    visibility,
+                    created_by["id"],
+                    created_by["id"] if published else None,
+                    published,
+                ),
+            ).fetchone()
+            if select:
+                connection.execute(
+                    "UPDATE library.resources SET selected_version_id = %s WHERE id = %s",
+                    (version_id, resource_id),
+                )
+            if published:
+                connection.execute(
+                    "UPDATE library.resources SET published_version_id = %s WHERE id = %s",
+                    (version_id, resource_id),
+                )
+        pg_cleanup.library_resource_ids.append(str(resource_id))
+        return version
 
     return factory

@@ -1240,6 +1240,34 @@
         "title": "EstimationConfig",
         "type": "object"
       },
+      "FileOutput": {
+        "properties": {
+          "checksum": {
+            "title": "Checksum",
+            "type": "string"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filename",
+          "content_type",
+          "checksum",
+          "size"
+        ],
+        "title": "FileOutput",
+        "type": "object"
+      },
       "GatewayDependenciesStatus": {
         "additionalProperties": false,
         "description": "Estado resumido de dependencias para `GET /api/v1/gateway/health`.",
@@ -2346,205 +2374,6 @@
         "title": "LibraryPublicationResponse",
         "type": "object"
       },
-      "LibraryResourceCreate": {
-        "properties": {
-          "author": {
-            "$ref": "#/components/schemas/ResourceAuthor"
-          },
-          "lake_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lake Id"
-          },
-          "license": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ResourceLicense"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "resource_type": {
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-            "title": "Resource Type",
-            "type": "string"
-          },
-          "source": {
-            "$ref": "#/components/schemas/ResourceSource"
-          },
-          "title": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Title",
-            "type": "string"
-          },
-          "version": {
-            "default": "1.0.0",
-            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
-            "title": "Version",
-            "type": "string"
-          },
-          "visibility": {
-            "default": "private",
-            "enum": [
-              "private",
-              "public"
-            ],
-            "title": "Visibility",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "resource_type",
-          "author",
-          "source"
-        ],
-        "title": "LibraryResourceCreate",
-        "type": "object"
-      },
-      "LibraryResourceCreated": {
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "initial_version": {
-            "$ref": "#/components/schemas/LibraryResourceVersionCreated"
-          },
-          "lake_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lake Id"
-          },
-          "owner_organization_id": {
-            "format": "uuid",
-            "title": "Owner Organization Id",
-            "type": "string"
-          },
-          "resource_type": {
-            "title": "Resource Type",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "visibility": {
-            "enum": [
-              "private",
-              "public"
-            ],
-            "title": "Visibility",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "owner_organization_id",
-          "title",
-          "resource_type",
-          "lake_id",
-          "visibility",
-          "created_at",
-          "initial_version"
-        ],
-        "title": "LibraryResourceCreated",
-        "type": "object"
-      },
-      "LibraryResourceListItem": {
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "lake_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lake Id"
-          },
-          "owner_organization_id": {
-            "format": "uuid",
-            "title": "Owner Organization Id",
-            "type": "string"
-          },
-          "resource_type": {
-            "title": "Resource Type",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LibraryResourceVersionDetails"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "visibility": {
-            "enum": [
-              "private",
-              "public"
-            ],
-            "title": "Visibility",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "owner_organization_id",
-          "title",
-          "resource_type",
-          "lake_id",
-          "visibility",
-          "created_at",
-          "version"
-        ],
-        "title": "LibraryResourceListItem",
-        "type": "object"
-      },
       "LibraryResourceVersionCreate": {
         "properties": {
           "author": {
@@ -2576,37 +2405,6 @@
           "source"
         ],
         "title": "LibraryResourceVersionCreate",
-        "type": "object"
-      },
-      "LibraryResourceVersionCreated": {
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "status": {
-            "const": "draft",
-            "title": "Status",
-            "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "version",
-          "status",
-          "created_at"
-        ],
-        "title": "LibraryResourceVersionCreated",
         "type": "object"
       },
       "LibraryResourceVersionDetails": {
@@ -4234,6 +4032,89 @@
         "title": "ResourceAuthor",
         "type": "object"
       },
+      "ResourceInput": {
+        "additionalProperties": false,
+        "description": "Alta de un recurso y su primera versión en `draft`.",
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Description",
+            "type": "string"
+          },
+          "lake_id": {
+            "format": "uuid",
+            "title": "Lake Id",
+            "type": "string"
+          },
+          "license": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "enum": [
+              "article",
+              "report",
+              "protocol",
+              "data_reference"
+            ],
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 2000,
+            "minLength": 8,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "resource_type",
+          "license",
+          "source_url",
+          "lake_id",
+          "organization_id"
+        ],
+        "title": "ResourceInput",
+        "type": "object"
+      },
       "ResourceLicense": {
         "properties": {
           "spdx_id": {
@@ -4258,6 +4139,37 @@
           "spdx_id"
         ],
         "title": "ResourceLicense",
+        "type": "object"
+      },
+      "ResourceListOutput": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VersionOutput"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "ResourceListOutput",
         "type": "object"
       },
       "ResourceReportCreate": {
@@ -5679,6 +5591,205 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersionOutput": {
+        "properties": {
+          "attribution": {
+            "title": "Attribution",
+            "type": "string"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Description",
+            "type": "string"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileOutput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_official_dataset": {
+            "title": "Is Official Dataset",
+            "type": "boolean"
+          },
+          "lake_id": {
+            "format": "uuid",
+            "title": "Lake Id",
+            "type": "string"
+          },
+          "license": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "published_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version Id"
+          },
+          "resource_id": {
+            "format": "uuid",
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "enum": [
+              "article",
+              "report",
+              "protocol",
+              "data_reference"
+            ],
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "selected_version_id": {
+            "format": "uuid",
+            "title": "Selected Version Id",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 2000,
+            "minLength": 8,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "in_review",
+              "approved",
+              "rejected",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "resource_type",
+          "license",
+          "source_url",
+          "lake_id",
+          "id",
+          "resource_id",
+          "number",
+          "revision",
+          "status",
+          "organization_id",
+          "owner_id",
+          "selected_version_id",
+          "published_version_id",
+          "is_official_dataset",
+          "attribution",
+          "created_by",
+          "created_at",
+          "published_by",
+          "published_at",
+          "file"
+        ],
+        "title": "VersionOutput",
+        "type": "object"
+      },
       "VersionResponse": {
         "additionalProperties": false,
         "description": "Contrato estricto de versión y commit desplegado.",
@@ -5764,7 +5875,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "e2c2bf2",
+      "commit": "c82d3c7",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -9396,13 +9507,46 @@
         "operationId": "list_library_resources_api_v1_library_resources_get",
         "parameters": [
           {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
+            "description": "Filtra por lago.",
+            "in": "query",
+            "name": "lake_id",
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filtra por lago.",
+              "title": "Lake Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 50000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
             }
           }
         ],
@@ -9447,11 +9591,7 @@
                   }
                 },
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/LibraryResourceListItem"
-                  },
-                  "title": "Response List Library Resources Api V1 Library Resources Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/ResourceListOutput"
                 }
               }
             },
@@ -9504,18 +9644,6 @@
       },
       "post": {
         "operationId": "create_library_resource_api_v1_library_resources_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9544,7 +9672,7 @@
                 }
               },
               "schema": {
-                "$ref": "#/components/schemas/LibraryResourceCreate"
+                "$ref": "#/components/schemas/ResourceInput"
               }
             }
           },
@@ -9575,11 +9703,35 @@
                   }
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/LibraryResourceCreated"
+                  "$ref": "#/components/schemas/VersionOutput"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "invalid_request",
+                  "message": "Lago no disponible."
+                }
+              }
+            },
+            "description": "Lago no disponible."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Sin permiso de autor de biblioteca."
+                }
+              }
+            },
+            "description": "Sin permiso de autor de biblioteca."
           },
           "404": {
             "content": {
@@ -9591,6 +9743,94 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Límite de recursos alcanzado."
+                }
+              }
+            },
+            "description": "Límite de recursos alcanzado."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Library Resource",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/resources/{resource_id}": {
+      "get": {
+        "operationId": "get_library_resource_api_v1_library_resources__resource_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Recurso o versión visible ausente."
+                }
+              }
+            },
+            "description": "Recurso o versión visible ausente."
           },
           "422": {
             "content": {
@@ -9621,7 +9861,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Create Library Resource",
+        "summary": "Get Library Resource",
         "tags": [
           "Library"
         ]
