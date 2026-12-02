@@ -13,6 +13,12 @@ export interface RequestOptions {
   token?: string;
   headers?: Record<string, string>;
   body?: unknown;
+  /** Cuerpo crudo (texto o bytes) que se envía tal cual, sin `JSON.stringify`. */
+  rawBody?: string | Blob;
+  /** `Content-Type` del cuerpo crudo (por defecto `text/plain`). */
+  contentType?: string;
+  /** `text`: devuelve la respuesta exitosa como texto, sin exigir JSON. */
+  responseType?: 'json' | 'text';
   signal?: AbortSignal;
 }
 
@@ -87,6 +93,47 @@ function createApiError(
   });
 }
 
+/**
+ * Códigos de 401 que NO significan sesión vencida: la sesión es válida, pero la
+ * operación exige MFA reciente (`require_recent_mfa`). Renovar el token o cerrar la
+ * sesión no lo resuelve, así que el error se entrega tal cual a la pantalla.
+ */
+export const MFA_ERROR_CODES = ['MFA_REQUIRED', 'MFA_NOT_RECENT'] as const;
+
+export function isMfaRequiredError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 401 &&
+    (MFA_ERROR_CODES as readonly string[]).includes(error.code ?? '')
+  );
+}
+
+/** Lee `{message, details.code}` de una copia del 401 si es un error de MFA. */
+async function readMfaError(
+  res: Response
+): Promise<{ code: string; message: string; details: unknown } | null> {
+  try {
+    const body = (await res.clone().json()) as {
+      message?: unknown;
+      details?: { code?: unknown };
+    };
+    const code = body?.details?.code;
+    if (typeof code === 'string' && (MFA_ERROR_CODES as readonly string[]).includes(code)) {
+      return {
+        code,
+        message:
+          typeof body.message === 'string'
+            ? body.message
+            : 'Esta operación requiere verificación en dos pasos reciente.',
+        details: body.details,
+      };
+    }
+  } catch {
+    // Cuerpo no JSON: se trata como un 401 común.
+  }
+  return null;
+}
+
 function createCorrelationId(): string {
   const cryptoApi = globalThis.crypto;
   if (typeof cryptoApi?.randomUUID === 'function') {
@@ -120,7 +167,16 @@ async function request<T = unknown>(
   options: RequestOptions = {},
   retriedAfterRefresh = false
 ): Promise<T> {
-  const { method = 'GET', token, headers = {}, body, signal } = options;
+  const {
+    method = 'GET',
+    token,
+    headers = {},
+    body,
+    rawBody,
+    contentType: rawContentType,
+    responseType = 'json',
+    signal,
+  } = options;
   const url = path.startsWith('http') ? path : `${BASE_URL}/${path.replace(/^\/+/, '')}`;
 
   const providedCorrelationId =
@@ -134,7 +190,8 @@ async function request<T = unknown>(
       : createCorrelationId();
 
   const defaultHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
+    'Content-Type':
+      rawBody !== undefined ? rawContentType ?? 'text/plain' : 'application/json',
     ...headers,
     'X-Correlation-ID': correlationId,
   };
@@ -154,7 +211,9 @@ async function request<T = unknown>(
     signal,
   };
 
-  if (body !== undefined && method !== 'GET') {
+  if (rawBody !== undefined && method !== 'GET') {
+    init.body = rawBody;
+  } else if (body !== undefined && method !== 'GET') {
     init.body = JSON.stringify(body);
   }
 
@@ -194,6 +253,17 @@ async function request<T = unknown>(
     res.headers.get('x-correlation-id')?.trim() ||
     res.headers.get('x-request-id')?.trim() ||
     correlationId;
+
+  // Un 401 por MFA no es una sesión vencida: no se renueva ni se cierra la sesión.
+  if (res.status === 401) {
+    const mfaError = await readMfaError(res);
+    if (mfaError) {
+      throw createApiError(mfaError.code, mfaError.message, 401, {
+        correlationId: responseCorrelationId,
+        details: mfaError.details,
+      });
+    }
+  }
 
   // --- S2-044: MANEJO DE REDIRECCIÓN CONTROLADA ---
   if (res.status === 401) {
@@ -299,6 +369,10 @@ async function request<T = unknown>(
     });
   }
 
+  if (responseType === 'text') {
+    return responseText as T;
+  }
+
   if (!responseText) {
     return {} as T;
   }
@@ -338,6 +412,16 @@ export const apiClient = {
     request<T>(path, { ...opts, method: 'PATCH', body }),
   del: <T = unknown>(path: string, opts: Omit<RequestOptions, 'method'> = {}) =>
     request<T>(path, { ...opts, method: 'DELETE' }),
+  /** `PUT` con cuerpo de texto crudo (p. ej. `text/markdown`) y respuesta JSON. */
+  putText: <T = unknown>(
+    path: string,
+    text: string,
+    contentType: string,
+    opts: Omit<RequestOptions, 'method' | 'body' | 'rawBody' | 'contentType'> = {}
+  ) => request<T>(path, { ...opts, method: 'PUT', rawBody: text, contentType }),
+  /** `GET` cuya respuesta es texto (p. ej. `text/plain; charset=utf-8`). */
+  getText: (path: string, opts: Omit<RequestOptions, 'method' | 'responseType'> = {}) =>
+    request<string>(path, { ...opts, method: 'GET', responseType: 'text' }),
   getHealth: (): Promise<HealthResponse> => apiClient.get<HealthResponse>('health'),
   publishDatasetVersion: (
     versionId: string

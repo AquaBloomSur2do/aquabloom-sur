@@ -72,6 +72,45 @@ describe('apiClient', () => {
     expect(result).toEqual(publishedVersion);
   });
 
+  it('envía texto crudo sin JSON.stringify y con su Content-Type', async () => {
+    const { apiClient } = await import('./apiClient');
+
+    await apiClient.putText('library/x/file?filename=a.md', '# Título\n', 'text/markdown');
+
+    const init = vi.mocked(fetch).mock.calls[0]?.[1];
+    expect(init?.method).toBe('PUT');
+    expect(init?.body).toBe('# Título\n');
+    expect(init?.headers).toMatchObject({
+      'Content-Type': 'text/markdown',
+      Authorization: 'Bearer test-access-token',
+    });
+  });
+
+  it('lee la respuesta como texto con getText y mantiene JSON por defecto', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        new Response('# Protocolo\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('# Protocolo\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }),
+      );
+    const { apiClient } = await import('./apiClient');
+
+    await expect(apiClient.getText('library/x/file')).resolves.toBe('# Protocolo\n');
+    await expect(apiClient.get('library/x/file')).rejects.toMatchObject({
+      message: 'La respuesta del servidor no es JSON válido',
+    });
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]?.headers).toMatchObject({
+      'Content-Type': 'application/json',
+    });
+  });
+
   it('propaga X-Correlation-ID en las peticiones salientes', async () => {
     const { apiClient } = await import('./apiClient');
 

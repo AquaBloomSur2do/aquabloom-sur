@@ -1,17 +1,3 @@
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class LibraryFileUploadResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    filename: str = Field(min_length=1)
-    extension: str = Field(min_length=2)
-    content_type: str = Field(min_length=1)
-    size_bytes: int = Field(gt=0)
-    bucket: str = Field(min_length=1)
-    storage_path: str = Field(min_length=1)
-    uploaded_by: str = Field(min_length=1)
-
 import re
 from datetime import datetime
 from typing import Annotated, Literal
@@ -64,9 +50,7 @@ class LibraryStartupStatus(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-NonEmptyText = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1)
-]
+NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SemVer = Annotated[
     str,
     StringConstraints(
@@ -226,16 +210,12 @@ class ResourceAuthor(BaseModel):
 
     @model_validator(mode="after")
     def validate_author(self) -> "ResourceAuthor":
-        if self.status == "known" and (
-            self.name is None or not self.name.strip()
-        ):
+        if self.status == "known" and (self.name is None or not self.name.strip()):
             raise ValueError("Un autor conocido requiere un nombre no vacío.")
         if self.status == "unknown" and (
             self.name is not None or self.orcid is not None
         ):
-            raise ValueError(
-                "Un autor desconocido debe tener nombre y ORCID nulos."
-            )
+            raise ValueError("Un autor desconocido debe tener nombre y ORCID nulos.")
         return self
 
 
@@ -286,9 +266,7 @@ class LibraryResourceVersionUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_non_empty_update(self) -> "LibraryResourceVersionUpdate":
         if not self.model_fields_set:
-            raise ValueError(
-                "Debe enviarse al menos un campo para actualizar."
-            )
+            raise ValueError("Debe enviarse al menos un campo para actualizar.")
         if "version" in self.model_fields_set and self.version is None:
             raise ValueError("La versión no puede ser nula.")
         if "author" in self.model_fields_set and self.author is None:

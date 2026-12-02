@@ -75,6 +75,35 @@ describe('apiClient: renovación de sesión ante 401', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it.each(['MFA_REQUIRED', 'MFA_NOT_RECENT'])(
+    'un 401 con %s no renueva ni cierra la sesión: entrega el error',
+    async (code) => {
+      const replace = vi.fn();
+      vi.stubGlobal('location', { ...window.location, pathname: '/library/r1', replace });
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: 'Unauthorized',
+            message: 'Esta operación requiere una sesión verificada con segundo factor.',
+            details: { code },
+          },
+          401,
+        ),
+      );
+      const { apiClient, isMfaRequiredError } = await import('./apiClient');
+      const auth = await import('./authSession');
+
+      const error = await apiClient.del('library/resources/r1/versions/v1/file').catch((e) => e);
+
+      expect(error).toMatchObject({ status: 401, code });
+      expect(isMfaRequiredError(error)).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(auth.getSession()?.refresh_token).toBe('refresh-viejo');
+      expect(window.sessionStorage.getItem('aquabloom.session')).not.toBeNull();
+      expect(replace).not.toHaveBeenCalled();
+    },
+  );
+
   it('si la API rechaza el refresh (401), cierra la sesión', async () => {
     const replace = vi.fn();
     vi.stubGlobal('location', { ...window.location, pathname: '/profile', replace });

@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { ApiError, apiClient } from '../services/apiClient';
+import { ApiError, apiClient, isMfaRequiredError } from '../services/apiClient';
 import {
   LIBRARY_PAGE_SIZE,
   createResource,
   createVersion,
+  deleteVersionFile,
+  downloadVersionFile,
   fetchActiveLibraryLakes,
   getResource,
   listResources,
   listVersions,
   reviewLibraryVersion,
   updateVersion,
+  uploadVersionFile,
   type LibraryLakeOption,
   type LibraryReviewDecision,
 } from '../services/library';
@@ -296,6 +299,170 @@ function VersionEditor({
         Guardar cambios
       </button>
     </form>
+  );
+}
+
+// --- Archivo de la versión (A3) --------------------------------------------------------
+
+/** Mismo límite que la API: `.md` o `.txt` UTF-8 de 1 byte a 1 MiB. */
+const MAX_VERSION_FILE_BYTES = 1024 * 1024;
+const VERSION_FILE_EXTENSIONS = ['.md', '.txt'];
+
+/** Mensaje cuando la API exige MFA reciente (DELETE del archivo en producción). */
+const FILE_MFA_MESSAGE =
+  'Borrar el archivo requiere una sesión con verificación en dos pasos, que la web todavía no soporta.';
+
+function describeFileError(error: unknown): string {
+  if (isMfaRequiredError(error)) return FILE_MFA_MESSAGE;
+  if (error instanceof ApiError) {
+    if (error.status === 413) return 'El archivo supera el máximo de 1 MiB.';
+    if (error.status === 415) return 'Solo se aceptan archivos .md o .txt en texto UTF-8.';
+    if (error.status === 400) {
+      return 'El archivo no es válido: usa un nombre .md o .txt y texto en UTF-8.';
+    }
+  }
+  return describeVersionError(error);
+}
+
+function saveTextAsFile(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Archivo de la versión: cualquiera que vea la versión puede descargarlo; el
+ * propietario lo sube o lo quita mientras la versión está en `draft` o `rejected`.
+ * Cada cambio usa la revisión vigente; ante un 409 se recarga la versión.
+ */
+function VersionFileSection({
+  resourceId,
+  version,
+  canEdit,
+  onChanged,
+}: {
+  resourceId: string;
+  version: LibraryVersion;
+  canEdit: boolean;
+  onChanged: (versionId: string, notice: string) => Promise<void>;
+}) {
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(action: () => Promise<string>) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      await onChanged(version.id, await action());
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        await onChanged(version.id, VERSION_CONFLICT_NOTICE);
+        return;
+      }
+      setError(describeFileError(err));
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleUpload(file: File | undefined) {
+    if (!file) return;
+    const name = file.name.toLowerCase();
+    if (!VERSION_FILE_EXTENSIONS.some((extension) => name.endsWith(extension))) {
+      setError('Solo se aceptan archivos .md o .txt.');
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_VERSION_FILE_BYTES) {
+      setError('El archivo debe tener entre 1 byte y 1 MiB.');
+      return;
+    }
+    const text = await file.text();
+    await run(async () => {
+      await uploadVersionFile(resourceId, version.id, file.name, version.revision, text);
+      return `Archivo ${file.name} cargado.`;
+    });
+  }
+
+  async function handleDownload() {
+    if (!version.file) return;
+    setError(null);
+    try {
+      saveTextAsFile(
+        version.file.filename,
+        await downloadVersionFile(resourceId, version.id),
+      );
+    } catch (err) {
+      setError(describeFileError(err));
+    }
+  }
+
+  async function handleDelete() {
+    await run(async () => {
+      await deleteVersionFile(resourceId, version.id, version.revision);
+      return 'Archivo eliminado.';
+    });
+  }
+
+  if (!version.file && !canEdit) return null;
+
+  return (
+    <section aria-label="Archivo de la versión" className="library-version-file">
+      <h2>Archivo</h2>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+      {version.file ? (
+        <p>
+          {version.file.filename} ({formatBytes(version.file.size)}){' '}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isBusy}
+            onClick={() => void handleDownload()}
+          >
+            Descargar archivo
+          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={isBusy}
+              onClick={() => void handleDelete()}
+            >
+              Quitar archivo
+            </button>
+          )}
+        </p>
+      ) : (
+        <p>La versión no tiene archivo adjunto.</p>
+      )}
+      {canEdit && (
+        <div>
+          <label htmlFor="version-file-input">
+            {version.file ? 'Reemplazar archivo (.md o .txt)' : 'Subir archivo (.md o .txt)'}
+          </label>
+          <input
+            id="version-file-input"
+            type="file"
+            accept=".md,.txt,text/markdown,text/plain"
+            disabled={isBusy}
+            onChange={(event) => {
+              const input = event.currentTarget;
+              void handleUpload(input.files?.[0]).finally(() => {
+                input.value = '';
+              });
+            }}
+          />
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -1073,6 +1240,15 @@ export function LibraryResourceDetail() {
               key={`${selectedVersion.id}:${selectedVersion.revision}`}
               resourceId={resourceId}
               version={selectedVersion}
+              onChanged={handleVersionChanged}
+            />
+          )}
+          {selectedVersion && (
+            <VersionFileSection
+              key={`file:${selectedVersion.id}:${selectedVersion.revision}`}
+              resourceId={resourceId}
+              version={selectedVersion}
+              canEdit={canEditSelected}
               onChanged={handleVersionChanged}
             />
           )}

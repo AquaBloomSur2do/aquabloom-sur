@@ -274,20 +274,6 @@
         "title": "Body_create_import_api_v1_imports_post",
         "type": "object"
       },
-      "Body_upload_library_file_api_v1_library_files_post": {
-        "properties": {
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "title": "Body_upload_library_file_api_v1_library_files_post",
-        "type": "object"
-      },
       "Body_upload_model_artifact_api_v1_executions__job_id__artifact_post": {
         "properties": {
           "file": {
@@ -2214,57 +2200,6 @@
           "required_permission"
         ],
         "title": "LibraryAuthorizationInfo",
-        "type": "object"
-      },
-      "LibraryFileUploadResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "bucket": {
-            "minLength": 1,
-            "title": "Bucket",
-            "type": "string"
-          },
-          "content_type": {
-            "minLength": 1,
-            "title": "Content Type",
-            "type": "string"
-          },
-          "extension": {
-            "minLength": 2,
-            "title": "Extension",
-            "type": "string"
-          },
-          "filename": {
-            "minLength": 1,
-            "title": "Filename",
-            "type": "string"
-          },
-          "size_bytes": {
-            "exclusiveMinimum": 0.0,
-            "title": "Size Bytes",
-            "type": "integer"
-          },
-          "storage_path": {
-            "minLength": 1,
-            "title": "Storage Path",
-            "type": "string"
-          },
-          "uploaded_by": {
-            "minLength": 1,
-            "title": "Uploaded By",
-            "type": "string"
-          }
-        },
-        "required": [
-          "filename",
-          "extension",
-          "content_type",
-          "size_bytes",
-          "bucket",
-          "storage_path",
-          "uploaded_by"
-        ],
-        "title": "LibraryFileUploadResponse",
         "type": "object"
       },
       "LibraryPublicationResponse": {
@@ -5414,7 +5349,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "0f38c48",
+      "commit": "9a6e3ba",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -8908,77 +8843,6 @@
         ]
       }
     },
-    "/api/v1/library/files": {
-      "post": {
-        "description": "Carga un archivo a la biblioteca previa validación de tipo y tamaño.",
-        "operationId": "upload_library_file_api_v1_library_files_post",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_upload_library_file_api_v1_library_files_post"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LibraryFileUploadResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Upload Library File",
-        "tags": [
-          "Library"
-        ]
-      }
-    },
     "/api/v1/library/resource-reports/{report_id}/resolve": {
       "post": {
         "operationId": "resolve_library_resource_report_api_v1_library_resource_reports__report_id__resolve_post",
@@ -10028,6 +9892,383 @@
           }
         ],
         "summary": "Update Library Resource Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/resources/{resource_id}/versions/{version_id}/file": {
+      "delete": {
+        "operationId": "delete_library_version_file_api_v1_library_resources__resource_id__versions__version_id__file_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_revision",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Expected Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo el propietario autor puede borrar el archivo."
+                }
+              }
+            },
+            "description": "Solo el propietario autor puede borrar el archivo."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente, sin visibilidad o sin archivo."
+                }
+              }
+            },
+            "description": "Versión ausente, sin visibilidad o sin archivo."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Estado o revisión."
+                }
+              }
+            },
+            "description": "Estado o revisión."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Library Version File",
+        "tags": [
+          "Library"
+        ]
+      },
+      "get": {
+        "operationId": "download_library_version_file_api_v1_library_resources__resource_id__versions__version_id__file_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Bytes UTF-8 del archivo."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión invisible o sin archivo."
+                }
+              }
+            },
+            "description": "Versión invisible o sin archivo."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "El checksum guardado no coincide."
+                }
+              }
+            },
+            "description": "El checksum guardado no coincide."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download Library Version File",
+        "tags": [
+          "Library"
+        ]
+      },
+      "put": {
+        "operationId": "upload_library_version_file_api_v1_library_resources__resource_id__versions__version_id__file_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_revision",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Expected Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            },
+            "text/markdown": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            },
+            "text/plain": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "Archivo `.md` o `.txt` UTF-8 de 1 byte a 1 MiB.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "invalid_request",
+                  "message": "Nombre o contenido inválido."
+                }
+              }
+            },
+            "description": "Nombre o contenido inválido."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo el propietario autor puede cambiar el archivo."
+                }
+              }
+            },
+            "description": "Solo el propietario autor puede cambiar el archivo."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente o sin visibilidad."
+                }
+              }
+            },
+            "description": "Versión ausente o sin visibilidad."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Estado, revisión o cuota."
+                }
+              }
+            },
+            "description": "Estado, revisión o cuota."
+          },
+          "413": {
+            "description": "El archivo supera 1 MiB."
+          },
+          "415": {
+            "description": "Content-Type distinto de text/markdown, text/plain u application/octet-stream."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload Library Version File",
         "tags": [
           "Library"
         ]

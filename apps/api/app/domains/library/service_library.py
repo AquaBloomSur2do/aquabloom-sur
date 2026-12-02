@@ -1,16 +1,13 @@
-import hashlib
-import hmac
 import logging
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from postgrest.exceptions import APIError
 
 from apps.api.app.core.config import Settings
-from apps.api.app.domains.library import domain_library
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_AUTH_PROVIDER,
     LIBRARY_MODULE_NAME,
@@ -20,28 +17,18 @@ from apps.api.app.domains.library.domain_library import (
     RESOURCE_CREATE_ROLES,
     REVIEW_ROLES,
     LibraryAccessDeniedError,
-    LibraryFileValidationError,
-    LibraryIntegrityError,
     LibraryResourceNotFoundError,
     LibraryVersionNotFoundError,
     SelfReviewForbiddenError,
-    build_library_storage_path,
     build_library_version_record,
     can_create_library_version,
     can_read_library_version,
-    compute_library_file_checksum,
     ensure_not_self_review,
     extract_authenticated_subject,
     is_library_route_registered,
     reconstruct_library_version_response,
-    validate_library_checksum,
-    validate_library_upload,
-    verify_library_file_integrity,
 )
 from apps.api.app.domains.library.model_library import (
-    LIBRARY_STORAGE_BUCKET,
-    LibraryStorageError,
-    download_library_file_from_storage,
     fetch_active_memberships,
     fetch_active_organization_membership,
     fetch_library_resource,
@@ -49,19 +36,12 @@ from apps.api.app.domains.library.model_library import (
     fetch_library_resource_version_by_id,
     fetch_library_version,
     get_library_environment_snapshot,
-    get_library_file_metadata,
-    get_library_file_metadata_by_version_id,
-    insert_library_file_metadata,
     insert_library_publication_event,
     insert_library_resource_version,
     publish_approved_library_version,
-    remove_library_file_from_storage,
-    upload_library_file_to_storage,
-    upload_library_version_file_to_storage,
 )
 from apps.api.app.domains.library.schemas_library import (
     LibraryAuthorizationInfo,
-    LibraryFileUploadResponse,
     LibraryResourceCreate,
     LibraryResourceCreated,
     LibraryResourceListItem,
@@ -74,60 +54,6 @@ from apps.api.app.domains.library.schemas_library import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def upload_library_file_service(
-    client: Any,
-    *,
-    raw_filename: str | None,
-    content_type: str | None,
-    content: bytes,
-    uploaded_by: str,
-    max_bytes: int | None = None,
-) -> LibraryFileUploadResponse:
-    """Valida el archivo antes de subirlo y coordina el envío a Storage."""
-    effective_max_bytes = (
-        domain_library.MAX_LIBRARY_FILE_BYTES if max_bytes is None else max_bytes
-    )
-    try:
-        safe_name, extension, resolved_mime = validate_library_upload(
-            filename=raw_filename,
-            content_type=content_type,
-            size_bytes=len(content),
-            max_bytes=effective_max_bytes,
-        )
-    except LibraryFileValidationError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail=exc.message,
-        ) from exc
-
-    digest = hashlib.sha256(content).hexdigest()[:16]
-    storage_path = f"{uploaded_by}/{uuid4()}-{digest}{extension}"
-
-    try:
-        stored = upload_library_file_to_storage(
-            client,
-            storage_path=storage_path,
-            content=content,
-            content_type=resolved_mime,
-            bucket=LIBRARY_STORAGE_BUCKET,
-        )
-    except LibraryStorageError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from exc
-
-    return LibraryFileUploadResponse(
-        filename=safe_name,
-        extension=extension,
-        content_type=resolved_mime,
-        size_bytes=len(content),
-        bucket=stored["bucket"],
-        storage_path=stored["storage_path"],
-        uploaded_by=uploaded_by,
-    )
 
 
 def collect_application_route_paths(
@@ -154,9 +80,7 @@ def collect_application_route_paths(
         nested_routes = getattr(route, "routes", None)
         if nested_routes is not None:
             nested_prefix = (
-                f"{prefix}{route_path}"
-                if isinstance(route_path, str)
-                else prefix
+                f"{prefix}{route_path}" if isinstance(route_path, str) else prefix
             )
             collected.extend(
                 collect_application_route_paths(route, prefix=nested_prefix)
@@ -191,8 +115,7 @@ def get_library_startup_status(
             {
                 path
                 for path in registered_paths
-                if isinstance(path, str)
-                and path.startswith(LIBRARY_ROUTE_PREFIX)
+                if isinstance(path, str) and path.startswith(LIBRARY_ROUTE_PREFIX)
             }
         )
         if registered_paths is not None
@@ -246,17 +169,13 @@ def create_library_version_service(
 ) -> dict[str, Any]:
     resource = fetch_library_resource_by_id(client, payload.resource_id)
     if resource is None:
-        raise LibraryResourceNotFoundError(
-            "No se encontró el recurso de biblioteca."
-        )
+        raise LibraryResourceNotFoundError("No se encontró el recurso de biblioteca.")
 
     owner_org_id = str(resource.get("owner_organization_id") or "")
     membership = fetch_active_organization_membership(client, owner_org_id, user_id)
     if membership is None:
         # Oculta existencia de recursos de otras organizaciones para evitar enumeración.
-        raise LibraryResourceNotFoundError(
-            "No se encontró el recurso de biblioteca."
-        )
+        raise LibraryResourceNotFoundError("No se encontró el recurso de biblioteca.")
 
     if not can_create_library_version(membership.get("role")):
         raise LibraryAccessDeniedError(
@@ -275,16 +194,12 @@ def get_library_version_service(
 ) -> dict[str, Any]:
     row = fetch_library_resource_version_by_id(client, version_id)
     if row is None:
-        raise LibraryVersionNotFoundError(
-            "Versión de biblioteca no encontrada."
-        )
+        raise LibraryVersionNotFoundError("Versión de biblioteca no encontrada.")
 
     resource_id = UUID(str(row["resource_id"]))
     resource = fetch_library_resource_by_id(client, resource_id)
     if resource is None:
-        raise LibraryVersionNotFoundError(
-            "Versión de biblioteca no encontrada."
-        )
+        raise LibraryVersionNotFoundError("Versión de biblioteca no encontrada.")
 
     owner_org_id = str(resource.get("owner_organization_id") or "")
     membership = fetch_active_organization_membership(client, owner_org_id, user_id)
@@ -293,9 +208,7 @@ def get_library_version_service(
         version_status=row.get("status"),
         has_active_membership=membership is not None,
     ):
-        raise LibraryVersionNotFoundError(
-            "Versión de biblioteca no encontrada."
-        )
+        raise LibraryVersionNotFoundError("Versión de biblioteca no encontrada.")
 
     return reconstruct_library_version_response(row)
 
@@ -444,17 +357,13 @@ def create_library_resource_service(
     resource_input: LibraryResourceCreate,
 ) -> LibraryResourceCreated:
     creator_id = _parse_user_id(user_id)
-    _validate_membership(
-        client, creator_id, organization_id, RESOURCE_CREATE_ROLES
-    )
+    _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
 
     params = {
         "p_owner_organization_id": str(organization_id),
         "p_title": resource_input.title,
         "p_resource_type": resource_input.resource_type,
-        "p_lake_id": (
-            str(resource_input.lake_id) if resource_input.lake_id else None
-        ),
+        "p_lake_id": (str(resource_input.lake_id) if resource_input.lake_id else None),
         "p_visibility": resource_input.visibility,
         "p_version": resource_input.version,
         "p_author": resource_input.author.model_dump(mode="json"),
@@ -507,9 +416,7 @@ def create_library_resource_version_service(
     version_input: LibraryResourceVersionCreate,
 ) -> LibraryResourceVersionDetails:
     creator_id = _parse_user_id(user_id)
-    _validate_membership(
-        client, creator_id, organization_id, RESOURCE_CREATE_ROLES
-    )
+    _validate_membership(client, creator_id, organization_id, RESOURCE_CREATE_ROLES)
 
     params = {
         "p_resource_id": str(resource_id),
@@ -679,148 +586,6 @@ def list_library_resources_service(
     return resources
 
 
-def store_library_file_with_checksum(
-    client: Any,
-    *,
-    resource_id: UUID | str,
-    version_id: UUID | str,
-    filename: str,
-    content: bytes,
-    content_type: str | None = "text/csv",
-    expected_checksum: str | None = None,
-    bucket: str = LIBRARY_STORAGE_BUCKET,
-    max_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Valida, calcula SHA-256, sube el archivo a Storage y persiste metadatos."""
-    normalized_resource_id = UUID(str(resource_id))
-    normalized_version_id = UUID(str(version_id))
-    storage_path = build_library_storage_path(
-        normalized_resource_id,
-        normalized_version_id,
-        filename,
-    )
-    effective_max_bytes = (
-        domain_library.MAX_LIBRARY_FILE_BYTES if max_bytes is None else max_bytes
-    )
-    safe_name, _extension, resolved_mime = validate_library_upload(
-        filename=filename,
-        content_type=content_type,
-        size_bytes=len(content),
-        max_bytes=effective_max_bytes,
-    )
-
-    checksum = compute_library_file_checksum(content)
-    if expected_checksum is not None:
-        normalized_expected = validate_library_checksum(expected_checksum)
-        if not hmac.compare_digest(checksum, normalized_expected):
-            raise ValueError(
-                "El checksum SHA-256 calculado no coincide con el checksum esperado."
-            )
-
-    upload_library_version_file_to_storage(
-        client,
-        storage_path,
-        content,
-        content_type=resolved_mime,
-        bucket=bucket,
-    )
-    metadata = {
-        "bucket": bucket,
-        "storage_path": storage_path,
-        "filename": safe_name,
-        "content_type": resolved_mime,
-        "size_bytes": len(content),
-        "checksum": checksum,
-        "resource_version_id": str(normalized_version_id),
-    }
-    try:
-        return insert_library_file_metadata(client, metadata)
-    except Exception:
-        try:
-            remove_library_file_from_storage(client, storage_path, bucket=bucket)
-        except Exception as cleanup_error:
-            logger.error(
-                "No se pudo eliminar el archivo huérfano en Storage tras fallar "
-                "la persistencia de metadatos | bucket=%s | storage_path=%s",
-                bucket,
-                storage_path,
-            )
-            raise LibraryStorageError(
-                "No se pudieron guardar los metadatos ni limpiar el archivo de Storage."
-            ) from cleanup_error
-        raise
-
-
-def _verify_and_download_from_metadata(
-    client: Any,
-    metadata: dict[str, Any],
-    *,
-    expected_checksum: str | None = None,
-) -> bytes:
-    stored_checksum = metadata.get("checksum")
-    if not isinstance(stored_checksum, str):
-        raise LibraryIntegrityError("El checksum persistido del archivo no es válido.")
-    normalized_expected = validate_library_checksum(stored_checksum)
-    if expected_checksum is not None and not hmac.compare_digest(
-        validate_library_checksum(expected_checksum),
-        normalized_expected,
-    ):
-        raise ValueError("El checksum esperado no coincide con los metadatos guardados.")
-
-    storage_path = metadata.get("storage_path")
-    if not isinstance(storage_path, str) or not storage_path.strip():
-        raise LibraryIntegrityError(
-            "Los metadatos del archivo no contienen una ruta de Storage válida."
-        )
-    bucket = metadata.get("bucket") or LIBRARY_STORAGE_BUCKET
-    if not isinstance(bucket, str) or not bucket.strip():
-        raise LibraryIntegrityError(
-            "Los metadatos del archivo no contienen un bucket válido."
-        )
-
-    recovered_bytes = download_library_file_from_storage(
-        client,
-        storage_path,
-        bucket=bucket,
-    )
-    if not verify_library_file_integrity(recovered_bytes, normalized_expected):
-        raise ValueError(
-            "Los bytes recuperados de Storage no coinciden con el checksum registrado."
-        )
-    return recovered_bytes
-
-
-def retrieve_and_verify_library_file(
-    client: Any,
-    *,
-    storage_path: str,
-    expected_checksum: str | None = None,
-    bucket: str = LIBRARY_STORAGE_BUCKET,
-) -> bytes:
-    """Recupera los bytes desde Storage por ruta y verifica su checksum."""
-    metadata = get_library_file_metadata(client, storage_path, bucket=bucket)
-    return _verify_and_download_from_metadata(
-        client,
-        metadata,
-        expected_checksum=expected_checksum,
-    )
-
-
-def retrieve_and_verify_library_file_by_version_id(
-    client: Any,
-    *,
-    version_id: UUID | str,
-    expected_checksum: str | None = None,
-) -> bytes:
-    """Recupera los bytes desde Storage por version_id y verifica su checksum."""
-    metadata = get_library_file_metadata_by_version_id(client, version_id)
-    return _verify_and_download_from_metadata(
-        client,
-        metadata,
-        expected_checksum=expected_checksum,
-    )
-
-
 def publish_library_version_service(
     client,
     version_id: UUID,
@@ -864,10 +629,7 @@ def publish_library_version_service(
         )
 
     owner_organization_id = str(resource["owner_organization_id"])
-    if (
-        organization_id is not None
-        and str(organization_id) != owner_organization_id
-    ):
+    if organization_id is not None and str(organization_id) != owner_organization_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="La versión de biblioteca no existe.",
@@ -1007,9 +769,7 @@ def update_library_resource_version_service(
 ) -> LibraryResourceVersionDetails:
     """Actualiza metadatos de una versión de biblioteca solo en estado draft."""
     editor_id = _parse_user_id(user_id)
-    _validate_membership(
-        client, editor_id, organization_id, RESOURCE_CREATE_ROLES
-    )
+    _validate_membership(client, editor_id, organization_id, RESOURCE_CREATE_ROLES)
 
     library_client = client.schema("library")
     version_rows = _fetch_rows(
@@ -1037,9 +797,7 @@ def update_library_resource_version_service(
             detail="No se encontró el recurso asociado a la versión.",
         )
 
-    if str(resource_rows[0].get("owner_organization_id")) != str(
-        organization_id
-    ):
+    if str(resource_rows[0].get("owner_organization_id")) != str(organization_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Solo la organización propietaria puede editar esta versión.",

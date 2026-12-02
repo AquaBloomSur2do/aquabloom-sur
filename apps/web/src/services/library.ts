@@ -215,6 +215,65 @@ export async function updateVersion(
   });
 }
 
+function versionFilePath(resourceId: string, versionId: string): string {
+  return `${versionPath(resourceId, versionId)}/file`;
+}
+
+/** Tipo del cuerpo según la extensión: `.txt` → `text/plain`; si no, `text/markdown`. */
+function fileContentType(filename: string): string {
+  return filename.toLowerCase().endsWith('.txt') ? 'text/plain' : 'text/markdown';
+}
+
+/**
+ * `PUT .../file`: sube (o reemplaza) el `.md`/`.txt` de una versión en `draft` o
+ * `rejected`. El cuerpo va crudo, sin JSON. Devuelve la versión con la revisión nueva.
+ */
+export async function uploadVersionFile(
+  resourceId: string,
+  versionId: string,
+  filename: string,
+  expectedRevision: number,
+  markdown: string,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  const params = new URLSearchParams({
+    filename,
+    expected_revision: String(expectedRevision),
+  });
+  return apiClient.putText<LibraryVersion>(
+    `${versionFilePath(resourceId, versionId)}?${params.toString()}`,
+    markdown,
+    fileContentType(filename),
+    { signal },
+  );
+}
+
+/** `GET .../file`: el texto del archivo (`text/plain; charset=utf-8`). */
+export async function downloadVersionFile(
+  resourceId: string,
+  versionId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  return apiClient.getText(versionFilePath(resourceId, versionId), { signal });
+}
+
+/**
+ * `DELETE .../file`: borra el archivo (204). Como la revisión cambia, vuelve a pedir
+ * la versión y la devuelve con su revisión nueva.
+ */
+export async function deleteVersionFile(
+  resourceId: string,
+  versionId: string,
+  expectedRevision: number,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  const params = new URLSearchParams({ expected_revision: String(expectedRevision) });
+  await apiClient.del(`${versionFilePath(resourceId, versionId)}?${params.toString()}`, {
+    signal,
+  });
+  return getVersion(resourceId, versionId, signal);
+}
+
 export async function reviewLibraryVersion(
   versionId: string,
   input: LibraryReviewDecisionInput,

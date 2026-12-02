@@ -4,6 +4,8 @@ import {
   createResource,
   createVersion,
   decideLibraryReviewRequest,
+  deleteVersionFile,
+  downloadVersionFile,
   fetchActiveLibraryLakes,
   getResource,
   getVersion,
@@ -16,6 +18,7 @@ import {
   reportVersion,
   resolveResourceReport,
   submitLibraryVersionForReview,
+  uploadVersionFile,
 } from './library';
 import type {
   LibraryResourceInput,
@@ -24,7 +27,14 @@ import type {
 } from '../types/library';
 
 vi.mock('./apiClient', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  apiClient: {
+    get: vi.fn(),
+    post: vi.fn(),
+    patch: vi.fn(),
+    del: vi.fn(),
+    putText: vi.fn(),
+    getText: vi.fn(),
+  },
 }));
 
 afterEach(() => {
@@ -67,6 +77,9 @@ function expectNoOrganizationHeader() {
     ...vi.mocked(apiClient.get).mock.calls,
     ...vi.mocked(apiClient.post).mock.calls,
     ...vi.mocked(apiClient.patch).mock.calls,
+    ...vi.mocked(apiClient.del).mock.calls,
+    ...vi.mocked(apiClient.putText).mock.calls,
+    ...vi.mocked(apiClient.getText).mock.calls,
   ];
   for (const call of calls) {
     const options = call[call.length - 1] as { headers?: Record<string, string> } | undefined;
@@ -218,6 +231,63 @@ describe('library service', () => {
       'library/resources/resource-1/versions/version-2',
       { ...ficha, expected_revision: 1 },
       { signal: undefined },
+    );
+    expectNoOrganizationHeader();
+  });
+
+  it('sube el archivo como texto crudo con filename y expected_revision', async () => {
+    const updated = buildVersion({ revision: 2 });
+    vi.mocked(apiClient.putText).mockResolvedValue(updated);
+
+    await expect(
+      uploadVersionFile('res/1', 'ver/2', 'protocolo.md', 1, '# Protocolo\n'),
+    ).resolves.toBe(updated);
+    await uploadVersionFile('res/1', 'ver/2', 'notas.txt', 2, 'Notas');
+
+    expect(apiClient.putText).toHaveBeenNthCalledWith(
+      1,
+      'library/resources/res%2F1/versions/ver%2F2/file?filename=protocolo.md&expected_revision=1',
+      '# Protocolo\n',
+      'text/markdown',
+      { signal: undefined },
+    );
+    expect(apiClient.putText).toHaveBeenNthCalledWith(
+      2,
+      'library/resources/res%2F1/versions/ver%2F2/file?filename=notas.txt&expected_revision=2',
+      'Notas',
+      'text/plain',
+      { signal: undefined },
+    );
+    expectNoOrganizationHeader();
+  });
+
+  it('descarga el archivo como texto', async () => {
+    vi.mocked(apiClient.getText).mockResolvedValue('# Protocolo\n');
+
+    await expect(downloadVersionFile('res/1', 'ver/2')).resolves.toBe('# Protocolo\n');
+
+    expect(apiClient.getText).toHaveBeenCalledWith(
+      'library/resources/res%2F1/versions/ver%2F2/file',
+      { signal: undefined },
+    );
+  });
+
+  it('borra el archivo y vuelve a pedir la versión para su revisión nueva', async () => {
+    const refreshed = buildVersion({ revision: 4, file: null });
+    vi.mocked(apiClient.del).mockResolvedValue({});
+    vi.mocked(apiClient.get).mockResolvedValue(refreshed);
+
+    await expect(deleteVersionFile('res/1', 'ver/2', 3)).resolves.toBe(refreshed);
+
+    expect(apiClient.del).toHaveBeenCalledWith(
+      'library/resources/res%2F1/versions/ver%2F2/file?expected_revision=3',
+      { signal: undefined },
+    );
+    expect(apiClient.get).toHaveBeenCalledWith('library/resources/res%2F1/versions/ver%2F2', {
+      signal: undefined,
+    });
+    expect(vi.mocked(apiClient.del).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(apiClient.get).mock.invocationCallOrder[0],
     );
     expectNoOrganizationHeader();
   });
