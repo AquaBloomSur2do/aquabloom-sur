@@ -5,18 +5,22 @@ import {
   Popup,
   ScaleControl,
   type GeoJSONSource,
+  type ImageSource,
   type LngLatLike,
   type MapLayerMouseEvent,
 } from 'maplibre-gl';
 import { useNavigate } from 'react-router-dom';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import type { MapImageOverlay } from '../../types/copernicus';
 
 export interface BaseMapProps {
   center?: LngLatLike;
   zoom?: number;
   geometries?: FeatureCollection<Geometry> | Feature<Geometry | null>;
   interactive?: boolean;
+  /** Imagen georreferenciada bajo el contorno (p. ej. la vista Sentinel-2). */
+  overlay?: MapImageOverlay | null;
 }
 
 const initialCenter: LngLatLike = [-72.3316, -39.8142];
@@ -42,12 +46,15 @@ function collectBounds(
   return box;
 }
 const sourceId = 'base-map-geometries';
+const overlaySourceId = 'base-map-overlay';
+const LAKE_FILL_OPACITY = 0.24;
 
 export default function BaseMap({
   center = initialCenter,
   zoom = 8,
   geometries,
   interactive = true,
+  overlay = null,
 }: BaseMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -135,7 +142,7 @@ export default function BaseMap({
         source: sourceId,
         paint: {
           'fill-color': '#168a83',
-          'fill-opacity': 0.24,
+          'fill-opacity': LAKE_FILL_OPACITY,
         },
       });
       map.addLayer({
@@ -224,6 +231,42 @@ export default function BaseMap({
       });
     };
   }, [geometries, interactive, mapLoaded, navigate]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded) return;
+    const layerId = `${overlaySourceId}-raster`;
+    const fillId = `${sourceId}-fill`;
+    // Con una imagen encima, el relleno del lago queda transparente (solo el contorno).
+    if (map.getLayer(fillId)) {
+      map.setPaintProperty(fillId, 'fill-opacity', overlay ? 0 : LAKE_FILL_OPACITY);
+    }
+    if (!overlay) {
+      if (map.getLayer(layerId)) map.removeLayer(layerId);
+      if (map.getSource(overlaySourceId)) map.removeSource(overlaySourceId);
+      return;
+    }
+    const [west, south, east, north] = overlay.bounds;
+    const coordinates: [[number, number], [number, number], [number, number], [number, number]] = [
+      [west, north],
+      [east, north],
+      [east, south],
+      [west, south],
+    ];
+    const existing = map.getSource(overlaySourceId) as ImageSource | undefined;
+    if (existing) {
+      existing.updateImage({ url: overlay.url, coordinates });
+    } else {
+      map.addSource(overlaySourceId, { type: 'image', url: overlay.url, coordinates });
+      // Debajo del relleno del lago si ya existe: el contorno queda visible encima.
+      const beforeId = map.getLayer(fillId) ? fillId : undefined;
+      map.addLayer(
+        { id: layerId, type: 'raster', source: overlaySourceId, paint: { 'raster-opacity': overlay.opacity } },
+        beforeId,
+      );
+    }
+    map.setPaintProperty(layerId, 'raster-opacity', overlay.opacity);
+  }, [mapLoaded, overlay]);
 
   return (
     <div

@@ -2128,6 +2128,24 @@
         "title": "LakeUpdate",
         "type": "object"
       },
+      "LegendStop": {
+        "properties": {
+          "color": {
+            "title": "Color",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "color"
+        ],
+        "title": "LegendStop",
+        "type": "object"
+      },
       "LibraryAuthorizationInfo": {
         "additionalProperties": false,
         "properties": {
@@ -3127,6 +3145,95 @@
           "created_at"
         ],
         "title": "PreparedInputResponse",
+        "type": "object"
+      },
+      "PreviewScene": {
+        "properties": {
+          "acquired_at": {
+            "format": "date-time",
+            "title": "Acquired At",
+            "type": "string"
+          },
+          "cloud_cover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nubosidad de toda la escena (%), no solo del lago.",
+            "title": "Cloud Cover"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_id",
+          "acquired_at"
+        ],
+        "title": "PreviewScene",
+        "type": "object"
+      },
+      "PreviewSceneList": {
+        "properties": {
+          "bounds": {
+            "description": "[oeste, sur, este, norte] en grados (WGS84) que cubre cada imagen.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Bounds",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewScene"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "enum": [
+                "true_color",
+                "ndci"
+              ],
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "lake_id": {
+            "format": "uuid",
+            "title": "Lake Id",
+            "type": "string"
+          },
+          "ndci_legend": {
+            "items": {
+              "$ref": "#/components/schemas/LegendStop"
+            },
+            "title": "Ndci Legend",
+            "type": "array"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lake_id",
+          "bounds",
+          "items",
+          "kinds",
+          "ndci_legend",
+          "notice"
+        ],
+        "title": "PreviewSceneList",
         "type": "object"
       },
       "ProfileOption": {
@@ -4833,7 +4940,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "a3dc615",
+      "commit": "ba31ea4",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -7707,6 +7814,181 @@
         "summary": "Create Lake Satellite Job",
         "tags": [
           "Satellite Acquisition"
+        ]
+      }
+    },
+    "/api/v1/lakes/{lake_id}/satellite-preview/image": {
+      "get": {
+        "operationId": "get_preview_image_api_v1_lakes__lake_id__satellite_preview_image_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lake_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lake Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "maxLength": 160,
+              "minLength": 20,
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true_color o ndci",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "true_color",
+              "description": "true_color o ndci",
+              "enum": [
+                "true_color",
+                "ndci"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Imagen PNG del lago"
+          },
+          "404": {
+            "description": "Lago inexistente o inactivo"
+          },
+          "422": {
+            "description": "Período o escena no válidos"
+          },
+          "429": {
+            "description": "Se alcanzó el cupo por hora"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "description": "Copernicus rechazó la solicitud"
+          },
+          "503": {
+            "description": "Vista no habilitada o Copernicus no disponible"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Preview Image",
+        "tags": [
+          "Satellite"
+        ]
+      }
+    },
+    "/api/v1/lakes/{lake_id}/satellite-preview/scenes": {
+      "get": {
+        "operationId": "list_preview_scenes_api_v1_lakes__lake_id__satellite_preview_scenes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lake_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lake Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Fecha inicial inclusiva (Santiago)",
+            "in": "query",
+            "name": "start_date",
+            "required": true,
+            "schema": {
+              "description": "Fecha inicial inclusiva (Santiago)",
+              "format": "date",
+              "title": "Start Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Fecha final inclusiva (Santiago)",
+            "in": "query",
+            "name": "end_date",
+            "required": true,
+            "schema": {
+              "description": "Fecha final inclusiva (Santiago)",
+              "format": "date",
+              "title": "End Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewSceneList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Lago inexistente o inactivo"
+          },
+          "422": {
+            "description": "Período o escena no válidos"
+          },
+          "429": {
+            "description": "Se alcanzó el cupo por hora"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "description": "Copernicus rechazó la solicitud"
+          },
+          "503": {
+            "description": "Vista no habilitada o Copernicus no disponible"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Preview Scenes",
+        "tags": [
+          "Satellite"
         ]
       }
     },
