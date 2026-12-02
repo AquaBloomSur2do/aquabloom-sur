@@ -47,9 +47,14 @@ def is_state_transition_allowed(
     return target_state in allowed
 
 
-def is_version_immutable(raw_state: str | None) -> bool:
+def is_version_content_locked(raw_state: str | None) -> bool:
+    """Contenido (escenas y decisiones) fijo: lo aprobado es lo que se publica.
+
+    Una versión APPROVED tampoco admite cambios; para modificarla se devuelve a
+    IN_REVIEW o DRAFT y se vuelve a aprobar.
+    """
     state_upper = str(raw_state or "DRAFT").upper()
-    return state_upper in {"PUBLISHED", "ARCHIVED"}
+    return state_upper in {"APPROVED", "PUBLISHED", "ARCHIVED"}
 
 
 def generate_deterministic_checksum(data: dict) -> str:

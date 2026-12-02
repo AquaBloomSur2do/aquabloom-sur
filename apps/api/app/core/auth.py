@@ -540,25 +540,35 @@ def get_user_memberships(user_id: UUID | str) -> list[dict[str, Any]]:
     )
 
 
+_EFFECTIVE_MEMBERSHIP_SQL = """
+    SELECT m.id, m.role, m.status, m.organization_id
+    FROM public.memberships AS m
+    JOIN public.organizations AS o ON o.id = m.organization_id
+    JOIN public.users AS u ON u.id = m.user_id
+    WHERE m.user_id = %s
+      AND m.organization_id = %s
+      AND u.status = 'active'
+      AND m.status = 'active'
+      AND o.status = 'active'
+"""
+
+
 def _verify_organization_membership(
     user_id: str,
     organization_id: UUID,
     normalized_roles: set[str],
+    connection: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
-    membership = fetch_one(
-        """
-        SELECT m.id, m.role, m.status, m.organization_id
-        FROM public.memberships AS m
-        JOIN public.organizations AS o ON o.id = m.organization_id
-        JOIN public.users AS u ON u.id = m.user_id
-        WHERE m.user_id = %s
-          AND m.organization_id = %s
-          AND u.status = 'active'
-          AND m.status = 'active'
-          AND o.status = 'active'
-        """,
-        (user_id, str(organization_id)),
-    )
+    """Membresía efectiva con rol permitido (403 si no).
+
+    Con `connection` la consulta corre en ESA transacción: así quien ya tiene una
+    conexión abierta no pide una segunda al pool (con carga, eso agotaba el pool).
+    """
+    params = (user_id, str(organization_id))
+    if connection is None:
+        membership = fetch_one(_EFFECTIVE_MEMBERSHIP_SQL, params)
+    else:
+        membership = connection.execute(_EFFECTIVE_MEMBERSHIP_SQL, params).fetchone()
     if membership is None or (
         normalized_roles and str(membership["role"]).lower() not in normalized_roles
     ):
@@ -623,16 +633,19 @@ def verify_organization_role(
     user_id: UUID | str,
     organization_id: UUID | str,
     allowed_roles: Iterable[str],
+    *,
+    connection: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Misma regla que `require_organization_role`, cuando la organización sale del recurso.
 
     Sirve para endpoints cuya organización no viene en la ruta ni en un header, sino
     que se deduce del recurso (p. ej. la organización dueña de un dataset). Exige
     membresía EFECTIVA con alguno de los roles; si no, 403. El rol global no cuenta.
+    Si el llamador ya abrió una transacción, debe pasar su `connection`.
     """
     normalized = {role.strip().lower() for role in allowed_roles}
     return _verify_organization_membership(
-        str(user_id), UUID(str(organization_id)), normalized
+        str(user_id), UUID(str(organization_id)), normalized, connection
     )
 
 

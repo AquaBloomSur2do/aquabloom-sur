@@ -38,12 +38,13 @@ from apps.api.app.core.database import get_db_connection
 from apps.api.app.domains.dataset import review_model_dataset as model
 from apps.api.app.domains.dataset.domain_dataset import (
     APPROVAL_ROLES,
+    MAX_TRAINING_FILE_SIZE,
     READ_ROLES,
     TRAINING_CSV_HEADER,
     TRAINING_SPECTRAL_INDEX,
     TRAINING_STORAGE_PREFIX,
     is_state_transition_allowed,
-    is_version_immutable,
+    is_version_content_locked,
 )
 from apps.api.app.domains.dataset.review_schemas_dataset import (
     DatasetDecisionInput,
@@ -78,10 +79,38 @@ def validate_state_transition(
         )
 
 
-def _require_approver(user_id: UUID | str, organization_id: Any) -> None:
+def _require_approver(
+    connection: psycopg.Connection, user_id: UUID | str, organization_id: Any
+) -> None:
+    """Rol aprobador, consultado en la MISMA transacción (sin pedir otra conexión)."""
     if organization_id is None:
         raise ReviewError(403, "El dataset no pertenece a ninguna organización.")
-    verify_organization_role(user_id, organization_id, APPROVAL_ROLES)
+    verify_organization_role(
+        user_id, organization_id, APPROVAL_ROLES, connection=connection
+    )
+
+
+def _require_content_editable(state: str, action: str) -> None:
+    if is_version_content_locked(state):
+        raise ReviewError(
+            403,
+            f"No se pueden {action} en una versión {state}. Devuélvala a IN_REVIEW "
+            "o DRAFT, o genere una nueva versión.",
+        )
+
+
+def _require_review_complete(connection: psycopg.Connection, version_id: Any) -> None:
+    """Para aprobar: al menos una escena, todas decididas y alguna aceptada."""
+    summary = model.get_review_summary(connection, version_id)
+    if summary["total"] == 0:
+        raise ReviewError(409, "No se puede aprobar una versión sin escenas.")
+    if summary["undecided"] > 0:
+        raise ReviewError(
+            409,
+            f"No se puede aprobar: {summary['undecided']} escena(s) sin decisión.",
+        )
+    if summary["accepted"] == 0:
+        raise ReviewError(409, "No se puede aprobar una versión sin escenas aceptadas.")
 
 
 def _current_state(version: dict[str, Any]) -> VersionState:
@@ -230,18 +259,14 @@ def create_membership_decision(
     user_id: UUID | str,
     correlation_id: str,
 ) -> dict[str, Any]:
-    """404 escena → 403 sin rol aprobador → 403 versión publicada o archivada → 201."""
+    """404 escena → 403 sin rol aprobador → 403 versión aprobada, publicada o
+    archivada → 201."""
     with get_db_connection() as connection:
         scope = model.get_membership_scope(connection, membership_id)
         if scope is None:
             raise ReviewError(404, "La pertenencia de escena no existe.")
-        _require_approver(user_id, scope["organization_id"])
-        if is_version_immutable(scope["current_state"]):
-            raise ReviewError(
-                403,
-                "No se pueden registrar decisiones en una versión inmutable "
-                f"({scope['current_state']}). Debe generar una nueva versión.",
-            )
+        _require_approver(connection, user_id, scope["organization_id"])
+        _require_content_editable(scope["current_state"], "registrar decisiones")
         decision = model.insert_decision(
             connection,
             membership_id=membership_id,
@@ -287,13 +312,8 @@ def incorporate_candidates(
         version = model.lock_version(connection, version_id)
         if version is None:
             raise ReviewError(404, "La versión del dataset no existe.")
-        _require_approver(user_id, version["organization_id"])
-        if is_version_immutable(version["current_state"]):
-            raise ReviewError(
-                403,
-                "No se pueden añadir candidatos a una versión inmutable "
-                f"({version['current_state']}). Debe generar una nueva versión.",
-            )
+        _require_approver(connection, user_id, version["organization_id"])
+        _require_content_editable(version["current_state"], "añadir candidatos")
         scenes = model.find_organization_scenes(
             connection, candidate_ids, version["organization_id"]
         )
@@ -365,6 +385,12 @@ def _ensure_training_manifest(
         return existing
     stored, sources, rows = _write_training_csv(connection, version)
     written_files.append(stored.storage_path)
+    if stored.size > MAX_TRAINING_FILE_SIZE:
+        raise ReviewError(
+            409,
+            f"El CSV de entrenamiento ({stored.size} bytes) supera el máximo de "
+            f"{MAX_TRAINING_FILE_SIZE} bytes que acepta el worker.",
+        )
     manifest = model.insert_training_manifest(
         connection,
         version_id=version["id"],
@@ -392,6 +418,8 @@ def _transition(
 ) -> dict[str, Any]:
     """Aplica la transición (ya validada), genera el CSV al publicar y audita."""
     manifest = None
+    if target is VersionState.APPROVED:
+        _require_review_complete(connection, version["id"])
     if target is VersionState.PUBLISHED:
         manifest = _ensure_training_manifest(connection, version, written_files)
     updated = model.update_version_state(connection, version["id"], target.value)
@@ -426,7 +454,8 @@ def update_version_state(
     *,
     user_id: UUID | str,
 ) -> dict[str, Any]:
-    """404 → 403 sin rol aprobador → 400 transición inválida → 200 fila actualizada."""
+    """404 → 403 sin rol aprobador → 400 transición inválida → 409 revisión incompleta
+    (al aprobar) o CSV demasiado grande (al publicar) → 200 fila actualizada."""
 
     written_files: list[str] = []
     try:
@@ -434,7 +463,7 @@ def update_version_state(
             version = model.lock_version(connection, version_id)
             if version is None:
                 raise ReviewError(404, "La versión del dataset no existe.")
-            _require_approver(user_id, version["organization_id"])
+            _require_approver(connection, user_id, version["organization_id"])
             validate_state_transition(_current_state(version), state_input.state)
             return _transition(
                 connection,
@@ -451,8 +480,9 @@ def update_version_state(
 def publish_dataset_version(version_id: UUID, *, user_id: UUID | str) -> dict[str, Any]:
     """Publica una versión APPROVED (misma vía que `PATCH .../state`).
 
-    404 → 403 sin rol aprobador → 409 archivada o sin aprobar → 200. Publicar una
-    versión ya publicada es idempotente: devuelve la fila sin cambios.
+    404 → 403 sin rol aprobador → 409 archivada, sin aprobar o CSV demasiado grande
+    → 200. Publicar una versión ya publicada es idempotente: devuelve la fila sin
+    cambios (y genera el CSV solo si le faltaba).
     """
 
     written_files: list[str] = []
@@ -461,9 +491,12 @@ def publish_dataset_version(version_id: UUID, *, user_id: UUID | str) -> dict[st
             version = model.lock_version(connection, version_id)
             if version is None:
                 raise ReviewError(404, "La versión del dataset no existe.")
-            _require_approver(user_id, version["organization_id"])
+            _require_approver(connection, user_id, version["organization_id"])
             current = _current_state(version)
             if current is VersionState.PUBLISHED:
+                # Idempotente, pero una versión publicada sin manifiesto (datos
+                # viejos o cargados a mano) recibe aquí su CSV.
+                _ensure_training_manifest(connection, version, written_files)
                 return version
             if current is VersionState.ARCHIVED:
                 raise ReviewError(409, "No se puede publicar una versión archivada.")

@@ -352,16 +352,20 @@ def test_review_lists_datasets_of_the_reader_organization(
 
 def test_review_returns_empty_items_without_reader_role(api_client, world) -> None:
     world["make_dataset"]()
-    for user in (world["users"]["member"], world["outsider"]):
-        response = api_client.get(REVIEW_PATH, headers=user["headers"])
-        assert response.status_code == 200, response.text
-        if user is world["outsider"]:
-            assert all(
-                item["organization_id"] == str(world["other_org"]["id"])
-                for item in response.json()["items"]
-            )
-        else:
-            assert response.json()["items"] == []
+    response = api_client.get(REVIEW_PATH, headers=_headers(world, "member"))
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+def test_review_never_shows_datasets_of_other_organizations(api_client, world) -> None:
+    own_dataset, _ = world["make_dataset"]()
+    foreign_dataset, _ = world["make_dataset"](world["other_org"]["id"])
+
+    outsider = api_client.get(REVIEW_PATH, headers=world["outsider"]["headers"]).json()
+    member = api_client.get(REVIEW_PATH, headers=_headers(world, "auditor")).json()
+
+    assert [item["id"] for item in outsider["items"]] == [foreign_dataset]
+    assert [item["id"] for item in member["items"]] == [own_dataset]
 
 
 def test_review_paginates_datasets(api_client, world) -> None:
@@ -410,17 +414,34 @@ def test_review_paginates_versions_and_memberships(api_client, world) -> None:
     assert memberships["membership_page_size"] == 1
 
 
-def test_review_paginates_organization_memberships(api_client, world) -> None:
+def test_review_paginates_organization_memberships(
+    api_client, world, create_pg_organization
+) -> None:
     reader = world["users"]["supervisor"]
-    world["make_dataset"]()
-    response = api_client.get(
+    second_org = create_pg_organization(members=[(reader, "investigador")])
+    # Sin rol lector: no cuenta para la paginación de organizaciones.
+    create_pg_organization(members=[(reader, "member")])
+    own_dataset, _ = world["make_dataset"]()
+    second_dataset, _ = world["make_dataset"](second_org["id"])
+    params = {"org_membership_page_size": 1}
+
+    first = api_client.get(REVIEW_PATH, params=params, headers=reader["headers"])
+    second = api_client.get(
         REVIEW_PATH,
-        params={"org_membership_page": 2},
+        params={**params, "org_membership_page": 2},
         headers=reader["headers"],
     )
-    assert response.status_code == 200, response.text
-    assert response.json()["items"] == []
-    assert response.json()["has_more_org_memberships"] is False
+    third = api_client.get(
+        REVIEW_PATH,
+        params={**params, "org_membership_page": 3},
+        headers=reader["headers"],
+    )
+
+    assert first.json()["has_more_org_memberships"] is True
+    assert second.json()["has_more_org_memberships"] is False
+    assert third.json()["items"] == []
+    listed = [item["id"] for item in first.json()["items"] + second.json()["items"]]
+    assert sorted(listed) == sorted([own_dataset, second_dataset])
 
 
 def test_review_decisions_are_newest_first_and_paginated(api_client, world) -> None:
@@ -506,10 +527,8 @@ def test_approver_of_another_organization_gets_403(api_client, world) -> None:
     _assert_error(response, 403)
 
 
-@pytest.mark.parametrize("state", ["PUBLISHED", "ARCHIVED"])
-def test_decision_on_immutable_version_returns_403(
-    api_client, world, state: str
-) -> None:
+@pytest.mark.parametrize("state", ["APPROVED", "PUBLISHED", "ARCHIVED"])
+def test_decision_on_locked_version_returns_403(api_client, world, state: str) -> None:
     dataset_id, version_id = world["make_dataset"](state=state)
     membership_id = world["add_membership"](version_id, world["make_scene"]())
 
@@ -611,22 +630,47 @@ def test_candidates_from_another_organization_return_400(api_client, world) -> N
 
 
 @pytest.mark.parametrize(
-    ("role", "state", "status_code"),
+    ("role", "state"),
     [
-        ("investigador", "DRAFT", 403),
-        ("auditor", "DRAFT", 403),
-        ("supervisor", "PUBLISHED", 403),
-        ("supervisor", "ARCHIVED", 403),
+        ("investigador", "DRAFT"),
+        ("auditor", "DRAFT"),
+        ("member", "DRAFT"),
+        ("supervisor", "APPROVED"),
+        ("supervisor", "PUBLISHED"),
+        ("supervisor", "ARCHIVED"),
     ],
 )
-def test_candidates_forbidden(api_client, world, role, state, status_code) -> None:
+def test_candidates_forbidden(api_client, world, role: str, state: str) -> None:
     _, version_id = world["make_dataset"](state=state)
     response = api_client.post(
         _candidates_path(version_id),
         json={"candidate_ids": [str(world["make_scene"]()["id"])]},
         headers=_headers(world, role),
     )
-    _assert_error(response, status_code)
+    _assert_error(response, 403)
+    count = database.fetch_one(
+        "SELECT count(*) AS total FROM dataset.memberships WHERE version_id = %s",
+        (version_id,),
+    )
+    assert count["total"] == 0
+
+
+def test_candidates_from_inactive_lake_return_400(
+    api_client, world, create_pg_lake
+) -> None:
+    inactive = create_pg_lake(
+        organization_id=world["organization"]["id"], status="inactive"
+    )
+    scene = world["make_scene"](inactive["id"])
+    _, version_id = world["make_dataset"]()
+
+    response = api_client.post(
+        _candidates_path(version_id),
+        json={"candidate_ids": [str(scene["id"])]},
+        headers=_headers(world, "supervisor"),
+    )
+
+    assert str(scene["id"]) in _assert_error(response, 400)["message"]
 
 
 def test_candidates_for_missing_version_return_404(api_client, world) -> None:
@@ -667,6 +711,9 @@ def test_valid_transitions_write_uppercase_state(
     api_client, world, start: str, target: str
 ) -> None:
     dataset_id, version_id = world["make_dataset"](state=start)
+    if target == "APPROVED":  # aprobar exige la revisión completa
+        membership_id = world["add_membership"](version_id, world["make_scene"]())
+        world["decide"](membership_id, "accepted")
 
     response = api_client.patch(
         _state_path(version_id),
@@ -933,6 +980,188 @@ def test_failed_manifest_insert_removes_csv_and_rolls_back(
             user_id=world["users"]["supervisor"]["id"],
         )
 
+    assert _stored_files(world["storage_root"]) == []
+    assert _version_row(version_id)["state"] == "APPROVED"
+    assert _manifest_row(version_id) is None
+    assert _audit_events(dataset_id, "STATE_CHANGE") == []
+
+
+# --- Aprobar exige la revisión completa -------------------------------------------------
+
+
+def _approve(api_client, world, version_id: str):
+    return api_client.patch(
+        _state_path(version_id),
+        json={"state": "APPROVED"},
+        headers=_headers(world, "supervisor"),
+    )
+
+
+def test_approve_without_scenes_returns_409(api_client, world) -> None:
+    _, version_id = world["make_dataset"](state="IN_REVIEW")
+    assert (
+        "sin escenas"
+        in _assert_error(_approve(api_client, world, version_id), 409)["message"]
+    )
+    assert _version_row(version_id)["state"] == "IN_REVIEW"
+
+
+def test_approve_with_undecided_scenes_returns_409(api_client, world) -> None:
+    dataset_id, version_id = world["make_dataset"](state="IN_REVIEW")
+    decided = world["add_membership"](version_id, world["make_scene"]())
+    world["decide"](decided, "accepted")
+    world["add_membership"](version_id, world["make_scene"]())
+
+    body = _assert_error(_approve(api_client, world, version_id), 409)
+
+    assert "1 escena(s) sin decisión" in body["message"]
+    assert _version_row(version_id)["state"] == "IN_REVIEW"
+    assert _audit_events(dataset_id, "STATE_CHANGE") == []
+
+
+def test_approve_with_only_rejected_scenes_returns_409(api_client, world) -> None:
+    _, version_id = world["make_dataset"](state="IN_REVIEW")
+    membership_id = world["add_membership"](version_id, world["make_scene"]())
+    world["decide"](membership_id, "accepted", minutes=0)
+    world["decide"](membership_id, "rejected", minutes=1)  # la última manda
+
+    body = _assert_error(_approve(api_client, world, version_id), 409)
+
+    assert "sin escenas aceptadas" in body["message"]
+
+
+def test_approve_with_complete_review_returns_200(api_client, world) -> None:
+    _, version_id = world["make_dataset"](state="IN_REVIEW")
+    accepted = world["add_membership"](version_id, world["make_scene"]())
+    rejected = world["add_membership"](version_id, world["make_scene"]())
+    world["decide"](accepted, "accepted")
+    world["decide"](rejected, "rejected")
+
+    response = _approve(api_client, world, version_id)
+
+    assert response.status_code == 200, response.text
+    assert _version_row(version_id)["state"] == "APPROVED"
+
+
+# --- Membresía efectiva ------------------------------------------------------------------
+
+
+def test_global_admin_without_membership_gets_403(api_client, world, create_pg_user):
+    _, version_id = world["make_dataset"](state="APPROVED")
+    admin = create_pg_user(role="administrador")
+
+    for response in (
+        api_client.patch(
+            _state_path(version_id), json={"state": "DRAFT"}, headers=admin["headers"]
+        ),
+        api_client.post(_publish_path(version_id), headers=admin["headers"]),
+    ):
+        _assert_error(response, 403)
+    assert api_client.get(REVIEW_PATH, headers=admin["headers"]).json()["items"] == []
+    assert _version_row(version_id)["state"] == "APPROVED"
+
+
+@pytest.mark.parametrize(
+    ("membership_status", "organization_status"),
+    [("inactive", "active"), ("active", "inactive")],
+)
+def test_inactive_membership_or_organization_gets_403(
+    api_client,
+    world,
+    create_pg_user,
+    create_pg_organization,
+    membership_status: str,
+    organization_status: str,
+) -> None:
+    user = create_pg_user()
+    organization = create_pg_organization(
+        status=organization_status,
+        members=[(user, "supervisor", membership_status)],
+    )
+    _, version_id = world["make_dataset"](organization["id"])
+
+    response = api_client.patch(
+        _state_path(version_id), json={"state": "IN_REVIEW"}, headers=user["headers"]
+    )
+
+    _assert_error(response, 403)
+    assert api_client.get(REVIEW_PATH, headers=user["headers"]).json()["items"] == []
+
+
+# --- Una sola conexión por request (sin agotar el pool) -----------------------------------
+
+
+def test_writes_work_with_a_single_connection_pool(
+    api_client, world, pg_conninfo: str, restore_pg_pool: None
+) -> None:
+    """Antes, el chequeo de rol pedía una 2.ª conexión con la 1.ª tomada: 503."""
+    dataset_id, version_id = world["make_dataset"](state="IN_REVIEW")
+    scene = world["make_scene"]()
+    headers = _headers(world, "supervisor")
+    database.init_db_pool(pg_conninfo, max_size=1, timeout=2)
+
+    patch_back = api_client.patch(
+        _state_path(version_id), json={"state": "DRAFT"}, headers=headers
+    )
+    candidates = api_client.post(
+        _candidates_path(version_id),
+        json={"candidate_ids": [str(scene["id"])]},
+        headers=headers,
+    )
+    membership_id = candidates.json()["inserted"][0]["id"]
+    decision = api_client.post(
+        _decision_path(membership_id),
+        json={"decision": "accepted", "reason": "ok"},
+        headers=headers,
+    )
+    to_review = api_client.patch(
+        _state_path(version_id), json={"state": "IN_REVIEW"}, headers=headers
+    )
+    approved = _approve(api_client, world, version_id)
+    published = api_client.post(_publish_path(version_id), headers=headers)
+
+    assert patch_back.status_code == 200, patch_back.text
+    assert candidates.status_code == 201, candidates.text
+    assert decision.status_code == 201, decision.text
+    assert to_review.status_code == 200, to_review.text
+    assert approved.status_code == 200, approved.text
+    assert published.status_code == 200, published.text
+    assert _manifest_row(version_id) is not None
+    assert len(_audit_events(dataset_id, "STATE_CHANGE")) == 4
+
+
+# --- Publicación: CSV faltante y límite de tamaño -------------------------------------------
+
+
+def test_publish_of_published_version_without_manifest_generates_csv(
+    api_client, world
+) -> None:
+    _, version_id = world["make_dataset"](state="PUBLISHED")
+    assert _manifest_row(version_id) is None
+
+    first = api_client.post(_publish_path(version_id), headers=_headers(world, "admin"))
+    manifest = _manifest_row(version_id)
+    second = api_client.post(
+        _publish_path(version_id), headers=_headers(world, "admin")
+    )
+
+    assert first.status_code == second.status_code == 200
+    assert manifest is not None
+    assert _manifest_row(version_id) == manifest
+    assert len(_stored_files(world["storage_root"])) == 1
+
+
+def test_csv_over_the_worker_limit_returns_409_without_files(
+    api_client, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset_id, version_id = _version_ready_to_publish(world)
+    monkeypatch.setattr(review_service_dataset, "MAX_TRAINING_FILE_SIZE", 10)
+
+    response = api_client.post(
+        _publish_path(version_id), headers=_headers(world, "supervisor")
+    )
+
+    assert "supera el máximo" in _assert_error(response, 409)["message"]
     assert _stored_files(world["storage_root"]) == []
     assert _version_row(version_id)["state"] == "APPROVED"
     assert _manifest_row(version_id) is None

@@ -216,6 +216,29 @@ def insert_decision(
     ).fetchone()
 
 
+def get_review_summary(
+    connection: psycopg.Connection, version_id: UUID | str
+) -> dict[str, int]:
+    """Escenas de la versión: total, sin decisión y con ÚLTIMA decisión `accepted`."""
+    return connection.execute(
+        """
+        SELECT count(*) AS total,
+               count(*) FILTER (WHERE last_decision.decision IS NULL) AS undecided,
+               count(*) FILTER (WHERE last_decision.decision = 'accepted') AS accepted
+        FROM dataset.memberships AS m
+        LEFT JOIN LATERAL (
+            SELECT d.decision
+            FROM dataset.decisions AS d
+            WHERE d.membership_id = m.id
+            ORDER BY d.decided_at DESC, d.id DESC
+            LIMIT 1
+        ) AS last_decision ON true
+        WHERE m.version_id = %s
+        """,
+        (str(version_id),),
+    ).fetchone()
+
+
 # --- Candidatos -----------------------------------------------------------------------
 
 
@@ -224,7 +247,7 @@ def find_organization_scenes(
     scene_ids: list[UUID],
     organization_id: UUID | str,
 ) -> list[dict[str, Any]]:
-    """Escenas satelitales pedidas que pertenecen a lagos de la organización."""
+    """Escenas pedidas que pertenecen a lagos ACTIVOS de la organización."""
     return connection.execute(
         """
         SELECT s.id, COALESCE(NULLIF(trim(s.provider), ''), 'Sentinel-2') AS provider,
@@ -233,6 +256,7 @@ def find_organization_scenes(
         JOIN public.lakes AS l ON l.id = s.lake_id
         WHERE s.id = ANY(%s::uuid[])
           AND l.organization_id = %s
+          AND l.status = 'active'
         """,
         ([str(item) for item in scene_ids], str(organization_id)),
     ).fetchall()
