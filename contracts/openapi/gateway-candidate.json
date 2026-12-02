@@ -181,6 +181,84 @@
         "title": "AcquisitionStatusOutput",
         "type": "object"
       },
+      "AuditEventOutput": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_id": {
+            "format": "uuid",
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "correlation_id": {
+            "format": "uuid",
+            "title": "Correlation Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "resource_id": {
+            "format": "uuid",
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "resource_id",
+          "version_id",
+          "actor_id",
+          "correlation_id",
+          "action",
+          "created_at"
+        ],
+        "title": "AuditEventOutput",
+        "type": "object"
+      },
+      "AuditListOutput": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEventOutput"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AuditListOutput",
+        "type": "object"
+      },
       "Body_create_import_api_v1_imports_post": {
         "properties": {
           "file": {
@@ -3432,6 +3510,23 @@
         "title": "RegisterInput",
         "type": "object"
       },
+      "ResolveReportInput": {
+        "additionalProperties": false,
+        "description": "Resolución administrativa de un reporte abierto.",
+        "properties": {
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ResolveReportInput",
+        "type": "object"
+      },
       "ResourceAuthor": {
         "properties": {
           "name": {
@@ -3612,82 +3707,45 @@
         "title": "ResourceListOutput",
         "type": "object"
       },
-      "ResourceReportCreate": {
+      "ResourceReportInput": {
         "additionalProperties": false,
+        "description": "Reporte sobre una versión publicada.",
         "properties": {
-          "details": {
-            "anyOf": [
-              {
-                "maxLength": 5000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Details"
-          },
           "reason": {
             "maxLength": 2000,
             "minLength": 1,
             "title": "Reason",
             "type": "string"
-          },
-          "resource_id": {
-            "format": "uuid",
-            "title": "Resource Id",
-            "type": "string"
-          },
-          "resource_type": {
-            "enum": [
-              "lake",
-              "station"
-            ],
-            "title": "Resource Type",
-            "type": "string"
           }
         },
         "required": [
-          "resource_type",
-          "resource_id",
           "reason"
         ],
-        "title": "ResourceReportCreate",
+        "title": "ResourceReportInput",
         "type": "object"
       },
-      "ResourceReportResolution": {
-        "additionalProperties": false,
+      "ResourceReportListOutput": {
         "properties": {
-          "resolution_reason": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Resolution Reason",
-            "type": "string"
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceReportOutput"
+            },
+            "title": "Items",
+            "type": "array"
           }
         },
         "required": [
-          "resolution_reason"
+          "items"
         ],
-        "title": "ResourceReportResolution",
+        "title": "ResourceReportListOutput",
         "type": "object"
       },
-      "ResourceReportResponse": {
+      "ResourceReportOutput": {
         "properties": {
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
-          },
-          "details": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Details"
           },
           "id": {
             "format": "uuid",
@@ -3703,7 +3761,7 @@
             "title": "Reported By",
             "type": "string"
           },
-          "resolution_reason": {
+          "resolution": {
             "anyOf": [
               {
                 "type": "string"
@@ -3712,7 +3770,7 @@
                 "type": "null"
               }
             ],
-            "title": "Resolution Reason"
+            "title": "Resolution"
           },
           "resolved_at": {
             "anyOf": [
@@ -3738,19 +3796,6 @@
             ],
             "title": "Resolved By"
           },
-          "resource_id": {
-            "format": "uuid",
-            "title": "Resource Id",
-            "type": "string"
-          },
-          "resource_type": {
-            "enum": [
-              "lake",
-              "station"
-            ],
-            "title": "Resource Type",
-            "type": "string"
-          },
           "status": {
             "enum": [
               "open",
@@ -3759,23 +3804,24 @@
             "title": "Status",
             "type": "string"
           },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
             "type": "string"
           }
         },
         "required": [
           "id",
-          "resource_type",
-          "resource_id",
+          "version_id",
           "reported_by",
           "reason",
           "status",
+          "resolved_by",
+          "resolution",
           "created_at",
-          "updated_at"
+          "resolved_at"
         ],
-        "title": "ResourceReportResponse",
+        "title": "ResourceReportOutput",
         "type": "object"
       },
       "ResourceReviewRequestCreate": {
@@ -4980,7 +5026,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "1310051",
+      "commit": "ea17223",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -8202,6 +8248,119 @@
         ]
       }
     },
+    "/api/v1/library/resource-reports/{report_id}/resolve": {
+      "post": {
+        "operationId": "resolve_library_resource_report_api_v1_library_resource_reports__report_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveReportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceReportOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Requiere sesión verificada con segundo factor reciente."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Requiere rol admin en la organización y acceso a la versión."
+                }
+              }
+            },
+            "description": "Requiere rol admin en la organización y acceso a la versión."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Reporte no encontrado."
+                }
+              }
+            },
+            "description": "Reporte no encontrado."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "El reporte ya fue resuelto."
+                }
+              }
+            },
+            "description": "El reporte ya fue resuelto."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resolve Library Resource Report",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
     "/api/v1/library/resources": {
       "get": {
         "operationId": "list_library_resources_api_v1_library_resources_get",
@@ -8567,6 +8726,176 @@
         ]
       }
     },
+    "/api/v1/library/resources/{resource_id}/audit": {
+      "get": {
+        "operationId": "list_library_resource_audit_api_v1_library_resources__resource_id__audit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditListOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Requiere rol admin en la organización del recurso."
+                }
+              }
+            },
+            "description": "Requiere rol admin en la organización del recurso."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Recurso no encontrado."
+                }
+              }
+            },
+            "description": "Recurso no encontrado."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Library Resource Audit",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/resources/{resource_id}/reports": {
+      "get": {
+        "operationId": "list_library_resource_reports_api_v1_library_resources__resource_id__reports_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceReportListOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Requiere rol admin en la organización del recurso."
+                }
+              }
+            },
+            "description": "Requiere rol admin en la organización del recurso."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Recurso no encontrado."
+                }
+              }
+            },
+            "description": "Recurso no encontrado."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Library Resource Reports",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
     "/api/v1/library/resources/{resource_id}/versions": {
       "get": {
         "operationId": "list_library_resource_versions_api_v1_library_resources__resource_id__versions_get",
@@ -8830,6 +9159,114 @@
           }
         ],
         "summary": "Get Library Resource Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/resources/{resource_id}/versions/{version_id}/reports": {
+      "post": {
+        "operationId": "create_library_version_report_api_v1_library_resources__resource_id__versions__version_id__reports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourceReportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourceReportOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Recurso o versión no disponible."
+                }
+              }
+            },
+            "description": "Recurso o versión no disponible."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Versión no publicada o reporte abierto duplicado."
+                }
+              }
+            },
+            "description": "Versión no publicada o reporte abierto duplicado."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Library Version Report",
         "tags": [
           "Library"
         ]
@@ -10044,321 +10481,6 @@
         "summary": "List Organization Members",
         "tags": [
           "Organizations"
-        ]
-      }
-    },
-    "/api/v1/reports": {
-      "get": {
-        "operationId": "list_reports_api_v1_reports_get",
-        "parameters": [
-          {
-            "description": "Máximo de reportes por página.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "description": "Máximo de reportes por página.",
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Reportes a omitir.",
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "description": "Reportes a omitir.",
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ResourceReportResponse"
-                  },
-                  "title": "Response List Reports Api V1 Reports Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "List Reports",
-        "tags": [
-          "Reports"
-        ]
-      },
-      "post": {
-        "operationId": "create_report_api_v1_reports_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResourceReportCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceReportResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create Report",
-        "tags": [
-          "Reports"
-        ]
-      }
-    },
-    "/api/v1/reports/{report_id}": {
-      "get": {
-        "operationId": "read_report_api_v1_reports__report_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "report_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Report Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceReportResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Read Report",
-        "tags": [
-          "Reports"
-        ]
-      }
-    },
-    "/api/v1/reports/{report_id}/resolve": {
-      "patch": {
-        "operationId": "resolve_report_api_v1_reports__report_id__resolve_patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "report_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Report Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResourceReportResolution"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceReportResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Resolve Report",
-        "tags": [
-          "Reports"
         ]
       }
     },
@@ -11684,10 +11806,6 @@
     {
       "description": "Módulo habilitable y versionado de recursos de biblioteca, revisión, publicación y auditoría.",
       "name": "Library"
-    },
-    {
-      "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
-      "name": "Reports"
     },
     {
       "description": "Estado y encolado de trabajos de adquisición satelital.",

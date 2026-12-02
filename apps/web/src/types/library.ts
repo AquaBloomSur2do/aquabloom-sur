@@ -92,3 +92,38 @@ export const LIBRARY_STATUS_LABELS: Record<LibraryVersionStatus, string> = {
   rejected: 'Rechazada',
   published: 'Publicada',
 };
+
+/** Evento registrado en `library.audit` (`AuditEventOutput`). */
+export interface LibraryAuditEvent {
+  id: string;
+  organization_id: string;
+  resource_id: string;
+  version_id: string | null;
+  actor_id: string;
+  correlation_id: string;
+  action: string;
+  created_at: string;
+}
+
+/** Listado de eventos de auditoría de un recurso (`AuditListOutput`). */
+export interface LibraryAuditList {
+  items: LibraryAuditEvent[];
+}
+
+/** Reporte sobre una versión publicada (`ResourceReportOutput`). */
+export interface LibraryResourceReport {
+  id: string;
+  version_id: string;
+  reported_by: string;
+  reason: string;
+  status: 'open' | 'resolved';
+  resolved_by: string | null;
+  resolution: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+/** Listado de reportes de un recurso (`ResourceReportListOutput`). */
+export interface LibraryResourceReportList {
+  items: LibraryResourceReport[];
+}

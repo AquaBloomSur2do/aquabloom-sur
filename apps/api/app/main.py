@@ -54,6 +54,9 @@ from apps.api.app.domains.internal.controller_internal import (
 from apps.api.app.domains.library.controller_library import (
     router as library_router,
 )
+from apps.api.app.domains.library.moderation_controller_library import (
+    router as library_moderation_router,
+)
 from apps.api.app.domains.library.resources_controller_library import (
     router as library_resources_router,
 )
@@ -66,7 +69,6 @@ from apps.api.app.domains.library.version_reviews_controller_library import (
 from apps.api.app.domains.observations.controller_observations import (
     router as observations_router,
 )
-from apps.api.app.domains.reports.controller_reports import router as reports_router
 from apps.api.app.domains.samples.controller_samples import router as samples_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.health_gateway import router as health_gateway_router
@@ -90,10 +92,6 @@ tags_metadata = [
             "Módulo habilitable y versionado de recursos de biblioteca, "
             "revisión, publicación y auditoría."
         ),
-    },
-    {
-        "name": "Reports",
-        "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
     },
     {
         "name": "Satellite Acquisition",
@@ -189,12 +187,12 @@ app.include_router(acquisition_router, responses=COMMON_RESPONSES)
 app.include_router(samples_router)
 app.include_router(ingestion_router)
 app.include_router(library_resources_router, responses=COMMON_RESPONSES)
+app.include_router(library_moderation_router, responses=COMMON_RESPONSES)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_drafts_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_review_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_training_router, responses=COMMON_RESPONSES)
 app.include_router(executions_router)
-app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
 app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
 app.include_router(library_version_reviews_router, responses=COMMON_RESPONSES)

@@ -8,6 +8,10 @@ import {
   listLibraryResourceVersions,
   listResources,
   reviewLibraryVersion,
+  listResourceAudit,
+  listResourceReports,
+  reportVersion,
+  resolveResourceReport,
   submitLibraryVersionForReview,
 } from './library';
 import type { LibraryResourceInput, LibraryVersion } from '../types/library';
@@ -209,5 +213,59 @@ describe('library service', () => {
     ).rejects.toThrow('Debes indicar un motivo para registrar la decisión.');
 
     expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
+  it('consulta auditoría y reportes del recurso codificando parámetros y sin X-Organization-ID', async () => {
+    const auditPayload = { items: [] };
+    const reportsPayload = { items: [] };
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce(auditPayload)
+      .mockResolvedValueOnce(reportsPayload);
+
+    await expect(listResourceAudit('res/1')).resolves.toBe(auditPayload);
+    expect(apiClient.get).toHaveBeenNthCalledWith(
+      1,
+      'library/resources/res%2F1/audit',
+      { signal: undefined },
+    );
+
+    await expect(listResourceReports('res/1')).resolves.toBe(reportsPayload);
+    expect(apiClient.get).toHaveBeenNthCalledWith(
+      2,
+      'library/resources/res%2F1/reports',
+      { signal: undefined },
+    );
+
+    expectNoOrganizationHeader();
+  });
+
+  it('crea y resuelve reportes de versión sin X-Organization-ID', async () => {
+    const reportPayload = { id: 'rep-1', status: 'open' };
+    const resolvedPayload = { id: 'rep-1', status: 'resolved' };
+    vi.mocked(apiClient.post)
+      .mockResolvedValueOnce(reportPayload)
+      .mockResolvedValueOnce(resolvedPayload);
+
+    await expect(reportVersion('res/1', 'ver/2', 'Dato inconsistente')).resolves.toBe(
+      reportPayload,
+    );
+    expect(apiClient.post).toHaveBeenNthCalledWith(
+      1,
+      'library/resources/res%2F1/versions/ver%2F2/reports',
+      { reason: 'Dato inconsistente' },
+      { signal: undefined },
+    );
+
+    await expect(resolveResourceReport('rep/3', 'Corregido en v2')).resolves.toBe(
+      resolvedPayload,
+    );
+    expect(apiClient.post).toHaveBeenNthCalledWith(
+      2,
+      'library/resource-reports/rep%2F3/resolve',
+      { reason: 'Corregido en v2' },
+      { signal: undefined },
+    );
+
+    expectNoOrganizationHeader();
   });
 });
