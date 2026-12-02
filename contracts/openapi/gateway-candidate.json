@@ -3588,6 +3588,51 @@
         "title": "QualityEnum",
         "type": "string"
       },
+      "ReferenceIndex": {
+        "description": "Índice de referencias del informe (`GET /api/v1/reports/{id}/references`).",
+        "properties": {
+          "estimate_id": {
+            "format": "uuid",
+            "title": "Estimate Id",
+            "type": "string"
+          },
+          "missing_references": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing References",
+            "type": "array"
+          },
+          "references": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EvidenceReference"
+            },
+            "title": "References",
+            "type": "object"
+          },
+          "report_id": {
+            "format": "uuid",
+            "title": "Report Id",
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ReportResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "report_id",
+          "estimate_id",
+          "references",
+          "resources",
+          "missing_references"
+        ],
+        "title": "ReferenceIndex",
+        "type": "object"
+      },
       "ReferenceMetrics": {
         "properties": {
           "mae": {
@@ -5349,7 +5394,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "9a6e3ba",
+      "commit": "75b2e70",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -11574,6 +11619,151 @@
           }
         ],
         "summary": "Get Pilot Report",
+        "tags": [
+          "Pilot Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{report_id}/references": {
+      "get": {
+        "operationId": "get_report_references_api_v1_reports__report_id__references_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceIndex"
+                }
+              }
+            },
+            "description": "JSON adjunto `referencias-{report_id}.json` con \"Cache-Control: no-store\"."
+          },
+          "404": {
+            "description": "Informe ausente o invisible."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Report References",
+        "tags": [
+          "Pilot Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{report_id}/references/{kind}": {
+      "get": {
+        "operationId": "get_report_reference_api_v1_reports__report_id__references__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "result",
+                "scene",
+                "dataset",
+                "model",
+                "processing",
+                "job"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceReference"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Informe invisible o ausente, o referencia no disponible."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Report Reference",
         "tags": [
           "Pilot Reports"
         ]
