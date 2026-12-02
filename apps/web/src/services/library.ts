@@ -245,3 +245,66 @@ export async function decideLibraryReviewRequest(
     { signal }
   );
 }
+
+import type {
+  LibraryAuditEvent,
+  LibraryAuditList,
+  LibraryResourceReport,
+  LibraryResourceReportList,
+} from '../types/library';
+
+export type {
+  LibraryAuditEvent,
+  LibraryAuditList,
+  LibraryResourceReport,
+  LibraryResourceReportList,
+};
+
+/** `GET /library/resources/{resource_id}/audit`: historial de auditoría (solo admin). */
+export async function listResourceAudit(
+  resourceId: string,
+  signal?: AbortSignal,
+): Promise<LibraryAuditList> {
+  return apiClient.get<LibraryAuditList>(
+    `library/resources/${encodeURIComponent(resourceId)}/audit`,
+    { signal },
+  );
+}
+
+/** `POST /library/resources/{resource_id}/versions/{version_id}/reports`: reporta versión publicada. */
+export async function reportVersion(
+  resourceId: string,
+  versionId: string,
+  reason: string,
+  signal?: AbortSignal,
+): Promise<LibraryResourceReport> {
+  return apiClient.post<LibraryResourceReport>(
+    `library/resources/${encodeURIComponent(resourceId)}/versions/${encodeURIComponent(versionId)}/reports`,
+    { reason },
+    { signal },
+  );
+}
+
+/** `GET /library/resources/{resource_id}/reports`: lista reportes del recurso (solo admin). */
+export async function listResourceReports(
+  resourceId: string,
+  signal?: AbortSignal,
+): Promise<LibraryResourceReportList> {
+  return apiClient.get<LibraryResourceReportList>(
+    `library/resources/${encodeURIComponent(resourceId)}/reports`,
+    { signal },
+  );
+}
+
+/** `POST /library/resource-reports/{report_id}/resolve`: resuelve un reporte abierto (admin + MFA). */
+export async function resolveResourceReport(
+  reportId: string,
+  reason: string,
+  signal?: AbortSignal,
+): Promise<LibraryResourceReport> {
+  return apiClient.post<LibraryResourceReport>(
+    `library/resource-reports/${encodeURIComponent(reportId)}/resolve`,
+    { reason },
+    { signal },
+  );
+}
