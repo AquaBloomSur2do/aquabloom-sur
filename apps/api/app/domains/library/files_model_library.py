@@ -31,6 +31,19 @@ def get_file(
     ).fetchone()
 
 
+def lock_owner_files(
+    connection: psycopg.Connection,
+    *,
+    organization_id: UUID | str,
+    owner_id: UUID | str,
+) -> None:
+    """Serializa hasta el COMMIT las subidas del propietario en la organización (cuota)."""
+    connection.execute(
+        "SELECT pg_advisory_xact_lock(hashtext(%s))",
+        (f"library_files:{organization_id}:{owner_id}",),
+    )
+
+
 def owner_file_bytes(
     connection: psycopg.Connection,
     *,

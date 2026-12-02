@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import uuid4
 
@@ -356,6 +357,39 @@ def test_upload_quota_returns_409(api_client: TestClient, world, monkeypatch):
 
     _assert_rule_error(response, 409, "version_conflict")
     assert "cuota" in response.json()["message"]
+
+
+def test_upload_quota_holds_with_concurrent_uploads_to_different_versions(
+    api_client: TestClient, world, create_pg_library_resource, monkeypatch
+):
+    size = len(MARKDOWN.encode("utf-8"))
+    # Cabe un solo archivo: dos subidas simultáneas en versiones distintas del mismo
+    # propietario no pueden pasar la cuota juntas.
+    monkeypatch.setattr(files_service_library, "MAX_OWNER_FILE_BYTES", size + 1)
+    other = create_pg_library_resource(
+        organization_id=world["org"]["id"],
+        owner=world["author"],
+        lake_id=world["lake"]["id"],
+        status="draft",
+        visibility="organization",
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(
+            pool.map(
+                lambda version: _put(api_client, version, world["author"]["headers"]),
+                [world["draft"], other],
+            )
+        )
+
+    assert sorted(r.status_code for r in responses) == [200, 409], [
+        r.text for r in responses
+    ]
+    stored = database.fetch_one(
+        "SELECT count(*) AS total FROM library.files WHERE version_id = ANY(%s::uuid[])",
+        ([str(world["draft"]["id"]), str(other["id"])],),
+    )
+    assert stored["total"] == 1
 
 
 def test_upload_requires_bearer(api_client: TestClient, world):

@@ -93,6 +93,47 @@ function createApiError(
   });
 }
 
+/**
+ * Códigos de 401 que NO significan sesión vencida: la sesión es válida, pero la
+ * operación exige MFA reciente (`require_recent_mfa`). Renovar el token o cerrar la
+ * sesión no lo resuelve, así que el error se entrega tal cual a la pantalla.
+ */
+export const MFA_ERROR_CODES = ['MFA_REQUIRED', 'MFA_NOT_RECENT'] as const;
+
+export function isMfaRequiredError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 401 &&
+    (MFA_ERROR_CODES as readonly string[]).includes(error.code ?? '')
+  );
+}
+
+/** Lee `{message, details.code}` de una copia del 401 si es un error de MFA. */
+async function readMfaError(
+  res: Response
+): Promise<{ code: string; message: string; details: unknown } | null> {
+  try {
+    const body = (await res.clone().json()) as {
+      message?: unknown;
+      details?: { code?: unknown };
+    };
+    const code = body?.details?.code;
+    if (typeof code === 'string' && (MFA_ERROR_CODES as readonly string[]).includes(code)) {
+      return {
+        code,
+        message:
+          typeof body.message === 'string'
+            ? body.message
+            : 'Esta operación requiere verificación en dos pasos reciente.',
+        details: body.details,
+      };
+    }
+  } catch {
+    // Cuerpo no JSON: se trata como un 401 común.
+  }
+  return null;
+}
+
 function createCorrelationId(): string {
   const cryptoApi = globalThis.crypto;
   if (typeof cryptoApi?.randomUUID === 'function') {
@@ -212,6 +253,17 @@ async function request<T = unknown>(
     res.headers.get('x-correlation-id')?.trim() ||
     res.headers.get('x-request-id')?.trim() ||
     correlationId;
+
+  // Un 401 por MFA no es una sesión vencida: no se renueva ni se cierra la sesión.
+  if (res.status === 401) {
+    const mfaError = await readMfaError(res);
+    if (mfaError) {
+      throw createApiError(mfaError.code, mfaError.message, 401, {
+        correlationId: responseCorrelationId,
+        details: mfaError.details,
+      });
+    }
+  }
 
   // --- S2-044: MANEJO DE REDIRECCIÓN CONTROLADA ---
   if (res.status === 401) {

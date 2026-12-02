@@ -474,6 +474,31 @@ describe('Library pages', () => {
       expect(uploadVersionFile).not.toHaveBeenCalled();
     });
 
+    it('si borrar exige MFA, avisa sin recargar ni cerrar la sesión', async () => {
+      const withFile = { ...draft, file: fileInfo };
+      vi.mocked(getResource).mockResolvedValue(withFile);
+      vi.mocked(listVersions).mockResolvedValue({ items: [withFile] });
+      vi.mocked(deleteVersionFile).mockRejectedValue(
+        new ApiError({
+          message: 'Esta operación requiere una sesión verificada con segundo factor.',
+          status: 401,
+          code: 'MFA_REQUIRED',
+        }),
+      );
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Quitar archivo' }));
+
+      expect(
+        await screen.findByText(
+          'Borrar el archivo requiere una sesión con verificación en dos pasos, que la web todavía no soporta.',
+        ),
+      ).toBeInTheDocument();
+      expect(listVersions).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: 'Quitar archivo' })).toBeInTheDocument();
+    });
+
     it('quita el archivo con la revisión vigente y muestra la versión actualizada', async () => {
       const withFile = { ...draft, file: fileInfo };
       vi.mocked(getResource).mockResolvedValue(withFile);

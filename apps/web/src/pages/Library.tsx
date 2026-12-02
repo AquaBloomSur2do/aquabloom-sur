@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { ApiError, apiClient } from '../services/apiClient';
+import { ApiError, apiClient, isMfaRequiredError } from '../services/apiClient';
 import {
   LIBRARY_PAGE_SIZE,
   createResource,
@@ -308,7 +308,12 @@ function VersionEditor({
 const MAX_VERSION_FILE_BYTES = 1024 * 1024;
 const VERSION_FILE_EXTENSIONS = ['.md', '.txt'];
 
+/** Mensaje cuando la API exige MFA reciente (DELETE del archivo en producción). */
+const FILE_MFA_MESSAGE =
+  'Borrar el archivo requiere una sesión con verificación en dos pasos, que la web todavía no soporta.';
+
 function describeFileError(error: unknown): string {
+  if (isMfaRequiredError(error)) return FILE_MFA_MESSAGE;
   if (error instanceof ApiError) {
     if (error.status === 413) return 'El archivo supera el máximo de 1 MiB.';
     if (error.status === 415) return 'Solo se aceptan archivos .md o .txt en texto UTF-8.';

@@ -169,6 +169,13 @@ def upload_file(
             version_id=version_id,
             expected_revision=expected_revision,
         )
+        # La cuota es por propietario y organización: se serializan sus subidas para
+        # que dos versiones distintas no la pasen a la vez.
+        model.lock_owner_files(
+            connection,
+            organization_id=locked["organization_id"],
+            owner_id=locked["owner_id"],
+        )
         used = model.owner_file_bytes(
             connection,
             organization_id=locked["organization_id"],
