@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable, Generator
+from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -164,6 +167,7 @@ def test_gateway_health_returns_503_without_leaking_dsn_when_postgres_unreachabl
     except database.DatabaseUnavailableError:
         pass
 
+    started_at = time.perf_counter()
     response = client.get(
         "/api/v1/gateway/health",
         headers={
@@ -171,7 +175,11 @@ def test_gateway_health_returns_503_without_leaking_dsn_when_postgres_unreachabl
             "X-Correlation-ID": "corr-gw-health-503-pg",
         },
     )
+    elapsed = time.perf_counter() - started_at
 
+    assert elapsed < 7.0, (
+        f"El 503 tardó {elapsed:.2f}s; debe evitar el doble timeout contra el pool (< 7s)."
+    )
     assert response.status_code == 503
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["X-Correlation-ID"] == "corr-gw-health-503-pg"
@@ -186,6 +194,49 @@ def test_gateway_health_returns_503_without_leaking_dsn_when_postgres_unreachabl
     }
     assert "secreto_pg_no_exponer" not in response.text
     assert "127.0.0.1:1" not in response.text
+
+
+def test_gateway_health_rejects_missing_or_invalid_jwt_with_401_even_when_postgres_unreachable(
+    api_client,
+    restore_pg_pool,
+):
+    unreachable_dsn = (
+        "postgresql://aquabloom:secreto_pg_no_exponer@127.0.0.1:1/"
+        "aquabloom?connect_timeout=1"
+    )
+    database.close_db_pool()
+    try:
+        database.init_db_pool(unreachable_dsn)
+    except database.DatabaseUnavailableError:
+        pass
+
+    missing_token = api_client.get("/api/v1/gateway/health")
+    assert missing_token.status_code == 401
+    assert missing_token.headers["WWW-Authenticate"] == "Bearer"
+
+    malformed_token = api_client.get(
+        "/api/v1/gateway/health",
+        headers={"Authorization": "Bearer token-malformado"},
+    )
+    assert malformed_token.status_code == 401
+    assert malformed_token.headers["WWW-Authenticate"] == "Bearer"
+
+    forged_token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "aud": "aquabloom-api",
+            "iss": "aquabloom-sur",
+            "exp": int(time.time()) + 300,
+        },
+        "otro-secreto-no-valido-de-al-menos-32-caracteres",
+        algorithm="HS256",
+    )
+    invalid_sig = api_client.get(
+        "/api/v1/gateway/health",
+        headers={"Authorization": f"Bearer {forged_token}"},
+    )
+    assert invalid_sig.status_code == 401
+    assert invalid_sig.headers["WWW-Authenticate"] == "Bearer"
 
 
 @pytest.mark.parametrize(

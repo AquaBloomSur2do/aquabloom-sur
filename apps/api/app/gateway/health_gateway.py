@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Security
@@ -75,6 +75,13 @@ class GatewayStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class GatewayAuthContext(TypedDict):
+    """Resultado de autenticación de `GET /api/v1/gateway/health`."""
+
+    principal: dict[str, Any] | None
+    database_down: bool
+
+
 def get_health_settings() -> Settings:
     """Proveedor inyectable de configuración para aislar estado en pruebas."""
     return settings
@@ -96,12 +103,26 @@ def get_health_http_client_factory() -> HttpClientFactory:
 
 def _authenticate_gateway_health(
     payload: Annotated[dict[str, Any], Security(verify_supabase_jwt)],
-) -> dict[str, Any] | None:
-    """Valida Bearer en PostgreSQL; si PG cae tras verificar JWT, permite reportar 503."""
+) -> GatewayAuthContext:
+    """Valida el Bearer token del endpoint de salud del Gateway.
+
+    Comportamiento según disponibilidad de PostgreSQL:
+    - Base de datos disponible: valida en PostgreSQL que el usuario exista, esté
+      activo y que su sesión (`sid`) siga vigente mediante `get_current_user`
+      (responde `401` si el usuario está inactivo o la sesión fue revocada).
+    - Base de datos caída o no configurada (`DatabaseUnavailableError` /
+      `DatabaseNotConfiguredError`): únicamente se valida la firma criptográfica
+      y vigencia del JWT (`verify_supabase_jwt`) y se devuelve `database_down=True`
+      para emitir de inmediato el `503` con la forma del contrato
+      (`core_database: "error"`), evitando un segundo timeout contra el pool. Este
+      atajo solo aplica a JWT con firma válida y la respuesta no expone datos de
+      usuarios (únicamente el estado operativo de cada dependencia).
+    """
     try:
-        return get_current_user(payload)
+        user = get_current_user(payload)
     except (DatabaseUnavailableError, DatabaseNotConfiguredError):
-        return None
+        return {"principal": None, "database_down": True}
+    return {"principal": user, "database_down": False}
 
 
 def _safe_check_database(
@@ -317,7 +338,9 @@ async def health_dependencies(
 )
 async def gateway_health(
     request: Request,
-    _principal: Annotated[dict[str, Any] | None, Depends(_authenticate_gateway_health)],
+    auth_context: Annotated[
+        GatewayAuthContext, Depends(_authenticate_gateway_health)
+    ],
     config: Annotated[Settings, Depends(get_health_settings)],
     db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
     http_client_factory: Annotated[
@@ -325,8 +348,13 @@ async def gateway_health(
     ],
 ) -> JSONResponse:
     correlation_id = getattr(request.state, "correlation_id", None)
+    effective_db_checker: DatabaseChecker = (
+        (lambda: {"status": "error", "detail": "Base de datos no disponible."})
+        if auth_context["database_down"]
+        else db_checker
+    )
     _db_status, dependencies, unhealthy = await check_pilot_dependencies(
-        db_checker=db_checker,
+        db_checker=effective_db_checker,
         satellite_url=config.satellite_service_url,
         scientific_url=config.scientific_service_url,
         correlation_id=correlation_id,

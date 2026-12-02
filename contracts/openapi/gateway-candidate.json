@@ -1059,6 +1059,43 @@
         "title": "EstimationConfig",
         "type": "object"
       },
+      "GatewayDependenciesStatus": {
+        "additionalProperties": false,
+        "description": "Estado resumido de dependencias para `GET /api/v1/gateway/health`.",
+        "properties": {
+          "core_database": {
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Core Database",
+            "type": "string"
+          },
+          "satellite": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "title": "Satellite",
+            "type": "string"
+          },
+          "scientific": {
+            "enum": [
+              "ok",
+              "unavailable"
+            ],
+            "title": "Scientific",
+            "type": "string"
+          }
+        },
+        "required": [
+          "core_database",
+          "satellite",
+          "scientific"
+        ],
+        "title": "GatewayDependenciesStatus",
+        "type": "object"
+      },
       "GatewayHealthResponse": {
         "additionalProperties": false,
         "description": "Respuesta consolidada de salud del Gateway con desglose por dependencia.",
@@ -1113,6 +1150,34 @@
           "unhealthy_dependencies"
         ],
         "title": "GatewayHealthResponse",
+        "type": "object"
+      },
+      "GatewayStatusResponse": {
+        "additionalProperties": false,
+        "description": "Contrato de `GET /api/v1/gateway/health` (200 ok / 503 degraded).",
+        "properties": {
+          "dependencies": {
+            "$ref": "#/components/schemas/GatewayDependenciesStatus"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "revision",
+          "dependencies"
+        ],
+        "title": "GatewayStatusResponse",
         "type": "object"
       },
       "GeoJsonPoint": {
@@ -5310,7 +5375,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "65d45f7",
+      "commit": "40392f7",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -7066,6 +7131,42 @@
         "summary": "Guardar o actualizar el informe piloto vinculado a un trabajo",
         "tags": [
           "Executions"
+        ]
+      }
+    },
+    "/api/v1/gateway/health": {
+      "get": {
+        "operationId": "gateway_health_api_v1_gateway_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayStatusResponse"
+                }
+              }
+            },
+            "description": "Una o más dependencias del gateway no están disponibles"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Estado del gateway y sus dependencias sobre PostgreSQL real",
+        "tags": [
+          "System"
         ]
       }
     },
