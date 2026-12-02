@@ -30,9 +30,6 @@ from apps.api.app.domains.estimates.controller_estimates import (
     router as estimates_router,
 )
 from apps.api.app.domains.identity.controller_auth import router as auth_router
-from apps.api.app.domains.identity.controller_identity import (
-    router as identity_router,
-)
 from apps.api.app.domains.identity.controller_mfa import router as mfa_router
 from apps.api.app.domains.identity.controller_organizations import (
     router as organizations_router,
@@ -188,7 +185,6 @@ if executions_bridge_router is not None:
     app.include_router(executions_bridge_router)
 app.include_router(organizations_router)
 app.include_router(dashboard_router)
-app.include_router(identity_router)
 app.include_router(stations_router)
 app.include_router(lakes_router)
 app.include_router(scenes_router)
