@@ -37,6 +37,9 @@ from apps.api.app.domains.dataset.training_controller_dataset import (
 from apps.api.app.domains.estimates.controller_estimates import (
     router as estimates_router,
 )
+from apps.api.app.domains.executions.artifacts_controller_executions import (
+    router as executions_artifacts_router,
+)
 from apps.api.app.domains.executions.controller_executions import (
     router as executions_router,
 )
@@ -197,6 +200,7 @@ app.include_router(dataset_drafts_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_review_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_training_router, responses=COMMON_RESPONSES)
 app.include_router(executions_router)
+app.include_router(executions_artifacts_router)
 app.include_router(internal_router)
 app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
 app.include_router(library_version_reviews_router, responses=COMMON_RESPONSES)
