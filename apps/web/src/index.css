@@ -1,17 +1,18 @@
 :root {
-  /* Paleta Oficial AquaBloom Sur (Mockup Guía) */
-  --navy: #12384b;
-  --navy-2: #0b2b3a;
-  --teal: #087f78;
-  --teal-2: #0a9690;
-  --teal-soft: #dff2ef;
-  --aqua: #5bc0be;
-  --ice: #f4f8f8;
+  /* Paleta AquaBloom Sur: slate + cian + azul (la del shell de la app).
+     Los nombres --teal* se mantienen por compatibilidad con las vistas. */
+  --navy: #0f172a;
+  --navy-2: #0b1222;
+  --teal: #0369a1;
+  --teal-2: #0284c7;
+  --teal-soft: #e0f2fe;
+  --aqua: #67e8f9;
+  --ice: #f3f7fa;
   --white: #ffffff;
-  --ink: #24323a;
-  --muted: #687b84;
-  --line: #dbe5e5;
-  --line-strong: #c3d3d4;
+  --ink: #1e293b;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
   --success: #2e8b65;
   --success-soft: #e3f4ec;
   --warning: #b97619;
@@ -22,8 +23,8 @@
   --blue-soft: #e6f1f8;
   --violet: #6e62a8;
   --violet-soft: #eeeafd;
-  --shadow: 0 12px 32px rgba(20, 55, 69, 0.08);
-  --shadow-sm: 0 5px 16px rgba(20, 55, 69, 0.07);
+  --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  --shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.06);
   --radius: 16px;
   --radius-sm: 11px;
   --sidebar: 250px;
@@ -75,7 +76,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 3px solid rgba(8, 127, 120, 0.22);
+  outline: 3px solid rgba(3, 105, 161, 0.22);
   outline-offset: 2px;
 }
 
@@ -200,11 +201,11 @@ p {
 .btn-primary {
   background: var(--teal);
   color: var(--white);
-  box-shadow: 0 6px 15px rgba(8, 127, 120, 0.18);
+  box-shadow: 0 6px 15px rgba(3, 105, 161, 0.18);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #076f69;
+  background: #075985;
   transform: translateY(-1px);
 }
 
@@ -215,8 +216,8 @@ p {
 }
 
 .btn-secondary:hover:not(:disabled) {
-  border-color: #87bab8;
-  background: #f9fdfc;
+  border-color: #7dd3fc;
+  background: #f8fbff;
 }
 
 .btn-danger {
@@ -334,7 +335,7 @@ p {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f4f8f8;
+  background: #f8fafc;
   color: var(--navy);
   font-size: 12px;
   font-weight: 650;
@@ -468,8 +469,8 @@ p {
 }
 
 .badge.draft {
-  background: #edf1f2;
-  color: #52666e;
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .badge.restricted {
@@ -524,8 +525,8 @@ table {
 
 th {
   padding: 11px 14px;
-  background: #f4f8f8;
-  color: #526a72;
+  background: #f8fafc;
+  color: #475569;
   border-bottom: 1px solid var(--line);
   text-align: left;
   font-size: 10px;
@@ -537,7 +538,7 @@ th {
 td {
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
-  color: #42565e;
+  color: #334155;
   font-size: 12px;
   vertical-align: middle;
 }
@@ -547,7 +548,7 @@ tbody tr:last-child td {
 }
 
 tbody tr:hover {
-  background: #fbfdfd;
+  background: #f8fbff;
 }
 
 .row-quarantine {
@@ -575,7 +576,7 @@ tbody tr:hover {
   font-size: 11.5px;
   padding: 3px 7px;
   border-radius: 6px;
-  background: #eef4f4;
+  background: #f1f5f9;
   color: var(--navy);
 }
 
@@ -584,7 +585,7 @@ tbody tr:hover {
   display: inline-flex;
   padding: 4px;
   border-radius: 10px;
-  background: #edf3f3;
+  background: #f1f5f9;
   border: 1px solid var(--line);
   gap: 4px;
 }

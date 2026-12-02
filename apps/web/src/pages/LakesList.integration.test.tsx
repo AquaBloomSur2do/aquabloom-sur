@@ -106,6 +106,11 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   const url = new URL(String(input));
   const headers = new Headers(init?.headers);
 
+  // Vista previa de cobertura del Dashboard (lakes?page=1&limit=5): no es LakesList.
+  if (url.pathname === '/api/v1/lakes' && url.searchParams.has('limit')) {
+    return jsonResponse(paginated([]));
+  }
+
   if (url.pathname === '/api/v1/lakes') {
     lakesRequests.push({
       url,
@@ -122,6 +127,14 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
 
   if (url.pathname === '/api/v1/dashboard/profiles') {
     return jsonResponse([]);
+  }
+
+  if (url.pathname === '/api/v1/dashboard/summary') {
+    return jsonResponse({
+      active_lakes_count: 0,
+      active_stations_count: 0,
+      visible_organizations_count: 0,
+    });
   }
 
   if (url.pathname.startsWith('/api/v1/lakes/')) {

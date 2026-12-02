@@ -125,6 +125,39 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
         }
       : undefined;
 
+  const isLakeActive =
+    lakeToDisplay?.status?.toLowerCase() === 'active' ||
+    lakeToDisplay?.status?.toLowerCase() === 'activo';
+
+  const renderViewer = (stats: Array<[string, string]>) => (
+    <section className="card lake-workspace__viewer" aria-label="Visor Cartográfico">
+      <div className="lake-viewer-toolbar">
+        <div>
+          <h2>Visor Cartográfico</h2>
+          <p className="card-note">Polígono del lago sobre el mapa base.</p>
+        </div>
+        <span className="badge restricted">
+          {geomFeature ? 'Geometría disponible' : 'Sin geometría'}
+        </span>
+      </div>
+      <div className="lake-viewer-map">
+        {sandbox ? (
+          <p className="lake-viewer-empty">Vista de demostración sin mapa.</p>
+        ) : (
+          <BaseMap geometries={geomFeature} />
+        )}
+      </div>
+      <div className="lake-viewer-stats">
+        {stats.map(([value, label]) => (
+          <div key={label}>
+            <strong title={value}>{value}</strong>
+            <span>{label}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
   return (
     <div className="s2-ui-container">
       <div className="content view active">
@@ -142,8 +175,8 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
               </div>
             </header>
 
-            <main className="dashboard-main">
-              <div className="grid" style={{ alignContent: 'start' }}>
+            <div className="lake-workspace">
+              <div className="lake-workspace__panel">
                 <SceneSelector
                   desde={desde}
                   hasta={hasta}
@@ -165,39 +198,45 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
                   }
                 />
               </div>
+              {renderViewer([
+                ['2', 'Estaciones activas'],
+                [mockLake.region, 'Región'],
+                [selectedMockSceneId ?? '—', 'Escena seleccionada'],
+                [selectedMockSceneId ? '15%' : '—', 'Nubosidad'],
+              ])}
+            </div>
 
-              <section className="card">
-                <div className="card-head">
-                  <h2>Estaciones Asociadas</h2>
-                </div>
-                <div className="card-body" style={{ padding: 0 }}>
-                  <div className="activity">
-                    <div className="activity-item" style={{ padding: '15px' }}>
-                      <div className="activity-dot">ST</div>
-                      <div>
-                        <div className="activity-text">
-                          <strong>ST-01 Centro Lago</strong>
-                        </div>
-                        <div className="activity-time">
-                          Lat: -39.25, Lon: -72.11
-                        </div>
+            <section className="card lake-stations">
+              <div className="card-head">
+                <h2>Estaciones Asociadas</h2>
+              </div>
+              <div className="card-body" style={{ padding: 0 }}>
+                <div className="activity">
+                  <div className="activity-item" style={{ padding: '15px' }}>
+                    <div className="activity-dot">ST</div>
+                    <div>
+                      <div className="activity-text">
+                        <strong>ST-01 Centro Lago</strong>
+                      </div>
+                      <div className="activity-time">
+                        Lat: -39.25, Lon: -72.11
                       </div>
                     </div>
-                    <div className="activity-item" style={{ padding: '15px' }}>
-                      <div className="activity-dot">ST</div>
-                      <div>
-                        <div className="activity-text">
-                          <strong>ST-02 Bahía Pucón</strong>
-                        </div>
-                        <div className="activity-time">
-                          Lat: -39.27, Lon: -71.98
-                        </div>
+                  </div>
+                  <div className="activity-item" style={{ padding: '15px' }}>
+                    <div className="activity-dot">ST</div>
+                    <div>
+                      <div className="activity-text">
+                        <strong>ST-02 Bahía Pucón</strong>
+                      </div>
+                      <div className="activity-time">
+                        Lat: -39.27, Lon: -71.98
                       </div>
                     </div>
                   </div>
                 </div>
-              </section>
-            </main>
+              </div>
+            </section>
           </>
         ) : loading ? (
           <p className="lake-meta" role="status">Cargando detalle...</p>
@@ -216,18 +255,19 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
           <>
             <header className="page-head">
               <div>
+                <Link to="/lakes" className="lake-back-link">
+                  ← Catálogo de lagos
+                </Link>
                 <span className="eyebrow">{lakeToDisplay.region}</span>
                 <h1>{lakeToDisplay.name}</h1>
                 <p className="subtitle">
                   {lakeToDisplay.description ?? 'Sin descripción'}
                 </p>
-                <span
-                  className={`badge ${lakeToDisplay.status.toLowerCase() === 'active' ? 'validated' : 'draft'}`}
-                >
-                  {lakeToDisplay.status}
-                </span>
               </div>
               <div className="head-actions">
+                <span className={`badge ${isLakeActive ? 'validated' : 'draft'}`}>
+                  {lakeToDisplay.status}
+                </span>
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -241,30 +281,32 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
               </div>
             </header>
 
-            <main className="dashboard-main">
-              <div className="grid">
+            <div className="lake-workspace">
+              <div className="lake-workspace__panel">
                 <section className="card">
                   <div className="card-head">
-                    <h2>Información</h2>
+                    <h2 className="lake-step-title">
+                      <span className="lake-step-number" aria-hidden="true">1</span>
+                      Información
+                    </h2>
                   </div>
-                  <div className="card-body grid">
-                    <div className="detail">
+                  <div className="card-body detail-grid">
+                    <div className="detail detail-full">
                       <span>ID Catálogo</span>
                       <b>{lakeToDisplay.id}</b>
                     </div>
                     <div className="detail">
+                      <span>Estado</span>
+                      <b>{isLakeActive ? 'Activo' : 'Inactivo'}</b>
+                    </div>
+                    <div className="detail">
+                      <span>Estaciones activas</span>
+                      <b>{activeStations.length}</b>
+                    </div>
+                    <div className="detail detail-full">
                       <span>Descripción</span>
                       <b>{lakeToDisplay.description ?? 'Sin descripción'}</b>
                     </div>
-                  </div>
-                </section>
-
-                <section className="card">
-                  <div className="card-head">
-                    <h2>Visor Cartográfico</h2>
-                  </div>
-                  <div className="card-body">
-                    <BaseMap geometries={geomFeature} />
                   </div>
                 </section>
 
@@ -283,50 +325,65 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
                 />
               </div>
 
-              <section className="card">
-                <div className="card-head">
-                  <h2>Estaciones Asociadas</h2>
-                  <div className="head-actions">
-                    <span className="badge validated">
-                      {activeStations.length} activas
-                    </span>
-                    <Link
-                      className="btn btn-primary"
-                      to={`/lakes/${id}/stations/new`}
-                    >
-                      Registrar estación
-                    </Link>
-                  </div>
+              {renderViewer([
+                [String(activeStations.length), 'Estaciones activas'],
+                [String(stations.length), 'Estaciones registradas'],
+                [
+                  selectedScene?.acquisition_date ?? '—',
+                  'Escena seleccionada',
+                ],
+                [
+                  typeof selectedScene?.cloud_cover === 'number'
+                    ? `${selectedScene.cloud_cover}%`
+                    : '—',
+                  'Nubosidad de la escena',
+                ],
+              ])}
+            </div>
+
+            <section className="card lake-stations">
+              <div className="card-head">
+                <h2>Estaciones Asociadas</h2>
+                <div className="head-actions">
+                  <span className="badge validated">
+                    {activeStations.length} activas
+                  </span>
+                  <Link
+                    className="btn btn-primary"
+                    to={`/lakes/${id}/stations/new`}
+                  >
+                    Registrar estación
+                  </Link>
                 </div>
-                <div className="card-body">
-                  {stationsError ? (
-                    <p className="lake-meta" role="alert">
-                      No se pudieron cargar las estaciones de este lago.
-                    </p>
-                  ) : stations.length > 0 ? (
-                    <div className="grid">
-                      {stations.map((station) => (
-                        <div className="lake-row" key={station.id}>
-                          <div>
-                            <div className="lake-name">{station.name}</div>
-                            <div className="lake-meta">{station.code}</div>
-                          </div>
-                          <span className="badge draft">{station.status}</span>
-                          <Link
-                            className="btn btn-secondary"
-                            to={`/lakes/${id}/stations/${station.id}/edit`}
-                          >
-                            Editar
-                          </Link>
+              </div>
+              <div className="card-body">
+                {stationsError ? (
+                  <p className="lake-meta" role="alert">
+                    No se pudieron cargar las estaciones de este lago.
+                  </p>
+                ) : stations.length > 0 ? (
+                  <div className="grid">
+                    {stations.map((station) => (
+                      <div className="lake-row" key={station.id}>
+                        <div>
+                          <div className="lake-name">{station.name}</div>
+                          <div className="lake-meta">{station.code}</div>
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="lake-meta">No hay estaciones registradas.</p>
-                  )}
-                </div>
-              </section>
-            </main>
+                        <span className="badge draft">{station.status}</span>
+                        <Link
+                          className="btn btn-secondary btn-sm"
+                          to={`/lakes/${id}/stations/${station.id}/edit`}
+                        >
+                          Editar
+                        </Link>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="lake-meta">No hay estaciones registradas.</p>
+                )}
+              </div>
+            </section>
           </>
         )}
       </div>
