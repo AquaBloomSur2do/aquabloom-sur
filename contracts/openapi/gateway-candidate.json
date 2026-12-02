@@ -2113,82 +2113,6 @@
         "title": "LakeUpdate",
         "type": "object"
       },
-      "LibraryAttribution": {
-        "additionalProperties": false,
-        "properties": {
-          "author": {
-            "$ref": "#/components/schemas/LibraryAuthor"
-          },
-          "license": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LibraryLicense"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "source": {
-            "$ref": "#/components/schemas/LibrarySource"
-          },
-          "version": {
-            "maxLength": 64,
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "author",
-          "license",
-          "version",
-          "source"
-        ],
-        "title": "LibraryAttribution",
-        "type": "object"
-      },
-      "LibraryAuthor": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "orcid": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Orcid"
-          },
-          "status": {
-            "enum": [
-              "known",
-              "unknown"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "LibraryAuthor",
-        "type": "object"
-      },
       "LibraryAuthorizationInfo": {
         "additionalProperties": false,
         "properties": {
@@ -2271,33 +2195,6 @@
         "title": "LibraryFileUploadResponse",
         "type": "object"
       },
-      "LibraryLicense": {
-        "additionalProperties": false,
-        "properties": {
-          "spdx_id": {
-            "maxLength": 100,
-            "title": "Spdx Id",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "maxLength": 2048,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "spdx_id"
-        ],
-        "title": "LibraryLicense",
-        "type": "object"
-      },
       "LibraryPublicationResponse": {
         "properties": {
           "actor": {
@@ -2353,177 +2250,6 @@
         "title": "LibraryPublicationResponse",
         "type": "object"
       },
-      "LibraryResourceVersionCreate": {
-        "properties": {
-          "author": {
-            "$ref": "#/components/schemas/ResourceAuthor"
-          },
-          "license": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ResourceLicense"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "source": {
-            "$ref": "#/components/schemas/ResourceSource"
-          },
-          "version": {
-            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "version",
-          "author",
-          "license",
-          "source"
-        ],
-        "title": "LibraryResourceVersionCreate",
-        "type": "object"
-      },
-      "LibraryResourceVersionDetails": {
-        "properties": {
-          "author": {
-            "$ref": "#/components/schemas/ResourceAuthor"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "license": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ResourceLicense"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "resource_id": {
-            "format": "uuid",
-            "title": "Resource Id",
-            "type": "string"
-          },
-          "source": {
-            "$ref": "#/components/schemas/ResourceSource"
-          },
-          "status": {
-            "enum": [
-              "draft",
-              "submitted",
-              "approved",
-              "published",
-              "withdrawn"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "resource_id",
-          "version",
-          "status",
-          "author",
-          "license",
-          "source",
-          "created_at"
-        ],
-        "title": "LibraryResourceVersionDetails",
-        "type": "object"
-      },
-      "LibraryResourceVersionUpdate": {
-        "additionalProperties": false,
-        "properties": {
-          "author": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ResourceAuthor"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "license": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ResourceLicense"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "source": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ResourceSource"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "version": {
-            "anyOf": [
-              {
-                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version"
-          }
-        },
-        "title": "LibraryResourceVersionUpdate",
-        "type": "object"
-      },
-      "LibrarySource": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "maxLength": 255,
-            "title": "Name",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "maxLength": 2048,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "LibrarySource",
-        "type": "object"
-      },
       "LibraryStartupStatus": {
         "additionalProperties": false,
         "properties": {
@@ -2568,78 +2294,6 @@
           "routes"
         ],
         "title": "LibraryStartupStatus",
-        "type": "object"
-      },
-      "LibraryVersionCreate": {
-        "additionalProperties": false,
-        "properties": {
-          "attribution": {
-            "$ref": "#/components/schemas/LibraryAttribution"
-          },
-          "resource_id": {
-            "format": "uuid",
-            "title": "Resource Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "resource_id",
-          "attribution"
-        ],
-        "title": "LibraryVersionCreate",
-        "type": "object"
-      },
-      "LibraryVersionResponse": {
-        "properties": {
-          "attribution": {
-            "$ref": "#/components/schemas/LibraryAttribution"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "created_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created By"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "resource_id": {
-            "format": "uuid",
-            "title": "Resource Id",
-            "type": "string"
-          },
-          "status": {
-            "default": "draft",
-            "enum": [
-              "draft",
-              "submitted",
-              "approved",
-              "published",
-              "withdrawn"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "resource_id",
-          "attribution",
-          "created_at"
-        ],
-        "title": "LibraryVersionResponse",
         "type": "object"
       },
       "LibraryVersionReviewCreate": {
@@ -3527,46 +3181,6 @@
         "title": "ResolveReportInput",
         "type": "object"
       },
-      "ResourceAuthor": {
-        "properties": {
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "orcid": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Orcid"
-          },
-          "status": {
-            "enum": [
-              "known",
-              "unknown"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "ResourceAuthor",
-        "type": "object"
-      },
       "ResourceInput": {
         "additionalProperties": false,
         "description": "Alta de un recurso y su primera versión en `draft`.",
@@ -3648,32 +3262,6 @@
           "organization_id"
         ],
         "title": "ResourceInput",
-        "type": "object"
-      },
-      "ResourceLicense": {
-        "properties": {
-          "spdx_id": {
-            "minLength": 1,
-            "title": "Spdx Id",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "spdx_id"
-        ],
-        "title": "ResourceLicense",
         "type": "object"
       },
       "ResourceListOutput": {
@@ -3903,32 +3491,6 @@
           "created_at"
         ],
         "title": "ResourceReviewRequestResponse",
-        "type": "object"
-      },
-      "ResourceSource": {
-        "properties": {
-          "name": {
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "ResourceSource",
         "type": "object"
       },
       "ReviewDecisionInput": {
@@ -4778,6 +4340,183 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersionEdit": {
+        "additionalProperties": false,
+        "description": "Edición de la ficha de una versión en `draft` o `rejected`.",
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Description",
+            "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "lake_id": {
+            "format": "uuid",
+            "title": "Lake Id",
+            "type": "string"
+          },
+          "license": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "resource_type": {
+            "enum": [
+              "article",
+              "report",
+              "protocol",
+              "data_reference"
+            ],
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 2000,
+            "minLength": 8,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "resource_type",
+          "license",
+          "source_url",
+          "lake_id",
+          "expected_revision"
+        ],
+        "title": "VersionEdit",
+        "type": "object"
+      },
+      "VersionInput": {
+        "additionalProperties": false,
+        "description": "Alta de una versión nueva en `draft` para un recurso existente.",
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Description",
+            "type": "string"
+          },
+          "lake_id": {
+            "format": "uuid",
+            "title": "Lake Id",
+            "type": "string"
+          },
+          "license": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "resource_type": {
+            "enum": [
+              "article",
+              "report",
+              "protocol",
+              "data_reference"
+            ],
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "source_url": {
+            "maxLength": 2000,
+            "minLength": 8,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "private",
+            "enum": [
+              "private",
+              "organization",
+              "public"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "resource_type",
+          "license",
+          "source_url",
+          "lake_id"
+        ],
+        "title": "VersionInput",
+        "type": "object"
+      },
+      "VersionListOutput": {
+        "description": "Listado de versiones visibles de un recurso (sin paginación).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VersionOutput"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "VersionListOutput",
+        "type": "object"
+      },
       "VersionOutput": {
         "properties": {
           "attribution": {
@@ -5026,7 +4765,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "ea17223",
+      "commit": "c9a3b67",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -8909,16 +8648,6 @@
               "title": "Resource Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -8926,11 +8655,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/LibraryResourceVersionDetails"
-                  },
-                  "title": "Response List Library Resource Versions Api V1 Library Resources  Resource Id  Versions Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/VersionListOutput"
                 }
               }
             },
@@ -8940,12 +8665,13 @@
             "content": {
               "application/json": {
                 "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Recurso sin versiones visibles."
                 }
               }
             },
-            "description": "Not Found"
+            "description": "Recurso sin versiones visibles."
           },
           "422": {
             "content": {
@@ -8993,23 +8719,13 @@
               "title": "Resource Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LibraryResourceVersionCreate"
+                "$ref": "#/components/schemas/VersionInput"
               }
             }
           },
@@ -9020,22 +8736,59 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LibraryResourceVersionDetails"
+                  "$ref": "#/components/schemas/VersionOutput"
                 }
               }
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "invalid_request",
+                  "message": "Lago no disponible."
+                }
+              }
+            },
+            "description": "Lago no disponible."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo el propietario autor puede crear versiones."
+                }
+              }
+            },
+            "description": "Solo el propietario autor puede crear versiones."
+          },
           "404": {
             "content": {
               "application/json": {
                 "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Recurso o versión visible ausente."
                 }
               }
             },
-            "description": "Not Found"
+            "description": "Recurso o versión visible ausente."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Límite de versiones alcanzado."
+                }
+              }
+            },
+            "description": "Límite de versiones alcanzado."
           },
           "422": {
             "content": {
@@ -9048,6 +8801,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
           },
           "500": {
             "content": {
@@ -9095,16 +8851,6 @@
               "title": "Version Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -9112,7 +8858,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LibraryResourceVersionDetails"
+                  "$ref": "#/components/schemas/VersionOutput"
                 }
               }
             },
@@ -9122,12 +8868,13 @@
             "content": {
               "application/json": {
                 "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente o sin visibilidad."
                 }
               }
             },
-            "description": "Not Found"
+            "description": "Versión ausente o sin visibilidad."
           },
           "422": {
             "content": {
@@ -9159,6 +8906,136 @@
           }
         ],
         "summary": "Get Library Resource Version",
+        "tags": [
+          "Library"
+        ]
+      },
+      "patch": {
+        "operationId": "update_library_resource_version_api_v1_library_resources__resource_id__versions__version_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "invalid_request",
+                  "message": "Lago no disponible."
+                }
+              }
+            },
+            "description": "Lago no disponible."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo el propietario autor puede editar versiones."
+                }
+              }
+            },
+            "description": "Solo el propietario autor puede editar versiones."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente o sin visibilidad."
+                }
+              }
+            },
+            "description": "Versión ausente o sin visibilidad."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Estado no editable o revisión obsoleta."
+                }
+              }
+            },
+            "description": "Estado no editable o revisión obsoleta."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Library Resource Version",
         "tags": [
           "Library"
         ]
@@ -9507,240 +9384,6 @@
           }
         ],
         "summary": "Verificar estado de arranque y autorización del módulo de biblioteca",
-        "tags": [
-          "Library"
-        ]
-      }
-    },
-    "/api/v1/library/versions": {
-      "post": {
-        "description": "Crea una version de recurso de biblioteca con licencia y procedencia.",
-        "operationId": "create_library_version_api_v1_library_versions_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LibraryVersionCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LibraryVersionResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create Library Version",
-        "tags": [
-          "Library"
-        ]
-      }
-    },
-    "/api/v1/library/versions/{version_id}": {
-      "get": {
-        "description": "Consulta una version de biblioteca conservando su licencia y procedencia.",
-        "operationId": "get_library_version_api_v1_library_versions__version_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "version_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Version Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LibraryVersionResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Library Version",
-        "tags": [
-          "Library"
-        ]
-      },
-      "patch": {
-        "operationId": "update_library_resource_version_api_v1_library_versions__version_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "version_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Version Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "X-Organization-Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LibraryResourceVersionUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LibraryResourceVersionDetails"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Update Library Resource Version",
         "tags": [
           "Library"
         ]

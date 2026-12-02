@@ -5,13 +5,14 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ApiError, apiClient } from '../services/apiClient';
 import {
   createResource,
+  createVersion,
   decideLibraryReviewRequest,
   fetchActiveLibraryLakes,
   getResource,
-  listLibraryResourceVersions,
   listResources,
+  listVersions,
   reviewLibraryVersion,
-  type LegacyLibraryVersion,
+  updateVersion,
 } from '../services/library';
 import type { LibraryVersion } from '../types/library';
 import { LibraryPage, LibraryResourceDetail } from './Library';
@@ -19,12 +20,14 @@ import { LibraryPage, LibraryResourceDetail } from './Library';
 vi.mock('../services/library', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/library')>()),
   createResource: vi.fn(),
+  createVersion: vi.fn(),
   decideLibraryReviewRequest: vi.fn(),
   fetchActiveLibraryLakes: vi.fn(),
   getResource: vi.fn(),
-  listLibraryResourceVersions: vi.fn(),
   listResources: vi.fn(),
+  listVersions: vi.fn(),
   reviewLibraryVersion: vi.fn(),
+  updateVersion: vi.fn(),
 }));
 
 vi.mock('../services/apiClient', async (importOriginal) => ({
@@ -113,7 +116,7 @@ describe('Library pages', () => {
       { id: 'lake-1', name: 'Lago Villarrica' },
       { id: 'lake-2', name: 'Lago Llanquihue' },
     ]);
-    vi.mocked(listLibraryResourceVersions).mockResolvedValue([]);
+    vi.mocked(listVersions).mockResolvedValue({ items: [] });
     vi.mocked(apiClient.get).mockResolvedValue([
       { id: 'org-1', name: 'Equipo Sur', role: 'member' },
       { id: 'org-2', name: 'Solo lectura', role: 'auditor' },
@@ -368,7 +371,7 @@ describe('Library pages', () => {
 
   it('muestra la ficha aunque fallen las rutas de versiones', async () => {
     vi.mocked(getResource).mockResolvedValue(villarrica);
-    vi.mocked(listLibraryResourceVersions).mockRejectedValue(new Error('No disponible'));
+    vi.mocked(listVersions).mockRejectedValue(new Error('No disponible'));
 
     renderLibraryApp('/library/resource-1');
 
@@ -379,18 +382,9 @@ describe('Library pages', () => {
   });
 
   it('permite registrar una decisión para una versión enviada a revisión', async () => {
-    const submittedVersion: LegacyLibraryVersion = {
-      id: 'version-1',
-      resource_id: 'resource-1',
-      version: '1.0.0',
-      status: 'submitted',
-      author: { status: 'known', name: 'Equipo científico' },
-      license: { spdx_id: 'CC-BY-4.0', url: null },
-      source: { name: 'Repositorio científico', url: null },
-      created_at: '2026-11-29T00:00:00Z',
-    };
+    const submittedVersion = buildVersion({ status: 'in_review', published_version_id: null });
     vi.mocked(getResource).mockResolvedValue(villarrica);
-    vi.mocked(listLibraryResourceVersions).mockResolvedValue([submittedVersion]);
+    vi.mocked(listVersions).mockResolvedValue({ items: [submittedVersion] });
     vi.mocked(reviewLibraryVersion).mockResolvedValue({
       review_id: 'review-1',
       version_id: 'version-1',
@@ -416,5 +410,123 @@ describe('Library pages', () => {
       }),
     );
     expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
+  });
+
+  describe('versiones (A2)', () => {
+    const draft = buildVersion({
+      id: 'version-2',
+      number: 2,
+      revision: 3,
+      status: 'draft',
+      selected_version_id: 'version-2',
+      published_version_id: 'version-1',
+    });
+
+    it('el propietario edita un borrador enviando expected_revision', async () => {
+      // El detalle del recurso entrega la versión seleccionada: el borrador.
+      vi.mocked(getResource).mockResolvedValue(draft);
+      vi.mocked(listVersions).mockResolvedValue({ items: [draft, villarrica] });
+      vi.mocked(updateVersion).mockResolvedValue({ ...draft, title: 'Guía corregida', revision: 4 });
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.change(await screen.findByLabelText('Título'), {
+        target: { value: '  Guía corregida  ' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+      await waitFor(() =>
+        expect(updateVersion).toHaveBeenCalledWith(
+          'resource-1',
+          'version-2',
+          {
+            title: 'Guía corregida',
+            author: 'Equipo científico',
+            resource_type: 'protocol',
+            license: 'CC-BY-4.0',
+            source_url: 'https://example.org/source',
+            lake_id: 'lake-1',
+            visibility: 'public',
+            description: 'Protocolo de muestreo del lago.',
+          },
+          3,
+        ),
+      );
+      expect(await screen.findByText('Cambios guardados.')).toBeInTheDocument();
+      expect(listVersions).toHaveBeenCalledTimes(2);
+    });
+
+    it('ante un 409 recarga la versión y avisa que cambió', async () => {
+      vi.mocked(getResource).mockResolvedValue(villarrica);
+      vi.mocked(listVersions)
+        .mockResolvedValueOnce({ items: [draft] })
+        .mockResolvedValueOnce({
+          items: [{ ...draft, title: 'Título de otra persona', revision: 4 }],
+        });
+      vi.mocked(updateVersion).mockRejectedValue(
+        new ApiError({ message: 'La revisión de la versión cambió.', status: 409 }),
+      );
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.change(await screen.findByLabelText('Título'), {
+        target: { value: 'Mi edición' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+      expect(
+        await screen.findByText(/La versión cambió mientras la editabas/),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByLabelText('Título')).toHaveValue('Título de otra persona'),
+      );
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('crea una versión nueva desde la seleccionada y la deja seleccionada', async () => {
+      const created = { ...draft, id: 'version-2', number: 2, revision: 1 };
+      vi.mocked(getResource).mockResolvedValue(villarrica);
+      vi.mocked(listVersions)
+        .mockResolvedValueOnce({ items: [villarrica] })
+        .mockResolvedValueOnce({ items: [created, villarrica] });
+      vi.mocked(createVersion).mockResolvedValue(created);
+
+      renderLibraryApp('/library/resource-1');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Crear versión nueva' }));
+
+      await waitFor(() =>
+        expect(createVersion).toHaveBeenCalledWith('resource-1', {
+          title: 'Guía del Lago Villarrica',
+          author: 'Equipo científico',
+          resource_type: 'protocol',
+          license: 'CC-BY-4.0',
+          source_url: 'https://example.org/source',
+          lake_id: 'lake-1',
+          visibility: 'public',
+          description: 'Protocolo de muestreo del lago.',
+        }),
+      );
+      expect(
+        await screen.findByText('Se creó la versión 2 como borrador.'),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText('Seleccionar versión')).toHaveValue('version-2');
+      // La publicada no se edita; el borrador nuevo sí.
+      expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeInTheDocument();
+    });
+
+    it('no ofrece editar ni crear versiones a quien no es propietario', async () => {
+      const foreign = { ...draft, owner_id: 'otra-persona' };
+      vi.mocked(getResource).mockResolvedValue({ ...villarrica, owner_id: 'otra-persona' });
+      vi.mocked(listVersions).mockResolvedValue({ items: [foreign] });
+
+      renderLibraryApp('/library/resource-1');
+
+      expect(await screen.findByLabelText('Seleccionar versión')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Guardar cambios' })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Crear versión nueva' }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

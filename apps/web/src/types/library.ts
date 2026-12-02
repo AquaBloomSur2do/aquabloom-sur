@@ -64,6 +64,19 @@ export interface LibraryResourceInput {
   organization_id: string;
 }
 
+/** Ficha de una versión nueva de un recurso existente (`VersionInput`). */
+export type LibraryVersionInput = Omit<LibraryResourceInput, 'organization_id'>;
+
+/** Edición de la ficha con control de concurrencia (`VersionEdit`). */
+export interface LibraryVersionEdit extends LibraryVersionInput {
+  expected_revision: number;
+}
+
+/** Versiones visibles de un recurso, sin paginación (`VersionListOutput`). */
+export interface LibraryVersionList {
+  items: LibraryVersion[];
+}
+
 /** Listado paginado de recursos visibles (`ResourceListOutput`). */
 export interface LibraryResourceList {
   items: LibraryVersion[];
