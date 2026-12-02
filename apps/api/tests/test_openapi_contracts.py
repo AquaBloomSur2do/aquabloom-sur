@@ -12,12 +12,14 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
-from apps.api.app.core.auth import get_current_principal
+from apps.api.app.core.auth import get_current_principal, get_current_user
 from apps.api.app.core.auth import verify_supabase_jwt as api_verify_jwt
+from apps.api.app.core.config import settings as api_settings
 from apps.api.app.domains.dataset import training_service_dataset
 from apps.api.app.domains.dataset.training_schemas_dataset import (
     TrainingManifestResponse,
 )
+from apps.api.app.domains.executions import controller_executions
 from apps.api.app.main import app as api_app
 from apps.satellite.app.core.auth import (
     verify_supabase_jwt as satellite_verify_jwt,
@@ -53,7 +55,7 @@ EXECUTION_HEADERS = {**ORG_HEADERS, **INTERNAL_HEADERS}
 
 
 def _fake_user() -> dict[str, str]:
-    return {"sub": USER_ID}
+    return {"id": USER_ID, "sub": USER_ID, "role": "investigador", "status": "active"}
 
 
 def _resolve_ref(openapi_doc: dict[str, Any], ref: str) -> dict[str, Any]:
@@ -89,7 +91,9 @@ def _validate_format(value: str, fmt: str, path: str) -> None:
 
 def _validate_type(value: Any, expected_type: str, path: str) -> None:
     if expected_type == "null":
-        assert value is None, f"{path}: se esperaba null, se recibió {type(value).__name__}"
+        assert value is None, (
+            f"{path}: se esperaba null, se recibió {type(value).__name__}"
+        )
     elif expected_type == "boolean":
         assert isinstance(value, bool), f"{path}: se esperaba boolean"
     elif expected_type == "integer":
@@ -103,11 +107,17 @@ def _validate_type(value: Any, expected_type: str, path: str) -> None:
             and math.isfinite(value)
         ), f"{path}: se esperaba number finito, se recibió {value!r}"
     elif expected_type == "string":
-        assert isinstance(value, str), f"{path}: se esperaba string, se recibió {value!r}"
+        assert isinstance(value, str), (
+            f"{path}: se esperaba string, se recibió {value!r}"
+        )
     elif expected_type == "array":
-        assert isinstance(value, list), f"{path}: se esperaba array, se recibió {value!r}"
+        assert isinstance(value, list), (
+            f"{path}: se esperaba array, se recibió {value!r}"
+        )
     elif expected_type == "object":
-        assert isinstance(value, dict), f"{path}: se esperaba object, se recibió {value!r}"
+        assert isinstance(value, dict), (
+            f"{path}: se esperaba object, se recibió {value!r}"
+        )
 
 
 def validate_against_schema(
@@ -153,9 +163,7 @@ def validate_against_schema(
             except AssertionError as exc:
                 type_errors.append(str(exc))
         else:
-            raise AssertionError(
-                f"{path}: tipo inválido para {value!r}: {type_errors}"
-            )
+            raise AssertionError(f"{path}: tipo inválido para {value!r}: {type_errors}")
     elif isinstance(expected_type, str):
         _validate_type(value, expected_type, path)
 
@@ -171,19 +179,27 @@ def validate_against_schema(
 
     if isinstance(value, str):
         if "minLength" in schema:
-            assert len(value) >= schema["minLength"], f"{path}: longitud menor a minLength"
+            assert len(value) >= schema["minLength"], (
+                f"{path}: longitud menor a minLength"
+            )
         if "format" in schema:
             _validate_format(value, schema["format"], path)
 
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if "minimum" in schema:
-            assert value >= schema["minimum"], f"{path}: {value} < minimum {schema['minimum']}"
+            assert value >= schema["minimum"], (
+                f"{path}: {value} < minimum {schema['minimum']}"
+            )
         if "maximum" in schema:
-            assert value <= schema["maximum"], f"{path}: {value} > maximum {schema['maximum']}"
+            assert value <= schema["maximum"], (
+                f"{path}: {value} > maximum {schema['maximum']}"
+            )
 
     if isinstance(value, list):
         if "minItems" in schema:
-            assert len(value) >= schema["minItems"], f"{path}: menos elementos que minItems"
+            assert len(value) >= schema["minItems"], (
+                f"{path}: menos elementos que minItems"
+            )
         if "items" in schema:
             for index, item in enumerate(value):
                 validate_against_schema(
@@ -204,11 +220,11 @@ def validate_against_schema(
                     prop_value, properties[key], openapi_doc, prop_path
                 )
             elif additional is False:
-                raise AssertionError(f"{prop_path}: campo adicional no permitido por OpenAPI")
-            elif isinstance(additional, dict):
-                validate_against_schema(
-                    prop_value, additional, openapi_doc, prop_path
+                raise AssertionError(
+                    f"{prop_path}: campo adicional no permitido por OpenAPI"
                 )
+            elif isinstance(additional, dict):
+                validate_against_schema(prop_value, additional, openapi_doc, prop_path)
 
 
 def assert_response_matches_openapi(
@@ -238,6 +254,11 @@ def assert_response_matches_openapi(
 @pytest.fixture(autouse=True)
 def override_auth_and_internal_token(monkeypatch):
     monkeypatch.setattr(
+        api_settings,
+        "internal_service_token",
+        SecretStr("test-secret-token"),
+    )
+    monkeypatch.setattr(
         scientific_settings,
         "internal_service_token",
         SecretStr("test-secret-token"),
@@ -246,9 +267,7 @@ def override_auth_and_internal_token(monkeypatch):
     monkeypatch.setitem(
         satellite_app.dependency_overrides, satellite_verify_jwt, _fake_user
     )
-    monkeypatch.setitem(
-        api_app.dependency_overrides, require_authenticated_user, _fake_user
-    )
+    monkeypatch.setitem(api_app.dependency_overrides, get_current_user, _fake_user)
     monkeypatch.setitem(
         scientific_app.dependency_overrides, require_authenticated_user, _fake_user
     )
@@ -329,18 +348,18 @@ def test_dataset_training_manifest_response_matches_openapi(monkeypatch):
 
 def test_execution_job_create_and_status_responses_match_openapi(monkeypatch):
     """Verifica respuestas reales de creación y consulta de trabajo contra OpenAPI (S2-180)."""
-    monkeypatch.setattr(controller_execution, "supabase", object())
     monkeypatch.setattr(
-        controller_execution,
+        controller_executions,
         "create_execution_job_service",
         lambda *_args, **_kwargs: {
             "job_id": JOB_ID,
             "status": "queued",
             "status_url": f"/api/v1/executions/{JOB_ID}",
+            "message": "Trabajo científico aceptado y encolado.",
         },
     )
     monkeypatch.setattr(
-        controller_execution,
+        controller_executions,
         "get_job_status_service",
         lambda *_args, **_kwargs: {
             "job_id": JOB_ID,
@@ -475,5 +494,3 @@ def test_estimation_and_prediction_responses_match_openapi(monkeypatch):
         201,
         prediction_response.json(),
     )
-
-

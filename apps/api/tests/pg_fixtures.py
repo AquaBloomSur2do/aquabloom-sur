@@ -117,6 +117,9 @@ def api_client(pg_pool: None) -> TestClient:
 class PgCleanup:
     """Ids creados por la prueba; se borran en orden seguro de claves foráneas."""
 
+    model_artifact_ids: list[str] = field(default_factory=list)
+    pilot_report_ids: list[str] = field(default_factory=list)
+    scientific_job_ids: list[str] = field(default_factory=list)
     sample_ids: list[str] = field(default_factory=list)
     station_ids: list[str] = field(default_factory=list)
     audit_station_ids: list[str] = field(default_factory=list)
@@ -175,7 +178,24 @@ class PgCleanup:
                 """,
                 (self.lake_ids,),
             )
+        if self.scientific_job_ids:
+            database.execute(
+                """
+                DELETE FROM public.audit_events
+                WHERE resource_type = 'scientific_job' AND resource_id = ANY(%s::uuid[])
+                """,
+                (self.scientific_job_ids,),
+            )
+        with database.get_db_connection() as connection:
+            if self.scientific_job_ids:
+                connection.execute(
+                    "DELETE FROM public.model_artifacts WHERE training_job_id = ANY(%s::uuid[])",
+                    (self.scientific_job_ids,),
+                )
         steps = (
+            ("public.model_artifacts", self.model_artifact_ids),
+            ("scientific.pilot_reports", self.pilot_report_ids),
+            ("scientific.jobs", self.scientific_job_ids),
             ("public.samples", self.sample_ids),
             ("public.stations", self.station_ids),
             ("public.lakes", self.lake_ids),
@@ -365,5 +385,66 @@ def create_pg_station(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
         )
         pg_cleanup.station_ids.append(str(station["id"]))
         return station
+
+    return factory
+
+
+@pytest.fixture
+def create_pg_scientific_job(pg_cleanup: PgCleanup) -> Callable[..., dict[str, Any]]:
+    """Inserta un trabajo sintético en `scientific.jobs` y lo registra para limpieza."""
+
+    def factory(
+        *,
+        organization_id: Any,
+        requested_by: Any | None = None,
+        job_type: str = "training",
+        status: str = "queued",
+        dataset_version_id: Any | None = None,
+        model_version_id: Any | None = None,
+        config: dict[str, Any] | None = None,
+        result: dict[str, Any] | None = None,
+        result_metadata: dict[str, Any] | None = None,
+        error_message: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        default_config = (
+            config
+            if config is not None
+            else {
+                "dataset_id": str(uuid4()),
+                "version_id": str(dataset_version_id or uuid4()),
+                "epochs": 10,
+                "learning_rate": 0.001,
+            }
+        )
+        job = database.fetch_one(
+            """
+            INSERT INTO scientific.jobs (
+                job_type, status, dataset_version_id, model_version_id,
+                requested_by, organization_id, config, idempotency_key,
+                result, result_metadata, error_message
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id, job_type, status, dataset_version_id, model_version_id,
+                      requested_by, organization_id, config, idempotency_key,
+                      result, result_metadata, error_message,
+                      created_at, started_at, completed_at, updated_at
+            """,
+            (
+                job_type,
+                status,
+                str(dataset_version_id) if dataset_version_id is not None else None,
+                str(model_version_id) if model_version_id is not None else None,
+                str(requested_by) if requested_by is not None else None,
+                str(organization_id),
+                Jsonb(default_config),
+                idempotency_key,
+                Jsonb(result) if result is not None else None,
+                Jsonb(result_metadata or {}),
+                error_message,
+            ),
+        )
+        pg_cleanup.scientific_job_ids.append(str(job["id"]))
+        return job
 
     return factory

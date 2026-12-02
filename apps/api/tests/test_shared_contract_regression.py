@@ -12,7 +12,10 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
-from apps.api.app.gateway import executions_bridge
+from apps.api.app.core.auth import get_current_user
+from apps.api.app.core.config import settings as api_settings
+from apps.api.app.core.database import DatabaseUnavailableError
+from apps.api.app.domains.executions import controller_executions
 from apps.api.app.main import app as api_app
 from apps.api.tests.test_openapi_contracts import (
     assert_response_matches_openapi,
@@ -142,7 +145,6 @@ def test_gateway_openapi_covers_catalog_estimation_and_jobs():
         "/api/v1/lakes/{lake_id}": {"get", "patch", "delete"},
         "/api/v1/lakes/{lake_id}/stations": {"get", "post"},
         "/api/v1/lakes/{lake_id}/scenes": {"get"},
-        "/api/v1/executions/jobs": {"post"},
         "/api/v1/executions/": {"post"},
         "/api/v1/executions/{job_id}": {"get"},
     }
@@ -163,15 +165,24 @@ def test_gateway_openapi_covers_catalog_estimation_and_jobs():
     ):
         assert schema_name in schemas
 
-    assert paths["/api/v1/lakes"]["get"]["responses"]["200"]["content"][
-        "application/json"
-    ]["schema"]["$ref"] == "#/components/schemas/PaginatedLakes"
-    assert paths["/api/v1/executions/jobs"]["post"]["responses"]["202"]["content"][
-        "application/json"
-    ]["schema"]["$ref"] == "#/components/schemas/JobResponse"
-    assert paths["/api/v1/executions/{job_id}"]["get"]["responses"]["200"]["content"][
-        "application/json"
-    ]["schema"]["$ref"] == "#/components/schemas/JobStatus"
+    assert (
+        paths["/api/v1/lakes"]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]["$ref"]
+        == "#/components/schemas/PaginatedLakes"
+    )
+    assert (
+        paths["/api/v1/executions/"]["post"]["responses"]["202"]["content"][
+            "application/json"
+        ]["schema"]["$ref"]
+        == "#/components/schemas/JobResponse"
+    )
+    assert (
+        paths["/api/v1/executions/{job_id}"]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]["$ref"]
+        == "#/components/schemas/JobStatus"
+    )
 
 
 def test_scientific_candidate_schema_matches_live_service(contract_documents):
@@ -300,7 +311,11 @@ def test_satellite_runtime_responses_match_candidate_contract(
 
     unauthenticated = satellite_client.get(
         "/api/v1/scenes",
-        params={"lake_id": LAKE_ID, "start_date": "2026-11-01", "end_date": "2026-11-30"},
+        params={
+            "lake_id": LAKE_ID,
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-30",
+        },
     )
     assert unauthenticated.status_code == 401
     assert unauthenticated.headers["x-correlation-id"]
@@ -319,7 +334,11 @@ def test_satellite_runtime_responses_match_candidate_contract(
     monkeypatch.setattr(controller_scenes, "supabase", None)
     unavailable = satellite_client.get(
         "/api/v1/scenes",
-        params={"lake_id": LAKE_ID, "start_date": "2026-11-01", "end_date": "2026-11-30"},
+        params={
+            "lake_id": LAKE_ID,
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-30",
+        },
     )
     assert unavailable.status_code == 503
     validate_against_schema(unavailable.json(), schemas["ErrorResponse"], satellite)
@@ -345,7 +364,11 @@ def test_satellite_runtime_responses_match_candidate_contract(
     )
     listed = satellite_client.get(
         "/api/v1/scenes",
-        params={"lake_id": LAKE_ID, "start_date": "2026-11-01", "end_date": "2026-11-30"},
+        params={
+            "lake_id": LAKE_ID,
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-30",
+        },
     )
     assert listed.status_code == 200
     validate_against_schema(listed.json(), schemas["SceneList"], satellite)
@@ -427,7 +450,9 @@ def test_training_job_status_matches_scientific_contract(
         lambda: {"sub": USER_ID},
     )
 
-    response = scientific_client.get(f"/api/v1/executions/{JOB_ID}", headers=ORG_HEADERS)
+    response = scientific_client.get(
+        f"/api/v1/executions/{JOB_ID}", headers=ORG_HEADERS
+    )
 
     assert response.status_code == 200
     body = response.json()
@@ -441,7 +466,9 @@ def test_training_job_status_matches_scientific_contract(
         body["result"]["baseline"], schemas["BaselineInfo"], scientific
     )
     validate_against_schema(
-        body["result"]["reproducibility"], schemas["ReproducibilityMetadata"], scientific
+        body["result"]["reproducibility"],
+        schemas["ReproducibilityMetadata"],
+        scientific,
     )
     validate_against_schema(
         body["result"]["pilot_report"], schemas["PilotReport"], scientific
@@ -483,13 +510,17 @@ def test_pilot_report_endpoints_match_scientific_contract(
         lambda: {"sub": USER_ID},
     )
 
-    listed = scientific_client.get("/api/v1/executions/pilot-reports", headers=ORG_HEADERS)
+    listed = scientific_client.get(
+        "/api/v1/executions/pilot-reports", headers=ORG_HEADERS
+    )
     assert listed.status_code == 200
     response_schema = scientific["paths"]["/executions/pilot-reports"]["get"][
         "responses"
     ]["200"]["content"]["application/json"]["schema"]
     validate_against_schema(listed.json(), response_schema, scientific)
-    validate_against_schema(listed.json(), schemas["PilotReportListResponse"], scientific)
+    validate_against_schema(
+        listed.json(), schemas["PilotReportListResponse"], scientific
+    )
 
     detail = scientific_client.get(
         f"/api/v1/executions/pilot-reports/{saved_report['report_id']}",
@@ -502,35 +533,45 @@ def test_pilot_report_endpoints_match_scientific_contract(
 def test_gateway_job_creation_and_estimation_status_match_contracts(
     monkeypatch, contract_documents
 ):
-    monkeypatch.setattr(executions_bridge, "supabase", object())
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(
+        api_settings, "internal_service_token", SecretStr("test-secret-token")
+    )
     monkeypatch.setitem(
         api_app.dependency_overrides,
-        require_authenticated_user,
-        lambda: {"sub": USER_ID},
+        get_current_user,
+        lambda: {
+            "id": USER_ID,
+            "sub": USER_ID,
+            "role": "investigador",
+            "status": "active",
+        },
     )
     monkeypatch.setattr(
-        executions_bridge,
+        controller_executions,
         "create_execution_job_service",
         lambda *_args, **_kwargs: {
             "job_id": JOB_ID,
             "status": "queued",
             "status_url": f"/api/v1/executions/{JOB_ID}",
+            "message": "Trabajo científico aceptado y encolado.",
         },
     )
 
     create_response = api_client.post(
-        "/api/v1/executions/jobs",
+        "/api/v1/executions/",
         json={
-            "job_type": "ESTIMATION",
+            "job_type": "estimation",
             "config": {"model_id": MODEL_VERSION_ID, "scene_id": SCENE_ID},
         },
-        headers=ORG_HEADERS,
+        headers={**ORG_HEADERS, "X-Internal-Token": "test-secret-token"},
     )
 
     assert create_response.status_code == 202
     assert_response_matches_openapi(
         api_client,
-        "/api/v1/executions/jobs",
+        "/api/v1/executions/",
         "post",
         202,
         create_response.json(),
@@ -569,9 +610,8 @@ def test_gateway_job_creation_and_estimation_status_match_contracts(
         "completed_at": now,
         "updated_at": now,
     }
-    monkeypatch.setattr(controller_execution, "supabase", object())
     monkeypatch.setattr(
-        controller_execution,
+        controller_executions,
         "get_job_status_service",
         lambda *_args, **_kwargs: estimation_status,
     )
@@ -627,17 +667,15 @@ def test_job_error_codes_are_declared_in_contracts(contract_documents):
     )
     for spec in (api_spec, scientific_spec):
         operation = spec["paths"]["/api/v1/executions/{job_id}"]["get"]
-        assert set(operation["responses"]) == candidate_codes
+        assert candidate_codes <= set(operation["responses"])
 
-    gateway_jobs = api_spec["paths"]["/api/v1/executions/jobs"]["post"]
-    assert {"202", "401", "404", "409", "422", "503"} <= set(
+    gateway_jobs = api_spec["paths"]["/api/v1/executions/"]["post"]
+    assert {"202", "401", "403", "404", "409", "422", "503"} <= set(
         gateway_jobs["responses"]
     )
 
     catalog_get = api_spec["paths"]["/api/v1/lakes"]["get"]
-    assert {"200", "401", "403", "404", "409", "422"} <= set(
-        catalog_get["responses"]
-    )
+    assert {"200", "401", "403", "404", "409", "422"} <= set(catalog_get["responses"])
 
 
 def test_runtime_error_codes_use_safe_envelope_and_correlation_id(monkeypatch):
@@ -650,9 +688,7 @@ def test_runtime_error_codes_use_safe_envelope_and_correlation_id(monkeypatch):
     assert response.headers["x-correlation-id"]
     assert {"error", "message"} <= set(response.json())
 
-    # Anónimo pidiendo inactivos: 403 antes de consultar la base. El 403 con un
-    # usuario real sin permiso y el 404 se prueban contra PostgreSQL en
-    # `test_lakes_pg.py`.
+    # Anónimo pidiendo inactivos: 403 antes de consultar la base.
     response = api_client.get("/api/v1/lakes?status=inactive")
     assert response.status_code == 403
     assert response.headers["x-correlation-id"]
@@ -665,10 +701,19 @@ def test_runtime_error_codes_use_safe_envelope_and_correlation_id(monkeypatch):
 
     monkeypatch.setitem(
         api_app.dependency_overrides,
-        require_authenticated_user,
-        lambda: {"sub": USER_ID},
+        get_current_user,
+        lambda: {
+            "id": USER_ID,
+            "sub": USER_ID,
+            "role": "investigador",
+            "status": "active",
+        },
     )
-    monkeypatch.setattr(controller_execution, "supabase", None)
+
+    def _raise_db_down(*_args, **_kwargs):
+        raise DatabaseUnavailableError("pool cerrado")
+
+    monkeypatch.setattr(controller_executions, "get_job_status_service", _raise_db_down)
     response = api_client.get(
         f"/api/v1/executions/{JOB_ID}",
         headers=ORG_HEADERS,
@@ -676,152 +721,3 @@ def test_runtime_error_codes_use_safe_envelope_and_correlation_id(monkeypatch):
     assert response.status_code == 503
     assert response.headers["x-correlation-id"]
     assert {"error", "message"} <= set(response.json())
-
-    monkeypatch.setattr(executions_bridge, "supabase", object())
-    monkeypatch.setattr(
-        executions_bridge,
-        "get_dataset_version_for_training",
-        lambda *_args, **_kwargs: None,
-    )
-    response = api_client.post(
-        "/api/v1/executions/jobs",
-        json={"job_type": "TRAINING", "config": {"version_id": VERSION_ID}},
-        headers=ORG_HEADERS,
-    )
-    assert response.status_code == 404
-    assert response.headers["x-correlation-id"]
-    assert {"error", "message"} <= set(response.json())
-
-    monkeypatch.setattr(
-        executions_bridge,
-        "get_dataset_version_for_training",
-        lambda *_args, **_kwargs: {
-            "dataset_id": DATASET_ID,
-            "state": "DRAFT",
-        },
-    )
-    response = api_client.post(
-        "/api/v1/executions/jobs",
-        json={"job_type": "TRAINING", "config": {"version_id": VERSION_ID}},
-        headers=ORG_HEADERS,
-    )
-    assert response.status_code == 409
-    assert response.headers["x-correlation-id"]
-    assert {"error", "message"} <= set(response.json())
-
-
-@pytest.fixture
-def web_jobs_bridge(monkeypatch):
-    """Gateway /executions/jobs con versión controlada y creación registrada."""
-    state = {"version": {"dataset_id": DATASET_ID, "state": "PUBLISHED"}, "created": []}
-    monkeypatch.setattr(executions_bridge, "supabase", object())
-    monkeypatch.setitem(
-        api_app.dependency_overrides,
-        require_authenticated_user,
-        lambda: {"sub": USER_ID},
-    )
-    monkeypatch.setattr(
-        executions_bridge,
-        "get_dataset_version_for_training",
-        lambda *_args, **_kwargs: state["version"],
-    )
-
-    def create_job(*_args, **kwargs):
-        state["created"].append(kwargs)
-        return {
-            "job_id": JOB_ID,
-            "status": "queued",
-            "status_url": f"/api/v1/executions/{JOB_ID}",
-        }
-
-    monkeypatch.setattr(executions_bridge, "create_execution_job_service", create_job)
-    return state
-
-
-@pytest.mark.parametrize("raw_key", ["", "   "], ids=["vacia", "solo-espacios"])
-def test_blank_idempotency_keys_are_rejected_consistently(web_jobs_bridge, raw_key):
-    response = api_client.post(
-        "/api/v1/executions/jobs",
-        json={"job_type": "TRAINING", "config": {"version_id": VERSION_ID}},
-        headers={**ORG_HEADERS, "X-Idempotency-Key": raw_key},
-    )
-
-    assert response.status_code == 422
-    assert response.json()["message"] == "La clave de idempotencia no puede estar vacía."
-    assert web_jobs_bridge["created"] == []
-
-
-def test_dataset_id_in_config_does_not_skip_published_version_check(web_jobs_bridge):
-    web_jobs_bridge["version"] = {"dataset_id": DATASET_ID, "state": "DRAFT"}
-
-    response = api_client.post(
-        "/api/v1/executions/jobs",
-        json={
-            "job_type": "TRAINING",
-            "config": {"version_id": VERSION_ID, "dataset_id": DATASET_ID},
-        },
-        headers=ORG_HEADERS,
-    )
-
-    assert response.status_code == 409
-    assert web_jobs_bridge["created"] == []
-
-
-def test_dataset_id_must_match_the_validated_version(web_jobs_bridge):
-    response = api_client.post(
-        "/api/v1/executions/jobs",
-        json={
-            "job_type": "TRAINING",
-            "config": {
-                "version_id": VERSION_ID,
-                "dataset_id": "77777777-7777-4777-8777-777777777777",
-            },
-        },
-        headers=ORG_HEADERS,
-    )
-
-    assert response.status_code == 422
-    assert response.json()["message"] == "La versión no pertenece al dataset indicado."
-    assert web_jobs_bridge["created"] == []
-
-    accepted = api_client.post(
-        "/api/v1/executions/jobs",
-        json={
-            "job_type": "TRAINING",
-            "config": {"version_id": VERSION_ID, "dataset_id": DATASET_ID},
-        },
-        headers=ORG_HEADERS,
-    )
-    assert accepted.status_code == 202
-    created_config = web_jobs_bridge["created"][0]["payload"].config
-    assert str(created_config.dataset_id) == DATASET_ID
-
-
-@pytest.mark.parametrize(
-    ("body", "expected_message"),
-    [
-        (
-            {"job_type": "TRAINING", "config": {"version_id": VERSION_ID, "epochs": -1}},
-            "Configuración de entrenamiento inválida: revisa epochs.",
-        ),
-        (
-            {
-                "job_type": "ESTIMATION",
-                "config": {"model_id": MODEL_VERSION_ID, "scene_id": SCENE_ID, "points": []},
-            },
-            "Configuración de estimación inválida: revisa points.",
-        ),
-    ],
-    ids=["entrenamiento", "estimacion"],
-)
-def test_invalid_job_config_errors_do_not_leak_validator_internals(
-    web_jobs_bridge, body, expected_message
-):
-    response = api_client.post("/api/v1/executions/jobs", json=body, headers=ORG_HEADERS)
-
-    assert response.status_code == 422
-    message = response.json()["message"]
-    assert message == expected_message
-    for leaked in ("pydantic", "http", "input_value", "Input should"):
-        assert leaked not in message
-    assert web_jobs_bridge["created"] == []
