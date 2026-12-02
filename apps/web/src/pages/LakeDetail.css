@@ -23,6 +23,9 @@
 .lake-workspace__panel {
   display: grid;
   gap: 16px;
+  /* Sin esto la columna toma el ancho de su contenido más largo (p. ej. un
+     identificador Sentinel-2 de ~65 caracteres) y queda debajo del visor. */
+  min-width: 0;
 }
 
 .lake-workspace__viewer {
@@ -149,6 +152,21 @@
   border: 1px solid var(--line);
   border-radius: 11px;
   background: #fff;
+}
+
+.s2-ui-container .lake-row > span:nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.s2-ui-container .lake-row .lake-name,
+.s2-ui-container .lake-row .lake-meta {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.s2-ui-container .lake-row .metric-mini {
+  flex: 0 0 auto;
 }
 
 .s2-ui-container .lake-row:hover {
