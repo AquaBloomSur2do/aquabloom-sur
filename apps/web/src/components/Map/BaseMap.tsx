@@ -20,6 +20,27 @@ export interface BaseMapProps {
 }
 
 const initialCenter: LngLatLike = [-72.3316, -39.8142];
+
+// Recorre las coordenadas de cualquier geometría GeoJSON y devuelve su caja.
+function collectBounds(
+  value: unknown,
+  box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity],
+): [number, number, number, number] {
+  if (Array.isArray(value)) {
+    if (value.length >= 2 && typeof value[0] === 'number' && typeof value[1] === 'number') {
+      box[0] = Math.min(box[0], value[0]);
+      box[1] = Math.min(box[1], value[1]);
+      box[2] = Math.max(box[2], value[0]);
+      box[3] = Math.max(box[3], value[1]);
+    } else {
+      value.forEach((item) => collectBounds(item, box));
+    }
+  } else if (value && typeof value === 'object') {
+    const node = value as { coordinates?: unknown; geometry?: unknown; features?: unknown; geometries?: unknown };
+    collectBounds(node.coordinates ?? node.geometry ?? node.features ?? node.geometries, box);
+  }
+  return box;
+}
 const sourceId = 'base-map-geometries';
 
 export default function BaseMap({
@@ -30,6 +51,9 @@ export default function BaseMap({
 }: BaseMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  // Última geometría dibujada (JSON). Solo se llama a setData y fitBounds cuando
+  // cambia: un re-render con la misma geometría no debe descartar el zoom del usuario.
+  const renderedGeometryRef = useRef<string | null>(null);
   const [mapLoaded, setMapLoaded] = useState(false);
   const navigate = useNavigate();
 
@@ -83,6 +107,7 @@ export default function BaseMap({
       map.off('load', handleLoad);
       map.remove();
       mapRef.current = null;
+      renderedGeometryRef.current = null;
       setMapLoaded(false);
     };
   }, [center, zoom]);
@@ -92,10 +117,15 @@ export default function BaseMap({
     if (!map || !mapLoaded || !geometries) return;
 
     const mapData = geometries as Parameters<GeoJSONSource['setData']>[0];
+    const geometryKey = JSON.stringify(geometries);
+    const geometryChanged = geometryKey !== renderedGeometryRef.current;
+    renderedGeometryRef.current = geometryKey;
     const existingSource = map.getSource(sourceId);
 
     if (existingSource) {
-      (existingSource as GeoJSONSource).setData(mapData);
+      if (geometryChanged) {
+        (existingSource as GeoJSONSource).setData(mapData);
+      }
     } else {
       map.addSource(sourceId, { type: 'geojson', data: mapData });
 
@@ -128,6 +158,17 @@ export default function BaseMap({
           'circle-stroke-width': 1.5,
         },
       });
+    }
+
+    const [minX, minY, maxX, maxY] = collectBounds(geometries);
+    if (geometryChanged && Number.isFinite(minX) && Number.isFinite(maxY)) {
+      map.fitBounds(
+        [
+          [minX, minY],
+          [maxX, maxY],
+        ],
+        { padding: 48, maxZoom: 13, duration: 0 },
+      );
     }
 
     if (!interactive) return;

@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, Link, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import apiClient from '../services/apiClient';
+import BaseMap from '../components/Map/BaseMap';
+import './LakeDetail.css';
 
 interface LakeFormData {
   name?: string;
@@ -146,151 +148,194 @@ export default function LakeCreate() {
     }
   };
 
+  const previewFeature = useMemo(() => {
+    try {
+      const parsed = JSON.parse(geoJsonStr);
+      if (parsed?.type !== 'Polygon' || !Array.isArray(parsed.coordinates)) {
+        return undefined;
+      }
+      return {
+        type: 'Feature' as const,
+        geometry: parsed,
+        properties: { id: id ?? 'nuevo', nombre: name || 'Nuevo lago' },
+      };
+    } catch {
+      return undefined;
+    }
+  }, [geoJsonStr, id, name]);
+
+  const backTo = isEditMode ? `/lakes/${id}` : '/lakes';
+
   if (isLoading) {
     return (
-      <div className="p-8 text-center text-gray-500">
+      <div className="state-panel state-panel--loading" role="status">
         Cargando datos del formulario...
       </div>
     );
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-4xl mx-auto w-full">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
-        <h1 className="text-2xl md:text-3xl font-bold text-gray-800">
-          {isEditMode ? 'Editar Lago' : 'Registrar Nuevo Lago'}
-        </h1>
-        <Link
-          to={isEditMode ? `/lakes/${id}` : '/lakes'}
-          className="text-blue-600 hover:text-blue-800 font-medium whitespace-nowrap text-sm md:text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
-        >
-          ← {isEditMode ? 'Volver al detalle' : 'Volver al catálogo'}
-        </Link>
-      </div>
-
-      <form
-        onSubmit={handleSubmit}
-        noValidate
-        className="bg-white p-4 md:p-8 rounded-xl shadow-sm border border-gray-200"
-      >
-        {error && (
-          <div role="alert" className="mb-6 p-4 bg-red-50 border-l-4 border-red-500 text-red-700 font-medium text-sm rounded-r-lg">
-            {error}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 mb-6">
-          <div>
-            <label htmlFor="lake-name" className="block text-sm font-semibold text-gray-700 mb-2">
-              Nombre del Lago *
-            </label>
-            <input
-              id="lake-name"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setFieldErrors((current) => ({ ...current, name: undefined }));
-              }}
-              aria-invalid={Boolean(fieldErrors.name)}
-              aria-describedby={fieldErrors.name ? 'lake-name-error' : undefined}
-              required
-              className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 outline-none"
-              placeholder="Ej. Lago Llanquihue"
-              disabled={isSubmitting}
-            />
-            {fieldErrors.name && <p id="lake-name-error" className="mt-1 text-sm text-red-700">{fieldErrors.name}</p>}
-          </div>
-          <div>
-            <label htmlFor="lake-region" className="block text-sm font-semibold text-gray-700 mb-2">
-              Región *
-            </label>
-            <input
-              id="lake-region"
-              type="text"
-              value={region}
-              onChange={(e) => {
-                setRegion(e.target.value);
-                setFieldErrors((current) => ({ ...current, region: undefined }));
-              }}
-              aria-invalid={Boolean(fieldErrors.region)}
-              aria-describedby={fieldErrors.region ? 'lake-region-error' : undefined}
-              required
-              className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 outline-none"
-              placeholder="Ej. Los Lagos"
-              disabled={isSubmitting}
-            />
-            {fieldErrors.region && <p id="lake-region-error" className="mt-1 text-sm text-red-700">{fieldErrors.region}</p>}
-          </div>
+    <div className="lake-form-page">
+      <header className="page-head">
+        <div>
+          <Link to={backTo} className="lake-back-link">
+            ← {isEditMode ? 'Volver al detalle' : 'Volver al catálogo'}
+          </Link>
+          <span className="eyebrow">Catálogo de lagos</span>
+          <h1>{isEditMode ? 'Editar Lago' : 'Registrar Nuevo Lago'}</h1>
+          <p className="subtitle">
+            {isEditMode
+              ? 'Actualiza los datos del lago. Solo se envían los campos que cambien.'
+              : 'Registra un lago con su nombre, región y polígono GeoJSON.'}
+          </p>
         </div>
+      </header>
 
-        <div className="mb-6">
-          <label htmlFor="lake-description" className="block text-sm font-semibold text-gray-700 mb-2">
-            Descripción (Opcional)
-          </label>
-          <textarea
-            id="lake-description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 outline-none h-24 resize-y"
-            placeholder="Añade detalles sobre el cuerpo de agua..."
-            disabled={isSubmitting}
-          />
-        </div>
+      <form onSubmit={handleSubmit} noValidate className="lake-form-layout">
+        <div className="lake-form-main">
+          {error && (
+            <div role="alert" className="status-banner danger">
+              <span>{error}</span>
+            </div>
+          )}
 
-        <div className="mb-8 bg-gray-50 border border-gray-200 rounded-lg overflow-hidden">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-4 border-b border-gray-200 gap-3">
-            <label htmlFor="lake-geojson" className="block text-sm font-semibold text-gray-700">
-              Geometría (GeoJSON Polygon) *
-            </label>
-            <label htmlFor="lake-geojson-file" className="cursor-pointer text-sm font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 px-3 py-1.5 rounded border border-blue-100 transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-blue-500">
-              Subir Archivo .json
-              <input
-                id="lake-geojson-file"
-                type="file"
-                accept=".json,application/json"
-                className="sr-only"
-                onChange={handleFileUpload}
+          <section className="card">
+            <div className="card-head">
+              <h2 className="lake-step-title">
+                <span className="lake-step-number" aria-hidden="true">1</span>
+                Datos del lago
+              </h2>
+            </div>
+            <div className="card-body lake-form-fields">
+              <div className="grid grid-2">
+                <div className="lake-form-field">
+                  <label htmlFor="lake-name" className="label">
+                    Nombre del Lago *
+                  </label>
+                  <input
+                    id="lake-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setFieldErrors((current) => ({ ...current, name: undefined }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    aria-describedby={fieldErrors.name ? 'lake-name-error' : undefined}
+                    required
+                    className="control"
+                    placeholder="Ej. Lago Llanquihue"
+                    disabled={isSubmitting}
+                  />
+                  {fieldErrors.name && <p id="lake-name-error" className="lake-form-error">{fieldErrors.name}</p>}
+                </div>
+                <div className="lake-form-field">
+                  <label htmlFor="lake-region" className="label">
+                    Región *
+                  </label>
+                  <input
+                    id="lake-region"
+                    type="text"
+                    value={region}
+                    onChange={(e) => {
+                      setRegion(e.target.value);
+                      setFieldErrors((current) => ({ ...current, region: undefined }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.region)}
+                    aria-describedby={fieldErrors.region ? 'lake-region-error' : undefined}
+                    required
+                    className="control"
+                    placeholder="Ej. Los Lagos"
+                    disabled={isSubmitting}
+                  />
+                  {fieldErrors.region && <p id="lake-region-error" className="lake-form-error">{fieldErrors.region}</p>}
+                </div>
+              </div>
+
+              <div className="lake-form-field">
+                <label htmlFor="lake-description" className="label">
+                  Descripción (Opcional)
+                </label>
+                <textarea
+                  id="lake-description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="control"
+                  rows={3}
+                  placeholder="Añade detalles sobre el cuerpo de agua..."
+                  disabled={isSubmitting}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <h2 className="lake-step-title">
+                <span className="lake-step-number" aria-hidden="true">2</span>
+                <label htmlFor="lake-geojson">Geometría (GeoJSON Polygon) *</label>
+              </h2>
+              <label htmlFor="lake-geojson-file" className="btn btn-secondary btn-sm lake-file-button">
+                Subir Archivo .json
+                <input
+                  id="lake-geojson-file"
+                  type="file"
+                  accept=".json,application/json"
+                  className="sr-only"
+                  onChange={handleFileUpload}
+                  disabled={isSubmitting}
+                />
+              </label>
+            </div>
+            <div className="card-body lake-form-fields">
+              <textarea
+                id="lake-geojson"
+                value={geoJsonStr}
+                onChange={(e) => {
+                  setGeoJsonStr(e.target.value);
+                  setFieldErrors((current) => ({ ...current, geometry: undefined }));
+                }}
+                aria-invalid={Boolean(fieldErrors.geometry)}
+                aria-describedby={fieldErrors.geometry ? 'lake-geojson-error' : undefined}
+                required
+                className="control lake-geojson-input"
+                rows={12}
+                placeholder='{"type": "Polygon", "coordinates": [[[...]]]}'
                 disabled={isSubmitting}
               />
-            </label>
+              {fieldErrors.geometry && <p id="lake-geojson-error" className="lake-form-error">{fieldErrors.geometry}</p>}
+            </div>
+          </section>
+
+          <div className="lake-form-actions">
+            <Link to={backTo} className="btn btn-secondary">
+              Cancelar
+            </Link>
+            <button type="submit" disabled={isSubmitting} className="btn btn-primary">
+              {isSubmitting
+                ? 'Procesando...'
+                : isEditMode
+                  ? 'Guardar Cambios'
+                  : 'Registrar Lago'}
+            </button>
           </div>
-          <textarea
-            id="lake-geojson"
-            value={geoJsonStr}
-            onChange={(e) => {
-              setGeoJsonStr(e.target.value);
-              setFieldErrors((current) => ({ ...current, geometry: undefined }));
-            }}
-            aria-invalid={Boolean(fieldErrors.geometry)}
-            aria-describedby={fieldErrors.geometry ? 'lake-geojson-error' : undefined}
-            required
-            className="w-full p-4 focus:ring-0 outline-none h-48 md:h-64 font-mono text-xs md:text-sm bg-gray-50 text-gray-800 resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-            placeholder='{"type": "Polygon", "coordinates": [[[...]]]}'
-            disabled={isSubmitting}
-          />
-          {fieldErrors.geometry && <p id="lake-geojson-error" className="mt-1 px-4 pb-3 text-sm text-red-700">{fieldErrors.geometry}</p>}
         </div>
 
-        <div className="flex justify-end border-t border-gray-100 pt-6">
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className={`w-full sm:w-auto px-8 py-3 rounded-lg font-bold text-white shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-              isSubmitting
-                ? 'bg-blue-400 cursor-wait'
-                : 'bg-blue-600 hover:bg-blue-700 hover:shadow'
-            }`}
-          >
-            {isSubmitting
-              ? 'Procesando...'
-              : isEditMode
-                ? 'Guardar Cambios'
-                : 'Registrar Lago'}
-          </button>
-        </div>
+        <aside className="card lake-workspace__viewer" aria-label="Vista previa del polígono">
+          <div className="lake-viewer-toolbar">
+            <div>
+              <h2>Vista previa</h2>
+              <p className="card-note">El polígono se dibuja al ser un GeoJSON válido.</p>
+            </div>
+            <span className={`badge ${previewFeature ? 'validated' : 'draft'}`}>
+              {previewFeature ? 'Polygon válido' : 'Sin geometría válida'}
+            </span>
+          </div>
+          <div className="lake-viewer-map">
+            <BaseMap geometries={previewFeature} interactive={false} />
+          </div>
+        </aside>
       </form>
     </div>
   );
 }
-

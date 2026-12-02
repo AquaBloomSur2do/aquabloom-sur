@@ -32,11 +32,11 @@ export function ListPageState({
 }: ListPageStateProps) {
   return (
     <div className="lakes-list-page">
-      <header className="lakes-header">
+      <header className="page-head">
         <div>
           <p className="eyebrow">{eyebrow}</p>
           <h1>{title}</h1>
-          {summary && <p className="text-gray-600">{summary}</p>}
+          {summary && <p className="subtitle">{summary}</p>}
         </div>
       </header>
 

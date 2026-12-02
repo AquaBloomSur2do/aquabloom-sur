@@ -149,6 +149,27 @@ def test_dashboard_summary_stations_delta(
     assert after["active_stations_count"] == before["active_stations_count"] + 2
 
 
+def test_dashboard_summary_ignores_active_stations_of_inactive_lakes(
+    api_client, create_pg_user, create_pg_lake, create_pg_station
+) -> None:
+    user = create_pg_user()
+    before = api_client.get(
+        "/api/v1/dashboard/summary", headers=user["headers"]
+    ).json()
+
+    lake = create_pg_lake(status="active")
+    create_pg_station(lake["id"])
+    database.execute(
+        "UPDATE public.lakes SET status = 'inactive' WHERE id = %s", (lake["id"],)
+    )
+
+    response = api_client.get("/api/v1/dashboard/summary", headers=user["headers"])
+    assert response.status_code == 200
+    after = response.json()
+    assert after["active_stations_count"] == before["active_stations_count"]
+    assert after["active_lakes_count"] == before["active_lakes_count"]
+
+
 def test_dashboard_summary_non_admin_counts_only_effective_memberships(
     api_client, create_pg_user, create_pg_organization
 ) -> None:

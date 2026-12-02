@@ -1,3 +1,8 @@
+/* =========================================
+   Shell privado: barra lateral + barra superior.
+   Paleta del proyecto: slate (#0f172a), cian (#67e8f9 / #0891b2) y azul.
+   ========================================= */
+
 .app-shell,
 .public-layout {
   min-height: 100vh;
@@ -9,22 +14,44 @@
 }
 
 .app-shell {
-  display: flex;
-  flex-direction: column;
+  --sidebar-width: 256px;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 }
 
-.app-header {
+.app-loading {
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  color: #475569;
+  background: #f3f7fa;
+}
+
+.app-loading-spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid #cffafe;
+  border-top-color: #0891b2;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+/* ---- Barra lateral ---- */
+.app-sidebar {
   position: sticky;
-  z-index: 10;
+  z-index: 30;
   top: 0;
   display: flex;
-  min-height: 76px;
-  align-items: center;
-  gap: 1.5rem;
-  padding: 0.75rem clamp(1rem, 4vw, 3rem);
+  height: 100vh;
+  flex-direction: column;
+  gap: 1.1rem;
+  padding: 1.25rem 0.9rem 1rem;
+  overflow-y: auto;
   color: #e8f1f7;
-  background: #0f172a;
-  box-shadow: 0 8px 24px rgb(15 23 42 / 16%);
+  background: linear-gradient(180deg, #0f172a 0%, #111c33 100%);
+  border-right: 1px solid rgb(148 163 184 / 12%);
 }
 
 .app-brand,
@@ -35,6 +62,11 @@
   gap: 0.75rem;
   color: inherit;
   text-decoration: none;
+}
+
+.app-brand {
+  padding: 0.2rem 0.45rem 0.9rem;
+  border-bottom: 1px solid rgb(148 163 184 / 14%);
 }
 
 .app-brand-mark {
@@ -77,20 +109,51 @@
 .app-nav {
   display: flex;
   flex: 1 1 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.app-nav-group {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.app-nav-section {
+  margin: 0 0 0.35rem;
+  padding: 0 0.7rem;
+  color: #64748b;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .app-nav-link {
-  padding: 0.65rem 0.75rem;
-  border-radius: 9px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.62rem 0.75rem;
+  border-radius: 10px;
   color: #cbd5e1;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
   transition: color 160ms ease, background-color 160ms ease;
+}
+
+.app-nav-icon {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  place-items: center;
+}
+
+.app-nav-icon svg {
+  width: 18px;
+  height: 18px;
 }
 
 .app-nav-link:hover,
@@ -102,28 +165,94 @@
 .app-nav-link.is-active {
   color: #a5f3fc;
   background: rgb(8 145 178 / 22%);
+  box-shadow: inset 0 0 0 1px rgb(103 232 249 / 18%);
+}
+
+.app-nav-link.is-active::before {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: -0.9rem;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #67e8f9;
+  content: '';
 }
 
 .app-nav-help {
+  padding: 0 0.7rem;
   color: #94a3b8;
   font-size: 0.78rem;
 }
 
+.app-sidebar-note {
+  padding: 0.85rem 0.9rem;
+  border: 1px solid rgb(103 232 249 / 16%);
+  border-radius: 12px;
+  background: rgb(8 145 178 / 10%);
+}
+
+.app-sidebar-note strong {
+  display: block;
+  margin-bottom: 0.3rem;
+  color: #a5f3fc;
+  font-size: 0.75rem;
+}
+
+.app-sidebar-note p {
+  color: #94a3b8;
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
 .app-account {
-  display: flex;
-  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.55rem 0.7rem;
+  padding: 0.9rem 0.3rem 0;
+  border-top: 1px solid rgb(148 163 184 / 14%);
+}
+
+.app-avatar {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid rgb(103 232 249 / 30%);
+  border-radius: 50%;
+  color: #a5f3fc;
+  background: rgb(8 145 178 / 20%);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.app-account-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+}
+
+.app-account-copy strong {
+  overflow: hidden;
+  color: #f1f5f9;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .app-role-badge {
-  padding: 0.42rem 0.65rem;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0.2rem 0.5rem;
   border: 1px solid rgb(103 232 249 / 26%);
   border-radius: 999px;
   color: #a5f3fc;
   background: rgb(8 145 178 / 12%);
-  font-size: 0.72rem;
+  font-size: 0.66rem;
   font-weight: 700;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -142,7 +271,8 @@
 }
 
 .app-logout {
-  padding: 0.62rem 0.85rem;
+  grid-column: 1 / -1;
+  padding: 0.6rem 0.85rem;
   color: #e2e8f0;
   background: rgb(148 163 184 / 14%);
   font-size: 0.8rem;
@@ -153,13 +283,126 @@
   background: rgb(148 163 184 / 24%);
 }
 
+/* ---- Columna principal ---- */
+.app-main {
+  display: flex;
+  min-width: 0;
+  min-height: 100vh;
+  flex-direction: column;
+}
+
+.app-topbar {
+  position: sticky;
+  z-index: 20;
+  top: 0;
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.7rem clamp(1rem, 3vw, 2.25rem);
+  border-bottom: 1px solid #e2e8f0;
+  color: #0f172a;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(8px);
+}
+
+.app-topbar-title {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.25;
+}
+
+.app-topbar-title strong {
+  font-size: 0.95rem;
+}
+
+.app-topbar-title small {
+  color: #64748b;
+  font-size: 0.72rem;
+}
+
+.app-topbar-role {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid #bae6fd;
+  border-radius: 999px;
+  color: #0369a1;
+  background: #f0f9ff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.app-menu-toggle {
+  display: none;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.app-menu-toggle svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: #0f172a;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.app-sidebar-backdrop {
+  display: none;
+}
+
 .app-content {
   width: min(100%, 1440px);
   flex: 1;
-  align-self: center;
   box-sizing: border-box;
-  padding: clamp(1rem, 3vw, 2.5rem);
+  margin: 0 auto;
+  padding: clamp(1rem, 3vw, 2.25rem);
   color: #1e293b;
+}
+
+@media (max-width: 980px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-sidebar {
+    position: fixed;
+    left: 0;
+    width: min(82vw, var(--sidebar-width));
+    transform: translateX(-100%);
+    transition: transform 200ms ease;
+  }
+
+  .app-shell.is-sidebar-open .app-sidebar {
+    transform: translateX(0);
+    box-shadow: 0 0 40px rgb(15 23 42 / 35%);
+  }
+
+  .app-shell.is-sidebar-open .app-sidebar-backdrop {
+    position: fixed;
+    z-index: 25;
+    inset: 0;
+    display: block;
+    border: 0;
+    background: rgb(15 23 42 / 45%);
+  }
+
+  .app-menu-toggle {
+    display: grid;
+  }
+}
+
+@media (max-width: 560px) {
+  .app-topbar-role {
+    display: none;
+  }
 }
 
 .public-layout {
@@ -531,55 +774,7 @@
   outline-offset: 3px;
 }
 
-@media (max-width: 980px) {
-  .app-header {
-    flex-wrap: wrap;
-    gap: 0.7rem 1rem;
-  }
-
-  .app-nav {
-    order: 3;
-    width: 100%;
-    flex-basis: 100%;
-    justify-content: flex-start;
-    overflow-x: auto;
-    padding-bottom: 0.15rem;
-  }
-
-  .app-account {
-    margin-left: auto;
-  }
-}
-
 @media (max-width: 560px) {
-  .app-header {
-    padding: 0.75rem 1rem;
-  }
-
-  .app-brand-copy small {
-    display: none;
-  }
-
-  .app-account {
-    gap: 0.45rem;
-  }
-
-  .app-role-badge {
-    max-width: 120px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .app-logout {
-    padding: 0.55rem 0.65rem;
-    font-size: 0.72rem;
-  }
-
-  .app-nav-link {
-    padding: 0.6rem;
-    font-size: 0.75rem;
-  }
-
   .profile-details {
     grid-template-columns: 1fr;
   }

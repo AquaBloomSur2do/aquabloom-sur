@@ -2,13 +2,21 @@ from apps.api.app.core.database import fetch_all, get_db_connection
 
 
 def count_summary(include_all_organizations: bool) -> dict[str, int | None]:
-    """Cuenta lagos activos, estaciones activas y (opcionalmente) organizaciones activas."""
+    """Cuenta lagos activos, estaciones activas de lagos activos y (opcionalmente)
+    organizaciones activas."""
     with get_db_connection() as connection:
         lakes_row = connection.execute(
             "SELECT count(*) AS total FROM public.lakes WHERE status = 'active'"
         ).fetchone()
+        # Igual que la vista de Estaciones: una estación activa de un lago inactivo
+        # no está en operación y no se cuenta.
         stations_row = connection.execute(
-            "SELECT count(*) AS total FROM public.stations WHERE status = 'active'"
+            """
+            SELECT count(*) AS total
+            FROM public.stations AS s
+            JOIN public.lakes AS l ON l.id = s.lake_id
+            WHERE s.status = 'active' AND l.status = 'active'
+            """
         ).fetchone()
         orgs_total: int | None = None
         if include_all_organizations:

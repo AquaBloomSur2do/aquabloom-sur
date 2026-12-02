@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ListPageState } from '../components/ListPageState';
+import { RegisteredProfiles } from '../components/RegisteredProfiles';
 import { apiClient } from '../services/apiClient';
 
 interface OrganizationSummary {
@@ -101,7 +102,8 @@ export function OrganizationsList() {
   return (
     <ListPageState
       eyebrow="Administración"
-      title="Organizaciones"
+      title="Organizaciones y usuarios"
+      summary="Gestiona las organizaciones de la plataforma y revisa los perfiles registrados."
       isLoading={isLoading}
       loadingMessage="Cargando organizaciones..."
       error={error}
@@ -244,6 +246,8 @@ export function OrganizationsList() {
             </div>
           )}
         </section>
+
+        <RegisteredProfiles />
       </div>
     </ListPageState>
   );
