@@ -69,6 +69,9 @@ from apps.api.app.domains.library.review_requests_controller_library import (
 from apps.api.app.domains.library.version_reviews_controller_library import (
     router as library_version_reviews_router,
 )
+from apps.api.app.domains.library.versions_controller_library import (
+    router as library_versions_router,
+)
 from apps.api.app.domains.observations.controller_observations import (
     router as observations_router,
 )
@@ -191,6 +194,7 @@ app.include_router(satellite_preview_router, responses=COMMON_RESPONSES)
 app.include_router(samples_router)
 app.include_router(ingestion_router)
 app.include_router(library_resources_router, responses=COMMON_RESPONSES)
+app.include_router(library_versions_router, responses=COMMON_RESPONSES)
 app.include_router(library_moderation_router, responses=COMMON_RESPONSES)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_drafts_router, responses=COMMON_RESPONSES)

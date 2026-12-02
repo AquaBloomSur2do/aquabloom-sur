@@ -4,12 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
 import type {
-  LegacyLibraryVersion,
   LibraryReviewDecision,
   LibraryVersionReviewResponse,
 } from '../services/library';
 import type { LibraryVersion } from '../types/library';
 import { LibraryResourceDetail } from './Library';
+
+// Quien decide es un revisor, no el propietario (`owner_id: 'user-1'`).
+vi.mock('../contexts/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'reviewer-2', app_metadata: { role: 'supervisor' } } }),
+}));
 
 vi.mock('../services/apiClient', async (importOriginal) => {
   const actual = await importOriginal<
@@ -52,19 +56,9 @@ const resourceVersion: LibraryVersion = {
   file: null,
 };
 
-// Historial con la forma anterior (rutas de versiones y revisión de A2/A4).
-function createInitialVersion(): LegacyLibraryVersion {
-  return {
-    id: 'version-1',
-    resource_id: 'resource-1',
-    version: '1.0.0',
-    status: 'draft',
-    author: { status: 'known', name: 'Autora principal' },
-    license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
-    source: { name: 'Repositorio científico', url: null },
-    created_at: '2026-11-29T00:00:00Z',
-    review_request: null,
-  };
+// Historial de versiones (`GET .../versions` → `{items}`, A2).
+function createInitialVersion(): LibraryVersion {
+  return { ...resourceVersion, status: 'draft' };
 }
 
 function renderDetail() {
@@ -81,7 +75,7 @@ function renderDetail() {
 }
 
 describe('S3-72 decisiones web de revisión', () => {
-  let persistedVersion: LegacyLibraryVersion;
+  let persistedVersion: LibraryVersion;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -92,7 +86,7 @@ describe('S3-72 decisiones web de revisión', () => {
         return structuredClone(resourceVersion);
       }
       if (path === 'library/resources/resource-1/versions') {
-        return [structuredClone(persistedVersion)];
+        return { items: [structuredClone(persistedVersion)] };
       }
       if (path.startsWith('lakes?')) {
         return { items: [], page: 1, page_size: 100, total: 0 };
@@ -120,7 +114,6 @@ describe('S3-72 decisiones web de revisión', () => {
         persistedVersion = {
           ...persistedVersion,
           status: response.resulting_status,
-          review_request: null,
         };
         return structuredClone(response);
       }
@@ -132,7 +125,7 @@ describe('S3-72 decisiones web de revisión', () => {
   afterEach(cleanup);
 
   it('aprueba una versión enviada y conserva el estado tras volver a montar', async () => {
-    persistedVersion = { ...persistedVersion, status: 'submitted' };
+    persistedVersion = { ...persistedVersion, status: 'in_review' };
     const firstVisit = renderDetail();
 
     expect(
@@ -163,7 +156,7 @@ describe('S3-72 decisiones web de revisión', () => {
   });
 
   it('devuelve a borrador la versión cuando se solicitan cambios', async () => {
-    persistedVersion = { ...persistedVersion, status: 'submitted' };
+    persistedVersion = { ...persistedVersion, status: 'in_review' };
     renderDetail();
 
     fireEvent.change(await screen.findByLabelText('Decisión de revisión'), {

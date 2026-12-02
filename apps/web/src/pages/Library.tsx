@@ -4,13 +4,13 @@ import { ApiError, apiClient } from '../services/apiClient';
 import {
   LIBRARY_PAGE_SIZE,
   createResource,
-  decideLibraryReviewRequest,
+  createVersion,
   fetchActiveLibraryLakes,
   getResource,
-  listLibraryResourceVersions,
   listResources,
+  listVersions,
   reviewLibraryVersion,
-  type LegacyLibraryVersion,
+  updateVersion,
   type LibraryLakeOption,
   type LibraryReviewDecision,
 } from '../services/library';
@@ -21,6 +21,7 @@ import {
   type LibraryResourceInput,
   type LibraryResourceType,
   type LibraryVersion,
+  type LibraryVersionInput,
   type LibraryVisibility,
 } from '../types/library';
 import { PageState } from '../components/PageState';
@@ -111,30 +112,200 @@ function ResourceFacts({
   );
 }
 
-// --- Revisión de versiones (forma anterior; la migran A2 y A4) -------------------------
+// --- Versiones: edición y versión nueva (A2) ------------------------------------------
 
-const LEGACY_STATUS_LABELS: Record<LegacyLibraryVersion['status'], string> = {
-  draft: 'Borrador',
-  submitted: 'En revisión',
-  approved: 'Aprobada',
-  published: 'Publicada',
-  withdrawn: 'Retirada',
-  changes_requested: 'Cambios solicitados',
-};
+/** Estados en los que la API permite editar la ficha (`PATCH .../versions/{id}`). */
+const EDITABLE_VERSION_STATUSES: ReadonlyArray<LibraryVersion['status']> = [
+  'draft',
+  'rejected',
+];
 
-function resolveEffectiveVersionStatus(
-  version: LegacyLibraryVersion,
-): LegacyLibraryVersion['status'] {
-  return version.review_request?.status === 'changes_requested'
-    ? 'changes_requested'
-    : version.status;
+const VERSION_CONFLICT_NOTICE =
+  'La versión cambió mientras la editabas. Cargamos su última revisión: revisa los datos y vuelve a guardar.';
+
+function versionToFicha(version: LibraryVersion): LibraryVersionInput {
+  return {
+    title: version.title,
+    author: version.author,
+    resource_type: version.resource_type,
+    license: version.license,
+    source_url: version.source_url,
+    lake_id: version.lake_id,
+    visibility: version.visibility,
+    description: version.description,
+  };
 }
+
+function normalizeFicha(ficha: LibraryVersionInput): LibraryVersionInput {
+  const author = ficha.author?.trim() ?? '';
+  return {
+    ...ficha,
+    title: ficha.title.trim(),
+    author: author === '' ? null : author,
+    license: ficha.license.trim(),
+    source_url: ficha.source_url.trim(),
+    description: ficha.description?.trim() ?? '',
+  };
+}
+
+function describeVersionError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 400) {
+      return 'El lago de la versión ya no está disponible.';
+    }
+    if (error.status === 403) {
+      return 'Solo el propietario con permiso de autor puede cambiar las versiones de este recurso.';
+    }
+    if (error.status === 409) {
+      return 'No se pudo completar: la versión no admite cambios o se alcanzó el límite de versiones.';
+    }
+    if (error.status === 422) {
+      return 'Revisa los datos: la URL de procedencia debe ser http o https y los campos obligatorios no pueden ir vacíos.';
+    }
+    if (error.status === 429) {
+      return 'Hiciste demasiadas solicitudes seguidas. Espera un momento y vuelve a intentarlo.';
+    }
+  }
+  return getErrorMessage(error);
+}
+
+/**
+ * Ficha editable de una versión en `draft` o `rejected`. Se envía con la revisión que se
+ * está viendo (`expected_revision`); si la API responde 409, se recarga la versión.
+ * El padre la monta con `key={id:revision}`, así el formulario parte de la última ficha.
+ */
+function VersionEditor({
+  resourceId,
+  version,
+  onChanged,
+}: {
+  resourceId: string;
+  version: LibraryVersion;
+  onChanged: (versionId: string, notice: string) => Promise<void>;
+}) {
+  const [form, setForm] = useState<LibraryVersionInput>(() => versionToFicha(version));
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function update<K extends keyof LibraryVersionInput>(
+    field: K,
+    value: LibraryVersionInput[K],
+  ) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setIsSaving(true);
+    setError(null);
+    try {
+      const updated = await updateVersion(
+        resourceId,
+        version.id,
+        normalizeFicha(form),
+        version.revision,
+      );
+      await onChanged(updated.id, 'Cambios guardados.');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        await onChanged(version.id, VERSION_CONFLICT_NOTICE);
+        return;
+      }
+      setError(describeVersionError(err));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <form
+      aria-label="Editar ficha de la versión"
+      className="library-version-editor"
+      onSubmit={(e) => void handleSubmit(e)}
+    >
+      <h2>Editar ficha</h2>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div>
+        <label htmlFor="version-edit-title">Título</label>
+        <input
+          id="version-edit-title"
+          required
+          maxLength={200}
+          value={form.title}
+          onChange={(e) => update('title', e.target.value)}
+        />
+      </div>
+      <div>
+        <label htmlFor="version-edit-author">Autor</label>
+        <input
+          id="version-edit-author"
+          maxLength={200}
+          value={form.author ?? ''}
+          onChange={(e) => update('author', e.target.value)}
+        />
+      </div>
+      <div>
+        <label htmlFor="version-edit-license">Licencia</label>
+        <input
+          id="version-edit-license"
+          required
+          maxLength={200}
+          value={form.license}
+          onChange={(e) => update('license', e.target.value)}
+        />
+      </div>
+      <div>
+        <label htmlFor="version-edit-source">URL de procedencia</label>
+        <input
+          id="version-edit-source"
+          type="url"
+          required
+          maxLength={2000}
+          value={form.source_url}
+          onChange={(e) => update('source_url', e.target.value)}
+        />
+      </div>
+      <div>
+        <label htmlFor="version-edit-visibility">Visibilidad</label>
+        <select
+          id="version-edit-visibility"
+          value={form.visibility ?? 'private'}
+          onChange={(e) => update('visibility', e.target.value as LibraryVisibility)}
+        >
+          {(Object.keys(LIBRARY_VISIBILITY_LABELS) as LibraryVisibility[]).map((value) => (
+            <option key={value} value={value}>
+              {LIBRARY_VISIBILITY_LABELS[value]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label htmlFor="version-edit-description">Descripción</label>
+        <textarea
+          id="version-edit-description"
+          maxLength={8000}
+          value={form.description ?? ''}
+          onChange={(e) => update('description', e.target.value)}
+        />
+      </div>
+      <button type="submit" className="btn btn-primary" disabled={isSaving}>
+        Guardar cambios
+      </button>
+    </form>
+  );
+}
+
+// --- Revisión de versiones (la decisión la migra A4) ----------------------------------
 
 function ReviewWorkflowSection({
   version,
   onUpdated,
 }: {
-  version: LegacyLibraryVersion;
+  version: LibraryVersion;
   onUpdated: () => Promise<void>;
 }) {
   const [decision, setDecision] = useState<LibraryReviewDecision>('approved');
@@ -142,15 +313,11 @@ function ReviewWorkflowSection({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const reviewRequest = version.review_request ?? null;
-  const effectiveStatus = resolveEffectiveVersionStatus(version);
-  const canDecideReview =
-    version.status === 'submitted' ||
-    (reviewRequest?.status === 'submitted' && Boolean(reviewRequest.id));
+  const canDecideReview = version.status === 'in_review';
 
   async function handleDecision(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!reviewRequest?.id && version.status !== 'submitted') return;
+    if (!canDecideReview) return;
     if (reason.trim() === '') {
       setActionError('Debes ingresar un motivo para registrar la decisión.');
       return;
@@ -158,11 +325,7 @@ function ReviewWorkflowSection({
     setIsSubmitting(true);
     setActionError(null);
     try {
-      if (reviewRequest?.id) {
-        await decideLibraryReviewRequest(reviewRequest.id, { decision, reason });
-      } else {
-        await reviewLibraryVersion(version.id, { decision, reason });
-      }
+      await reviewLibraryVersion(version.id, { decision, reason });
       setReason('');
       await onUpdated();
     } catch (err) {
@@ -176,13 +339,9 @@ function ReviewWorkflowSection({
     <section aria-label="Flujo de revisión" className="library-review-workflow">
       <h2>Revisión de versión</h2>
       <p>
-        Estado actual: <strong>{LEGACY_STATUS_LABELS[effectiveStatus]}</strong>
+        Estado actual:{' '}
+        <strong>{LIBRARY_STATUS_LABELS[version.status] ?? version.status}</strong>
       </p>
-      {reviewRequest?.reason && (
-        <p className="review-decision-reason">
-          Motivo de decisión: <span>{reviewRequest.reason}</span>
-        </p>
-      )}
       {actionError && (
         <p className="field-error" role="alert">
           {actionError}
@@ -728,13 +887,36 @@ export function LibraryPage() {
 export function LibraryResourceDetail() {
   const { resourceId = '' } = useParams();
   const location = useLocation();
+  const { user } = useAuth();
   const [resource, setResource] = useState<LibraryVersion | null>(null);
   const [lakeName, setLakeName] = useState<string | undefined>(undefined);
-  const [versions, setVersions] = useState<LegacyLibraryVersion[]>([]);
+  const [versions, setVersions] = useState<LibraryVersion[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [versionError, setVersionError] = useState<string | null>(null);
+  const [isCreatingVersion, setIsCreatingVersion] = useState(false);
+
+  /** Recarga las versiones visibles y deja seleccionada `preferredId` si sigue visible. */
+  const loadVersions = useCallback(
+    async (preferredId?: string) => {
+      // El historial usa `GET .../versions`; si falla, la ficha del recurso se muestra igual.
+      try {
+        const page = await listVersions(resourceId);
+        const items = Array.isArray(page?.items) ? page.items : [];
+        setVersions(items);
+        setSelectedVersionId(
+          items.find((version) => version.id === preferredId)?.id ?? items[0]?.id ?? '',
+        );
+      } catch {
+        setVersions([]);
+        setSelectedVersionId('');
+      }
+    },
+    [resourceId],
+  );
 
   const loadResource = useCallback(async () => {
     setIsLoading(true);
@@ -750,15 +932,7 @@ export function LibraryResourceDetail() {
           setLakeName(lakes.find((lake) => lake.id === nextResource.lake_id)?.name),
         )
         .catch(() => setLakeName(undefined));
-      // El historial y la revisión usan las rutas de versiones (A2/A4); si todavía no
-      // responden, la ficha del recurso se muestra igual.
-      try {
-        const nextVersions = await listLibraryResourceVersions(resourceId);
-        setVersions(Array.isArray(nextVersions) ? nextVersions : []);
-        setSelectedVersionId(nextVersions[0]?.id ?? '');
-      } catch {
-        setVersions([]);
-      }
+      await loadVersions(nextResource.selected_version_id);
     } catch (loadError) {
       if (!(loadError instanceof ApiError && loadError.status === 404)) {
         setError(loadError);
@@ -766,7 +940,7 @@ export function LibraryResourceDetail() {
     } finally {
       setIsLoading(false);
     }
-  }, [resourceId]);
+  }, [resourceId, loadVersions]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -774,8 +948,40 @@ export function LibraryResourceDetail() {
   }, [loadResource, reloadKey]);
 
   const isForbidden = error instanceof ApiError && error.status === 403;
-  const versionForReview =
+  const selectedVersion =
     versions.find((version) => version.id === selectedVersionId) ?? null;
+  const isOwner = Boolean(user?.id) && resource?.owner_id === user?.id;
+  const canEditSelected =
+    isOwner &&
+    selectedVersion !== null &&
+    EDITABLE_VERSION_STATUSES.includes(selectedVersion.status);
+
+  async function handleVersionChanged(versionId: string, message: string) {
+    setVersionError(null);
+    setNotice(message);
+    await loadVersions(versionId);
+  }
+
+  async function handleCreateVersion() {
+    if (!selectedVersion) return;
+    setIsCreatingVersion(true);
+    setVersionError(null);
+    setNotice(null);
+    try {
+      const created = await createVersion(
+        resourceId,
+        normalizeFicha(versionToFicha(selectedVersion)),
+      );
+      await handleVersionChanged(
+        created.id,
+        `Se creó la versión ${created.number} como borrador.`,
+      );
+    } catch (err) {
+      setVersionError(describeVersionError(err));
+    } finally {
+      setIsCreatingVersion(false);
+    }
+  }
 
   return (
     <main className="content-container library-page">
@@ -821,24 +1027,57 @@ export function LibraryResourceDetail() {
           {resource.description && <p>{resource.description}</p>}
           <ResourceAttribution version={resource} />
           <ResourceFacts version={resource} lakeName={lakeName} />
+          {notice && (
+            <p className="library-notice" role="status">
+              {notice}
+            </p>
+          )}
+          {versionError && (
+            <p className="field-error" role="alert">
+              {versionError}
+            </p>
+          )}
           {versions.length > 0 && (
             <div className="library-version-selector">
               <label htmlFor="library-version-select">Seleccionar versión</label>
               <select
                 id="library-version-select"
                 value={selectedVersionId}
-                onChange={(event) => setSelectedVersionId(event.target.value)}
+                onChange={(event) => {
+                  setNotice(null);
+                  setSelectedVersionId(event.target.value);
+                }}
               >
                 {versions.map((version) => (
                   <option key={version.id} value={version.id}>
-                    {version.version}
+                    {`Versión ${version.number} · ${
+                      LIBRARY_STATUS_LABELS[version.status] ?? version.status
+                    }`}
                   </option>
                 ))}
               </select>
+              {isOwner && selectedVersion && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={isCreatingVersion}
+                  onClick={() => void handleCreateVersion()}
+                >
+                  Crear versión nueva
+                </button>
+              )}
             </div>
           )}
-          {versionForReview ? (
-            <ReviewWorkflowSection version={versionForReview} onUpdated={loadResource} />
+          {selectedVersion && canEditSelected && (
+            <VersionEditor
+              key={`${selectedVersion.id}:${selectedVersion.revision}`}
+              resourceId={resourceId}
+              version={selectedVersion}
+              onChanged={handleVersionChanged}
+            />
+          )}
+          {selectedVersion ? (
+            <ReviewWorkflowSection version={selectedVersion} onUpdated={loadResource} />
           ) : null}
         </article>
       )}
