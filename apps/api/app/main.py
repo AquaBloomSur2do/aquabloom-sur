@@ -57,9 +57,6 @@ from apps.api.app.domains.ingestion.controller_ingestion import (
 from apps.api.app.domains.internal.controller_internal import (
     router as internal_router,
 )
-from apps.api.app.domains.library.controller_library import (
-    router as library_router,
-)
 from apps.api.app.domains.library.files_controller_library import (
     router as library_files_router,
 )
@@ -69,11 +66,8 @@ from apps.api.app.domains.library.moderation_controller_library import (
 from apps.api.app.domains.library.resources_controller_library import (
     router as library_resources_router,
 )
-from apps.api.app.domains.library.review_requests_controller_library import (
-    router as library_review_requests_router,
-)
-from apps.api.app.domains.library.version_reviews_controller_library import (
-    router as library_version_reviews_router,
+from apps.api.app.domains.library.reviews_controller_library import (
+    router as library_reviews_router,
 )
 from apps.api.app.domains.library.versions_controller_library import (
     router as library_versions_router,
@@ -209,7 +203,7 @@ app.include_router(library_resources_router, responses=COMMON_RESPONSES)
 app.include_router(library_versions_router, responses=COMMON_RESPONSES)
 app.include_router(library_files_router, responses=COMMON_RESPONSES)
 app.include_router(library_moderation_router, responses=COMMON_RESPONSES)
-app.include_router(library_router, responses=COMMON_RESPONSES)
+app.include_router(library_reviews_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_drafts_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_review_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_training_router, responses=COMMON_RESPONSES)
@@ -218,8 +212,6 @@ app.include_router(pilot_reports_router, responses=COMMON_RESPONSES)
 app.include_router(pilot_reports_references_router, responses=COMMON_RESPONSES)
 app.include_router(executions_artifacts_router)
 app.include_router(internal_router)
-app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
-app.include_router(library_version_reviews_router, responses=COMMON_RESPONSES)
 
 app.add_middleware(
     CORSMiddleware,

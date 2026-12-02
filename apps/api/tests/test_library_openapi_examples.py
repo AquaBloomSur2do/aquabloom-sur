@@ -6,7 +6,10 @@ contrato, y se comprueba que el Gateway sirve sus rutas.
 El listado (`GET /library/resources`) y las versiones
 (`GET /library/resources/{resource_id}/versions/{version_id}`) ya no usan Supabase ni
 `X-Organization-ID`: sus pruebas viven en `test_library_resources_pg.py` (AQU-493) y
-`test_library_versions_pg.py` (AQU-494), contra PostgreSQL real.
+`test_library_versions_pg.py` (AQU-494), contra PostgreSQL real. Los modelos Pydantic
+del contrato viejo (`schemas_library.py`) se eliminaron con A4 (AQU-501): la API ya no
+devuelve esas formas, así que aquí solo se validan los ejemplos contra el YAML y que el
+Gateway sirva sus rutas.
 """
 
 from pathlib import Path
@@ -15,13 +18,6 @@ from typing import Any
 import pytest
 import yaml
 
-from apps.api.app.domains.library.schemas_library import (
-    LibraryResourceListItem,
-    LibraryResourceVersionDetails,
-    ResourceAuthor,
-    ResourceLicense,
-    ResourceSource,
-)
 from apps.api.app.main import app
 from apps.api.tests.test_openapi_contracts import validate_against_schema
 
@@ -72,25 +68,6 @@ def test_contract_paths_are_served_by_gateway(contract):
     served = set(app.openapi()["paths"])
     for path in contract["paths"]:
         assert f"{API_PREFIX}{path}" in served, f"{path} no existe en el Gateway"
-
-
-@pytest.mark.parametrize(
-    ("component", "model"),
-    [
-        ("LibraryResourceListItem", LibraryResourceListItem),
-        ("LibraryResourceVersionDetails", LibraryResourceVersionDetails),
-        ("ResourceAuthor", ResourceAuthor),
-        ("ResourceLicense", ResourceLicense),
-        ("ResourceSource", ResourceSource),
-    ],
-)
-def test_contract_schemas_match_pydantic_models(contract, component, model):
-    schema = contract["components"]["schemas"][component]
-    assert set(schema["properties"]) == set(model.model_fields)
-    required_by_model = {
-        name for name, field in model.model_fields.items() if field.is_required()
-    }
-    assert required_by_model <= set(schema["required"])
 
 
 @pytest.mark.parametrize(

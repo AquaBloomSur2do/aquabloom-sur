@@ -106,6 +106,44 @@ export const LIBRARY_STATUS_LABELS: Record<LibraryVersionStatus, string> = {
   published: 'Publicada',
 };
 
+export type LibraryReviewStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
+
+/** Decisión de un revisor (`ReviewDecision.decision`). */
+export type LibraryReviewDecisionValue = 'approved' | 'rejected';
+
+/** Revisión de una versión (`ReviewOutput`). */
+export interface LibraryReview {
+  id: string;
+  version_id: string;
+  /** Revisión de la versión que se envió a revisar. */
+  version_revision: number;
+  requested_by: string;
+  requested_at: string;
+  status: LibraryReviewStatus;
+  decided_by: string | null;
+  decided_at: string | null;
+  reason: string | null;
+}
+
+/** Revisiones de una versión (`ReviewListOutput`). */
+export interface LibraryReviewList {
+  items: LibraryReview[];
+}
+
+/** Cuerpo de la decisión (`ReviewDecision`). */
+export interface LibraryReviewDecisionInput {
+  expected_revision: number;
+  decision: LibraryReviewDecisionValue;
+  reason: string;
+}
+
+export const LIBRARY_REVIEW_STATUS_LABELS: Record<LibraryReviewStatus, string> = {
+  pending: 'Pendiente',
+  approved: 'Aprobada',
+  rejected: 'Rechazada',
+  withdrawn: 'Retirada',
+};
+
 /** Evento registrado en `library.audit` (`AuditEventOutput`). */
 export interface LibraryAuditEvent {
   id: string;

@@ -3,26 +3,33 @@ import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, apiClient, isMfaRequiredError } from '../services/apiClient';
 import {
   LIBRARY_PAGE_SIZE,
+  MAX_REVIEW_REASON_LENGTH,
   createResource,
   createVersion,
+  decideReview,
   deleteVersionFile,
   downloadVersionFile,
   fetchActiveLibraryLakes,
   getResource,
   listResources,
+  listReviews,
   listVersions,
-  reviewLibraryVersion,
+  publishVersion,
+  requestReview,
   updateVersion,
   uploadVersionFile,
+  withdrawVersion,
   type LibraryLakeOption,
-  type LibraryReviewDecision,
 } from '../services/library';
 import {
   LIBRARY_RESOURCE_TYPE_LABELS,
+  LIBRARY_REVIEW_STATUS_LABELS,
   LIBRARY_STATUS_LABELS,
   LIBRARY_VISIBILITY_LABELS,
   type LibraryResourceInput,
   type LibraryResourceType,
+  type LibraryReview,
+  type LibraryReviewDecisionValue,
   type LibraryVersion,
   type LibraryVersionInput,
   type LibraryVisibility,
@@ -466,79 +473,284 @@ function VersionFileSection({
   );
 }
 
-// --- Revisión de versiones (la decisión la migra A4) ----------------------------------
+// --- Revisión y publicación (A4) -------------------------------------------------------
 
+/** Rol de "Revisor" (ENDPOINTS_API.md): `admin` de la organización o rol global. */
+const REVIEWER_GLOBAL_ROLES = ['supervisor', 'administrador', 'admin'];
+const ORGANIZATION_ADMIN_ROLE = 'admin';
+
+/** Mensaje cuando la API exige MFA reciente (decidir y publicar en producción). */
+const REVIEW_MFA_MESSAGE =
+  'Esta acción requiere una sesión con verificación en dos pasos reciente, que la web todavía no soporta.';
+
+function describeReviewError(error: unknown): string {
+  if (isMfaRequiredError(error)) return REVIEW_MFA_MESSAGE;
+  if (error instanceof ApiError) {
+    if (error.status === 403) {
+      return error.message || 'No tienes permiso para esta acción de revisión.';
+    }
+    if (error.status === 404) {
+      return 'La versión o la revisión ya no está disponible para ti.';
+    }
+    if (error.status === 422) {
+      return 'Revisa los datos: el motivo debe tener entre 1 y 2000 caracteres.';
+    }
+    if (error.status === 429) {
+      return 'Hiciste demasiadas solicitudes seguidas. Espera un momento y vuelve a intentarlo.';
+    }
+  }
+  return getErrorMessage(error);
+}
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('es-CL');
+}
+
+/** Roles de organización del usuario (`GET /organizations/`), por id de organización. */
+function useMembershipRoles(): Map<string, string> {
+  const [roles, setRoles] = useState<Map<string, string>>(() => new Map());
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiClient
+      .get<OrganizationOption[]>('organizations/', { signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted || !Array.isArray(result)) return;
+        setRoles(
+          new Map(
+            result.map((organization) => [
+              organization.id,
+              String(organization.role ?? '').trim().toLowerCase(),
+            ]),
+          ),
+        );
+      })
+      .catch(() => {
+        // Sin membresías visibles solo se ofrecen las acciones del propietario.
+      });
+    return () => controller.abort();
+  }, []);
+
+  return roles;
+}
+
+/**
+ * Revisión y publicación de la versión seleccionada en el detalle:
+ * - el propietario pide revisión (`draft`/`rejected` con archivo) o la retira (`in_review`);
+ * - un revisor distinto del solicitante aprueba o rechaza con motivo;
+ * - un `admin` de la organización publica la versión aprobada y seleccionada.
+ * Todas las acciones envían la revisión que se está viendo; ante un 409 se recarga.
+ */
 function ReviewWorkflowSection({
+  resourceId,
   version,
-  onUpdated,
+  isOwner,
+  onChanged,
 }: {
+  resourceId: string;
   version: LibraryVersion;
-  onUpdated: () => Promise<void>;
+  isOwner: boolean;
+  onChanged: (versionId: string, notice: string) => Promise<void>;
 }) {
-  const [decision, setDecision] = useState<LibraryReviewDecision>('approved');
+  const { user } = useAuth();
+  const membershipRoles = useMembershipRoles();
+  const globalRole = String(user?.app_metadata?.role ?? '').trim().toLowerCase();
+  const organizationRole = membershipRoles.get(version.organization_id);
+  const isOrganizationAdmin = organizationRole === ORGANIZATION_ADMIN_ROLE;
+  const isReviewer =
+    organizationRole !== undefined &&
+    (isOrganizationAdmin || REVIEWER_GLOBAL_ROLES.includes(globalRole));
+  const canSeeReviews = isOwner || isReviewer;
+
+  const [reviews, setReviews] = useState<LibraryReview[]>([]);
+  const [decision, setDecision] = useState<LibraryReviewDecisionValue>('approved');
   const [reason, setReason] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const canDecideReview = version.status === 'in_review';
+  useEffect(() => {
+    if (!canSeeReviews) return;
+    const controller = new AbortController();
+    listReviews(resourceId, version.id, controller.signal)
+      .then((page) => {
+        if (!controller.signal.aborted) {
+          setReviews(Array.isArray(page?.items) ? page.items : []);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReviews([]);
+      });
+    return () => controller.abort();
+  }, [canSeeReviews, resourceId, version.id, version.revision, version.status]);
 
-  async function handleDecision(e: FormEvent<HTMLFormElement>) {
+  const pendingReview = reviews.find(
+    (review) =>
+      review.status === 'pending' && review.version_revision === version.revision,
+  );
+  const canRequest =
+    isOwner && (version.status === 'draft' || version.status === 'rejected');
+  const canWithdraw = isOwner && version.status === 'in_review';
+  const canDecide =
+    isReviewer &&
+    version.status === 'in_review' &&
+    pendingReview !== undefined &&
+    pendingReview.requested_by !== user?.id;
+  const canPublish =
+    isOrganizationAdmin &&
+    version.status === 'approved' &&
+    version.selected_version_id === version.id;
+
+  async function run(action: () => Promise<string>) {
+    setIsBusy(true);
+    setError(null);
+    try {
+      await onChanged(version.id, await action());
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        await onChanged(version.id, VERSION_CONFLICT_NOTICE);
+        return;
+      }
+      setError(describeReviewError(err));
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  function handleDecision(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!canDecideReview) return;
-    if (reason.trim() === '') {
-      setActionError('Debes ingresar un motivo para registrar la decisión.');
+    if (!pendingReview) return;
+    const trimmed = reason.trim();
+    if (trimmed === '' || trimmed.length > MAX_REVIEW_REASON_LENGTH) {
+      setError('El motivo de la decisión debe tener entre 1 y 2000 caracteres.');
       return;
     }
-    setIsSubmitting(true);
-    setActionError(null);
-    try {
-      await reviewLibraryVersion(version.id, { decision, reason });
+    void run(async () => {
+      await decideReview(pendingReview.id, {
+        expected_revision: version.revision,
+        decision,
+        reason: trimmed,
+      });
       setReason('');
-      await onUpdated();
-    } catch (err) {
-      setActionError(getErrorMessage(err));
-    } finally {
-      setIsSubmitting(false);
-    }
+      return decision === 'approved' ? 'Versión aprobada.' : 'Versión rechazada.';
+    });
   }
 
   return (
     <section aria-label="Flujo de revisión" className="library-review-workflow">
-      <h2>Revisión de versión</h2>
+      <h2>Revisión y publicación</h2>
       <p>
         Estado actual:{' '}
         <strong>{LIBRARY_STATUS_LABELS[version.status] ?? version.status}</strong>
       </p>
-      {actionError && (
+      {error && (
         <p className="field-error" role="alert">
-          {actionError}
+          {error}
         </p>
       )}
-      {canDecideReview && (
-        <form onSubmit={(e) => void handleDecision(e)}>
+
+      {canRequest && (
+        <div className="library-review-actions">
+          {!version.file && (
+            <p>Adjunta el archivo de la versión antes de pedir revisión.</p>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={isBusy || !version.file}
+            onClick={() =>
+              void run(async () => {
+                await requestReview(resourceId, version.id, version.revision);
+                return 'Versión enviada a revisión.';
+              })
+            }
+          >
+            Solicitar revisión
+          </button>
+        </div>
+      )}
+
+      {canWithdraw && (
+        <div className="library-review-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isBusy}
+            onClick={() =>
+              void run(async () => {
+                await withdrawVersion(resourceId, version.id, version.revision);
+                return 'Solicitud de revisión retirada. La versión volvió a borrador.';
+              })
+            }
+          >
+            Retirar solicitud de revisión
+          </button>
+        </div>
+      )}
+
+      {canDecide && (
+        <form aria-label="Decidir revisión" onSubmit={handleDecision}>
           <div>
             <label htmlFor="review-decision-select">Decisión de revisión</label>
             <select
               id="review-decision-select"
               value={decision}
-              onChange={(e) => setDecision(e.target.value as LibraryReviewDecision)}
+              onChange={(e) => setDecision(e.target.value as LibraryReviewDecisionValue)}
             >
               <option value="approved">Aprobar</option>
-              <option value="changes_requested">Solicitar cambios</option>
+              <option value="rejected">Rechazar</option>
             </select>
           </div>
           <div>
             <label htmlFor="review-decision-reason">Motivo de la decisión</label>
             <textarea
               id="review-decision-reason"
+              maxLength={MAX_REVIEW_REASON_LENGTH}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
+          <button type="submit" className="btn btn-primary" disabled={isBusy}>
             Registrar decisión
           </button>
         </form>
+      )}
+
+      {canPublish && (
+        <div className="library-review-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={isBusy}
+            onClick={() =>
+              void run(async () => {
+                await publishVersion(
+                  resourceId,
+                  version.id,
+                  version.revision,
+                  version.selected_version_id,
+                );
+                return `Versión ${version.number} publicada.`;
+              })
+            }
+          >
+            Publicar versión
+          </button>
+        </div>
+      )}
+
+      {canSeeReviews && reviews.length > 0 && (
+        <ul className="library-review-history" aria-label="Historial de revisiones">
+          {reviews.map((review) => (
+            <li key={review.id}>
+              <strong>{LIBRARY_REVIEW_STATUS_LABELS[review.status] ?? review.status}</strong>
+              {` · revisión ${review.version_revision} · solicitada el ${formatDateTime(
+                review.requested_at,
+              )}`}
+              {review.reason && <span>{` · Motivo: ${review.reason}`}</span>}
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );
@@ -1129,6 +1341,16 @@ export function LibraryResourceDetail() {
     await loadVersions(versionId);
   }
 
+  /** Tras revisar o publicar también cambia la ficha del recurso (estado y publicada). */
+  async function handleReviewChanged(versionId: string, message: string) {
+    try {
+      setResource(await getResource(resourceId));
+    } catch {
+      // Si el recurso dejó de ser visible, el historial de versiones lo refleja igual.
+    }
+    await handleVersionChanged(versionId, message);
+  }
+
   async function handleCreateVersion() {
     if (!selectedVersion) return;
     setIsCreatingVersion(true);
@@ -1253,7 +1475,13 @@ export function LibraryResourceDetail() {
             />
           )}
           {selectedVersion ? (
-            <ReviewWorkflowSection version={selectedVersion} onUpdated={loadResource} />
+            <ReviewWorkflowSection
+              key={`review:${selectedVersion.id}`}
+              resourceId={resourceId}
+              version={selectedVersion}
+              isOwner={isOwner}
+              onChanged={handleReviewChanged}
+            />
           ) : null}
         </article>
       )}

@@ -2171,224 +2171,6 @@
         "title": "LegendStop",
         "type": "object"
       },
-      "LibraryAuthorizationInfo": {
-        "additionalProperties": false,
-        "properties": {
-          "authenticated_subject": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Authenticated Subject"
-          },
-          "provider": {
-            "const": "core_supabase_jwt_rbac",
-            "default": "core_supabase_jwt_rbac",
-            "title": "Provider",
-            "type": "string"
-          },
-          "required_permission": {
-            "title": "Required Permission",
-            "type": "string"
-          }
-        },
-        "required": [
-          "required_permission"
-        ],
-        "title": "LibraryAuthorizationInfo",
-        "type": "object"
-      },
-      "LibraryPublicationResponse": {
-        "properties": {
-          "actor": {
-            "format": "uuid",
-            "title": "Actor",
-            "type": "string"
-          },
-          "event_date": {
-            "format": "date-time",
-            "title": "Event Date",
-            "type": "string"
-          },
-          "operation": {
-            "const": "publish",
-            "title": "Operation",
-            "type": "string"
-          },
-          "published_at": {
-            "format": "date-time",
-            "title": "Published At",
-            "type": "string"
-          },
-          "published_by": {
-            "format": "uuid",
-            "title": "Published By",
-            "type": "string"
-          },
-          "status": {
-            "const": "published",
-            "title": "Status",
-            "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
-          },
-          "version_id": {
-            "format": "uuid",
-            "title": "Version Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "version_id",
-          "actor",
-          "event_date",
-          "published_by",
-          "published_at",
-          "version",
-          "operation",
-          "status"
-        ],
-        "title": "LibraryPublicationResponse",
-        "type": "object"
-      },
-      "LibraryStartupStatus": {
-        "additionalProperties": false,
-        "properties": {
-          "authorization": {
-            "$ref": "#/components/schemas/LibraryAuthorizationInfo"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "environment": {
-            "title": "Environment",
-            "type": "string"
-          },
-          "module": {
-            "const": "library",
-            "default": "library",
-            "title": "Module",
-            "type": "string"
-          },
-          "routes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Routes",
-            "type": "array"
-          },
-          "status": {
-            "enum": [
-              "ready",
-              "disabled"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "enabled",
-          "environment",
-          "authorization",
-          "routes"
-        ],
-        "title": "LibraryStartupStatus",
-        "type": "object"
-      },
-      "LibraryVersionReviewCreate": {
-        "additionalProperties": false,
-        "properties": {
-          "decision": {
-            "enum": [
-              "approved",
-              "changes_requested"
-            ],
-            "title": "Decision",
-            "type": "string"
-          },
-          "reason": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "decision",
-          "reason"
-        ],
-        "title": "LibraryVersionReviewCreate",
-        "type": "object"
-      },
-      "LibraryVersionReviewResponse": {
-        "properties": {
-          "decision": {
-            "enum": [
-              "approved",
-              "changes_requested"
-            ],
-            "title": "Decision",
-            "type": "string"
-          },
-          "previous_status": {
-            "const": "submitted",
-            "title": "Previous Status",
-            "type": "string"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "resulting_status": {
-            "enum": [
-              "approved",
-              "draft"
-            ],
-            "title": "Resulting Status",
-            "type": "string"
-          },
-          "review_id": {
-            "format": "uuid",
-            "title": "Review Id",
-            "type": "string"
-          },
-          "reviewed_at": {
-            "format": "date-time",
-            "title": "Reviewed At",
-            "type": "string"
-          },
-          "reviewer_id": {
-            "format": "uuid",
-            "title": "Reviewer Id",
-            "type": "string"
-          },
-          "version_id": {
-            "format": "uuid",
-            "title": "Version Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "review_id",
-          "version_id",
-          "reviewer_id",
-          "decision",
-          "reason",
-          "previous_status",
-          "resulting_status",
-          "reviewed_at"
-        ],
-        "title": "LibraryVersionReviewResponse",
-        "type": "object"
-      },
       "LivenessResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3579,6 +3361,28 @@
         "title": "ProfileOption",
         "type": "object"
       },
+      "PublishInput": {
+        "additionalProperties": false,
+        "description": "Publicación de la versión seleccionada y aprobada.",
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "expected_selected_version_id": {
+            "format": "uuid",
+            "title": "Expected Selected Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "expected_selected_version_id"
+        ],
+        "title": "PublishInput",
+        "type": "object"
+      },
       "QualityEnum": {
         "enum": [
           "OPTIMA",
@@ -4041,97 +3845,22 @@
         "title": "ResourceReportOutput",
         "type": "object"
       },
-      "ResourceReviewRequestCreate": {
+      "ReviewDecision": {
         "additionalProperties": false,
-        "properties": {
-          "notes": {
-            "anyOf": [
-              {
-                "maxLength": 1000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notes"
-          },
-          "version_id": {
-            "format": "uuid",
-            "title": "Version Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "version_id"
-        ],
-        "title": "ResourceReviewRequestCreate",
-        "type": "object"
-      },
-      "ResourceReviewRequestResponse": {
-        "properties": {
-          "author_id": {
-            "format": "uuid",
-            "title": "Author Id",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "notes": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notes"
-          },
-          "status": {
-            "enum": [
-              "submitted",
-              "approved",
-              "changes_requested",
-              "withdrawn"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "version_id": {
-            "format": "uuid",
-            "title": "Version Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "version_id",
-          "author_id",
-          "status",
-          "created_at"
-        ],
-        "title": "ResourceReviewRequestResponse",
-        "type": "object"
-      },
-      "ReviewDecisionInput": {
-        "additionalProperties": false,
+        "description": "Decisión del revisor sobre una revisión `pending`.",
         "properties": {
           "decision": {
             "enum": [
               "approved",
-              "changes_requested"
+              "rejected"
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
           },
           "reason": {
             "maxLength": 2000,
@@ -4141,10 +3870,129 @@
           }
         },
         "required": [
+          "expected_revision",
           "decision",
           "reason"
         ],
-        "title": "ReviewDecisionInput",
+        "title": "ReviewDecision",
+        "type": "object"
+      },
+      "ReviewListOutput": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewOutput"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ReviewListOutput",
+        "type": "object"
+      },
+      "ReviewOutput": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "format": "uuid",
+            "title": "Requested By",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          },
+          "version_revision": {
+            "title": "Version Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version_id",
+          "version_revision",
+          "requested_by",
+          "requested_at",
+          "status",
+          "decided_by",
+          "decided_at",
+          "reason"
+        ],
+        "title": "ReviewOutput",
+        "type": "object"
+      },
+      "RevisionInput": {
+        "additionalProperties": false,
+        "description": "`{expected_revision}`: la revisión de la versión que el usuario está viendo.",
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "RevisionInput",
         "type": "object"
       },
       "SampleCreate": {
@@ -5394,7 +5242,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "75b2e70",
+      "commit": "831e2cb",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -10319,6 +10167,138 @@
         ]
       }
     },
+    "/api/v1/library/resources/{resource_id}/versions/{version_id}/publish": {
+      "post": {
+        "operationId": "publish_library_version_api_v1_library_resources__resource_id__versions__version_id__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "publicar_version_aprobada": {
+                  "summary": "Publicación de la versión seleccionada y aprobada",
+                  "value": {
+                    "expected_revision": 2,
+                    "expected_selected_version_id": "56b61000-9d1e-4c71-af3b-000000000026"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PublishInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "En producción, sesión sin segundo factor verificado en los últimos 5 minutos (`MFA_REQUIRED` o `MFA_NOT_RECENT`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo un administrador de la organización puede publicar."
+                }
+              }
+            },
+            "description": "Solo un administrador de la organización puede publicar."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente o sin visibilidad."
+                }
+              }
+            },
+            "description": "Versión ausente o sin visibilidad."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Selección, estado o revisión no coinciden."
+                }
+              }
+            },
+            "description": "Selección, estado o revisión no coinciden."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Publish Library Version",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
     "/api/v1/library/resources/{resource_id}/versions/{version_id}/reports": {
       "post": {
         "operationId": "create_library_version_report_api_v1_library_resources__resource_id__versions__version_id__reports_post",
@@ -10427,41 +10407,65 @@
         ]
       }
     },
-    "/api/v1/library/review-requests": {
-      "post": {
-        "description": "Registra una solicitud de revisión para una versión de biblioteca en borrador.",
-        "operationId": "create_resource_review_request_api_v1_library_review_requests_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResourceReviewRequestCreate"
-              }
+    "/api/v1/library/resources/{resource_id}/versions/{version_id}/reviews": {
+      "get": {
+        "operationId": "list_library_reviews_api_v1_library_resources__resource_id__versions__version_id__reviews_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResourceReviewRequestResponse"
+                  "$ref": "#/components/schemas/ReviewListOutput"
                 }
               }
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo el propietario o un revisor de la organización."
+                }
+              }
+            },
+            "description": "Solo el propietario o un revisor de la organización."
+          },
           "404": {
             "content": {
               "application/json": {
                 "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente o sin visibilidad."
                 }
               }
             },
-            "description": "Not Found"
+            "description": "Versión ausente o sin visibilidad."
           },
           "422": {
             "content": {
@@ -10492,23 +10496,261 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Create Resource Review Request",
+        "summary": "List Library Reviews",
+        "tags": [
+          "Library"
+        ]
+      },
+      "post": {
+        "operationId": "request_library_review_api_v1_library_resources__resource_id__versions__version_id__reviews_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo el propietario autor puede pedir revisión."
+                }
+              }
+            },
+            "description": "Solo el propietario autor puede pedir revisión."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente o sin visibilidad."
+                }
+              }
+            },
+            "description": "Versión ausente o sin visibilidad."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Estado, revisión obsoleta o versión sin archivo."
+                }
+              }
+            },
+            "description": "Estado, revisión obsoleta o versión sin archivo."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Request Library Review",
         "tags": [
           "Library"
         ]
       }
     },
-    "/api/v1/library/review-requests/{review_request_id}/decision": {
+    "/api/v1/library/resources/{resource_id}/versions/{version_id}/withdraw": {
       "post": {
-        "operationId": "decide_review_request_api_v1_library_review_requests__review_request_id__decision_post",
+        "operationId": "withdraw_library_review_api_v1_library_resources__resource_id__versions__version_id__withdraw_post",
         "parameters": [
           {
             "in": "path",
-            "name": "review_request_id",
+            "name": "resource_id",
             "required": true,
             "schema": {
               "format": "uuid",
-              "title": "Review Request Id",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Solo el propietario autor puede retirar la revisión."
+                }
+              }
+            },
+            "description": "Solo el propietario autor puede retirar la revisión."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Versión ausente o sin visibilidad."
+                }
+              }
+            },
+            "description": "Versión ausente o sin visibilidad."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "La versión no está en revisión o la revisión no coincide."
+                }
+              }
+            },
+            "description": "La versión no está en revisión o la revisión no coincide."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Withdraw Library Review",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/reviews/{review_id}/decision": {
+      "post": {
+        "operationId": "decide_library_review_api_v1_library_reviews__review_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "review_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Review Id",
               "type": "string"
             }
           }
@@ -10517,16 +10759,17 @@
           "content": {
             "application/json": {
               "examples": {
-                "aprobar_solicitud_revision": {
+                "aprobar_revision": {
                   "summary": "Decisión de aprobación por un revisor autorizado",
                   "value": {
                     "decision": "approved",
-                    "reason": "Metadatos, atribución y licencia validados."
+                    "expected_revision": 2,
+                    "reason": "La ficha y el archivo son consistentes."
                   }
                 }
               },
               "schema": {
-                "$ref": "#/components/schemas/ReviewDecisionInput"
+                "$ref": "#/components/schemas/ReviewDecision"
               }
             }
           },
@@ -10536,101 +10779,51 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Decide Review Request",
-        "tags": [
-          "Library"
-        ]
-      }
-    },
-    "/api/v1/library/status": {
-      "get": {
-        "operationId": "library_module_status_api_v1_library_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "modulo_biblioteca_habilitado": {
-                    "summary": "Estado de arranque y autorización del módulo de biblioteca",
-                    "value": {
-                      "authorization": {
-                        "authenticated_subject": "11111111-1111-4111-8111-111111111111",
-                        "provider": "core_supabase_jwt_rbac",
-                        "required_permission": "catalog:read"
-                      },
-                      "enabled": true,
-                      "environment": "staging",
-                      "module": "library",
-                      "routes": [
-                        "/api/v1/library/resources",
-                        "/api/v1/library/status"
-                      ],
-                      "status": "ready"
-                    }
-                  }
-                },
                 "schema": {
-                  "$ref": "#/components/schemas/LibraryStartupStatus"
+                  "$ref": "#/components/schemas/ReviewOutput"
                 }
               }
             },
             "description": "Successful Response"
           },
+          "401": {
+            "description": "En producción, sesión sin segundo factor verificado en los últimos 5 minutos (`MFA_REQUIRED` o `MFA_NOT_RECENT`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "forbidden",
+                  "message": "Sin permiso de revisor o autoaprobación."
+                }
+              }
+            },
+            "description": "Sin permiso de revisor o autoaprobación."
+          },
           "404": {
             "content": {
               "application/json": {
                 "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "not_found",
+                  "message": "Revisión o versión ausente o sin visibilidad."
                 }
               }
             },
-            "description": "Not Found"
+            "description": "Revisión o versión ausente o sin visibilidad."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
+                  "error": "version_conflict",
+                  "message": "Revisión no pendiente, versión fuera de revisión o revisión obsoleta."
+                }
+              }
+            },
+            "description": "Revisión no pendiente, versión fuera de revisión o revisión obsoleta."
           },
           "422": {
             "content": {
@@ -10643,6 +10836,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Límite de escrituras de biblioteca; incluye Retry-After."
           },
           "500": {
             "content": {
@@ -10661,256 +10857,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Verificar estado de arranque y autorización del módulo de biblioteca",
-        "tags": [
-          "Library"
-        ]
-      }
-    },
-    "/api/v1/library/versions/{version_id}/publish": {
-      "post": {
-        "operationId": "publish_library_version_api_v1_library_versions__version_id__publish_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "version_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Version Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Organization-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Organization-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LibraryPublicationResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Publish Library Version",
-        "tags": [
-          "Library"
-        ]
-      }
-    },
-    "/api/v1/library/versions/{version_id}/review-requests": {
-      "get": {
-        "description": "Lista las solicitudes de revisión de una versión de biblioteca ordenadas por fecha.",
-        "operationId": "list_version_review_requests_api_v1_library_versions__version_id__review_requests_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "version_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Version Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ResourceReviewRequestResponse"
-                  },
-                  "title": "Response List Version Review Requests Api V1 Library Versions  Version Id  Review Requests Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "List Version Review Requests",
-        "tags": [
-          "Library"
-        ]
-      }
-    },
-    "/api/v1/library/versions/{version_id}/reviews": {
-      "post": {
-        "description": "Registra la decisión de revisión sobre una versión de biblioteca en submitted.",
-        "operationId": "create_library_version_review_api_v1_library_versions__version_id__reviews_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "version_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Version Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LibraryVersionReviewCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LibraryVersionReviewResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Not Found",
-                  "message": "Recurso no encontrado"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "details": [],
-                  "error": "Validation Error",
-                  "message": "Parámetros inválidos"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Internal Error",
-                  "message": "Error inesperado"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create Library Version Review",
+        "summary": "Decide Library Review",
         "tags": [
           "Library"
         ]
