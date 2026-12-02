@@ -1,6 +1,186 @@
 {
   "components": {
     "schemas": {
+      "AcquisitionInput": {
+        "additionalProperties": false,
+        "description": "Solicitud de encolado de adquisición satelital para un lago.",
+        "properties": {
+          "end_date": {
+            "description": "Fecha final inclusiva de búsqueda satelital (YYYY-MM-DD).",
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "start_date": {
+            "description": "Fecha inicial inclusiva de búsqueda satelital (YYYY-MM-DD).",
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "AcquisitionInput",
+        "type": "object"
+      },
+      "AcquisitionJobOutput": {
+        "description": "Representación de un trabajo de adquisición satelital.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lake_id": {
+            "format": "uuid",
+            "title": "Lake Id",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "id",
+          "lake_id",
+          "start_date",
+          "end_date",
+          "status",
+          "created_at"
+        ],
+        "title": "AcquisitionJobOutput",
+        "type": "object"
+      },
+      "AcquisitionListOutput": {
+        "description": "Listado de trabajos recientes de adquisición satelital de un lago.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AcquisitionJobOutput"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "AcquisitionListOutput",
+        "type": "object"
+      },
+      "AcquisitionStatusOutput": {
+        "description": "Estado de disponibilidad y cuota del servicio de adquisición satelital.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "can_request": {
+            "title": "Can Request",
+            "type": "boolean"
+          },
+          "max_jobs_per_account_per_day": {
+            "title": "Max Jobs Per Account Per Day",
+            "type": "integer"
+          },
+          "max_period_days": {
+            "title": "Max Period Days",
+            "type": "integer"
+          },
+          "max_scenes_per_station": {
+            "title": "Max Scenes Per Station",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_key": {
+            "format": "uuid",
+            "title": "Request Key",
+            "type": "string"
+          },
+          "suggested_end_date": {
+            "format": "date",
+            "title": "Suggested End Date",
+            "type": "string"
+          },
+          "suggested_start_date": {
+            "format": "date",
+            "title": "Suggested Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "can_request",
+          "max_period_days",
+          "max_scenes_per_station",
+          "max_jobs_per_account_per_day",
+          "request_key",
+          "suggested_start_date",
+          "suggested_end_date"
+        ],
+        "title": "AcquisitionStatusOutput",
+        "type": "object"
+      },
       "BaselineInfo": {
         "properties": {
           "prediction_value": {
@@ -5523,7 +5703,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "bad8d10",
+      "commit": "e2c2bf2",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -8400,6 +8580,189 @@
         ]
       }
     },
+    "/api/v1/lakes/{lake_id}/satellite-jobs": {
+      "get": {
+        "operationId": "list_lake_satellite_jobs_api_v1_lakes__lake_id__satellite_jobs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lake_id",
+            "required": true,
+            "schema": {
+              "title": "Lake Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionListOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No autenticado."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "description": "Base de datos no disponible."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Lake Satellite Jobs",
+        "tags": [
+          "Satellite Acquisition"
+        ]
+      },
+      "post": {
+        "operationId": "create_lake_satellite_job_api_v1_lakes__lake_id__satellite_jobs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lake_id",
+            "required": true,
+            "schema": {
+              "title": "Lake Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Identificador UUID obligatorio para idempotencia.",
+            "in": "header",
+            "name": "X-Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Identificador UUID obligatorio para idempotencia.",
+              "format": "uuid",
+              "title": "X-Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcquisitionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionJobOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No autenticado."
+          },
+          "403": {
+            "description": "Rol sin permisos para solicitar adquisición satelital."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflicto de idempotencia o trabajo activo/solapado."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Cuota diaria de solicitudes agotada."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "description": "Worker satelital o base de datos no disponibles."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Lake Satellite Job",
+        "tags": [
+          "Satellite Acquisition"
+        ]
+      }
+    },
     "/api/v1/lakes/{lake_id}/scenes": {
       "get": {
         "operationId": "list_lake_scenes_api_v1_lakes__lake_id__scenes_get",
@@ -11250,6 +11613,72 @@
         ]
       }
     },
+    "/api/v1/satellite-acquisition/status": {
+      "get": {
+        "operationId": "get_satellite_acquisition_status_api_v1_satellite_acquisition_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcquisitionStatusOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No autenticado."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "description": "Base de datos no disponible."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Satellite Acquisition Status",
+        "tags": [
+          "Satellite Acquisition"
+        ]
+      }
+    },
     "/api/v1/scenes": {
       "get": {
         "operationId": "list_scenes_api_v1_scenes_get",
@@ -12204,6 +12633,10 @@
     {
       "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
       "name": "Reports"
+    },
+    {
+      "description": "Estado y encolado de trabajos de adquisición satelital.",
+      "name": "Satellite Acquisition"
     }
   ]
 }

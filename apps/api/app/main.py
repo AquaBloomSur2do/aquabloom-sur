@@ -17,6 +17,9 @@ from apps.api.app.core.database import (
 from apps.api.app.core.dependencies import require_admin
 from apps.api.app.core.handlers import register_exception_handlers
 from apps.api.app.core.system import router as system_router
+from apps.api.app.domains.acquisition.controller_acquisition import (
+    router as acquisition_router,
+)
 from apps.api.app.domains.catalog.controller_lakes import router as lakes_router
 from apps.api.app.domains.catalog.controller_scenes import router as scenes_router
 from apps.api.app.domains.catalog.controller_stations import router as stations_router
@@ -86,6 +89,10 @@ tags_metadata = [
     {
         "name": "Reports",
         "description": "Reportes privados sobre lagos y estaciones (S3-71 / S3-63).",
+    },
+    {
+        "name": "Satellite Acquisition",
+        "description": "Estado y encolado de trabajos de adquisición satelital.",
     },
 ]
 
@@ -197,6 +204,7 @@ app.include_router(lakes_router)
 app.include_router(scenes_router)
 app.include_router(estimates_router)
 app.include_router(observations_router)
+app.include_router(acquisition_router, responses=COMMON_RESPONSES)
 app.include_router(samples_router)
 app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
