@@ -6,7 +6,11 @@
 #   read -rs DEMO_PASSWORD && export DEMO_PASSWORD
 #   export EXPECTED_COMMIT=<sha corto de main>      # opcional
 #   export SAMPLE_ID=<sample_id de "Demo APK - Laguna Norte" (salida de scripts/seed_demo_sintetico.py)>
+#   export SKIP_WRITE=1                            # opcional: solo lecturas (no crea la observación)
 #   bash scripts/verify_demo_apk.sh
+#
+# OJO: sin SKIP_WRITE=1, el paso 7 hace un POST /api/v1/observations REAL: cada corrida
+# crea UNA observación sintética nueva en la base de destino (producción incluida).
 set -euo pipefail
 : "${API:?Define API}" "${DEMO_EMAIL:?Define DEMO_EMAIL}" "${DEMO_PASSWORD:?Define DEMO_PASSWORD}"
 API="${API%/}"
@@ -53,9 +57,13 @@ SCENE_ID=$(curl -fsS "$API/api/v1/lakes/$LAKE_ID/scenes?start_date=2015-06-23&en
 echo "scene_id: $SCENE_ID"
 # La muestra sale de la semilla (no hay GET /samples en PostgreSQL todavía): debe ser de LAKE_NAME.
 : "${SAMPLE_ID:?Define SAMPLE_ID con un sample_id de este lago (salida de la semilla)}"
-body=$(printf '{"scene_id":"%s","sample_id":"%s","bands":{"B04":0.081,"B05":0.112},"spectral_index":"NDCI","index_value":0.161,"unit":"adimensional","quality":"OPTIMA"}' "$SCENE_ID" "$SAMPLE_ID")
-curl -fsS -X POST "$API/api/v1/observations" "${AUTH[@]}" -H "X-Organization-ID: $ORG_ID" \
-  -H 'Content-Type: application/json' -d "$body" | json '("201", d["id"], d["spectral_index"], d["quality"])'
+if [ "${SKIP_WRITE:-0}" = "1" ]; then
+  echo "SKIP_WRITE=1: se omite el POST (solo lectura)."
+else
+  body=$(printf '{"scene_id":"%s","sample_id":"%s","bands":{"B04":0.081,"B05":0.112},"spectral_index":"NDCI","index_value":0.161,"unit":"adimensional","quality":"OPTIMA"}' "$SCENE_ID" "$SAMPLE_ID")
+  curl -fsS -X POST "$API/api/v1/observations" "${AUTH[@]}" -H "X-Organization-ID: $ORG_ID" \
+    -H 'Content-Type: application/json' -d "$body" | json '("201 (crea 1 observación sintética)", d["id"], d["spectral_index"], d["quality"])'
+fi
 curl -fsS "$API/api/v1/observations?scene_id=$SCENE_ID&sample_id=$SAMPLE_ID" "${AUTH[@]}" -H "X-Organization-ID: $ORG_ID" \
   | json '("observaciones:", len(d))'
 

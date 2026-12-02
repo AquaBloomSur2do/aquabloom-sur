@@ -328,7 +328,7 @@ $ curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/stations  -> 404 {"error":
 
 ### 6.5 Datos de demo (sintéticos)
 - `scripts/seed_demo_sintetico.py`: semilla idempotente (organización, usuario `investigador` sin MFA, 3 lagos con organización, estaciones, muestras, escenas y estimaciones). No contiene contraseñas: la genera y la imprime una vez, o la toma de `SEED_PASSWORD`. Se pega en la consola del pod `api` con `python - <<'PY' … PY`.
-- `scripts/verify_demo_apk.sh`: recorre el flujo de la APK con `curl` (login → lagos → `geom` → estaciones → estimaciones → observaciones). Pide la contraseña con `read -s`. Crea 1 observación sintética por ejecución.
+- `scripts/verify_demo_apk.sh`: recorre el flujo de la APK con `curl` (login → lagos → `geom` → estaciones → estimaciones → observaciones). Pide la contraseña con `read -s`. Cada corrida crea 1 observación sintética (`POST /api/v1/observations` real); con `SKIP_WRITE=1` solo hace lecturas, lo recomendado para verificar producción después de un deploy.
 
 ## 7. Re-verificación tras integrar `main` (`b3a17bd`: #362, #363 y #351)
 

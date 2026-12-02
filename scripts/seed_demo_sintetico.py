@@ -25,7 +25,8 @@ Crea (o reutiliza, sin duplicar):
 - 2 estaciones por lago, dentro del polígono (Point [lon, lat]);
 - 1 muestra (`public.samples`) por estación;
 - 1 escena (`satellite.scenes`) por lago;
-- 1 modelo y 1 estimación (`scientific.backprop_*`) por estación.
+- 1 modelo compartido (`scientific.backprop_models`) y 1 estimación
+  (`scientific.backprop_estimates`) por estación.
 
 Todos los datos son SINTÉTICOS (nombres "Demo APK …"). No toca filas ajenas: cada fila
 se identifica por un UUID determinista (uuid5) o por una clave única propia.
@@ -98,8 +99,7 @@ LAKES = [
 ]
 
 
-def main() -> int:
-    database.init_db_pool()
+def _seed() -> int:
     password_out: str | None = None
 
     with database.get_db_connection() as conn:  # UNA transacción: todo o nada
@@ -296,6 +296,15 @@ def main() -> int:
         for code, station_id, sample_id in stations:
             print(f"    {code}: station_id={station_id} sample_id={sample_id}")
     return 0
+
+
+def main() -> int:
+    database.init_db_pool()
+    try:
+        return _seed()
+    finally:
+        # Cierra el pool antes de salir: evita el traceback del finalizador del pool.
+        database.close_db_pool()
 
 
 if __name__ == "__main__":
