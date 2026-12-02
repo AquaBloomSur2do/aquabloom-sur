@@ -28,6 +28,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -64,6 +66,7 @@ jobs:
           # Valores PÚBLICOS (se incrustan en el bundle): van como Variables, no Secrets.
           build-args: |
             VITE_API_URL=${{ vars.VITE_API_URL }}
+            GIT_SHA=${{ steps.meta.outputs.short_sha }}
           tags: |
             ghcr.io/${{ steps.meta.outputs.owner }}/${{ env.IMAGE_NAME }}:latest
             ghcr.io/${{ steps.meta.outputs.owner }}/${{ env.IMAGE_NAME }}:sha-${{ steps.meta.outputs.short_sha }}
@@ -119,20 +122,28 @@ jobs:
         shell: bash
         env:
           WEB_PUBLIC_URL: ${{ vars.KUBERO_WEB_PUBLIC_URL }}
+          EXPECTED: ${{ needs.build.outputs.short_sha }}
         run: |
           set -uo pipefail
           if [ -z "${WEB_PUBLIC_URL}" ]; then
-            echo "::notice::KUBERO_WEB_PUBLIC_URL no definida: se omite la verificación de /healthz."
+            echo "::notice::KUBERO_WEB_PUBLIC_URL no definida: se omite la verificación posterior."
             exit 0
           fi
+          base="${WEB_PUBLIC_URL%/}"
           for attempt in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "${WEB_PUBLIC_URL%/}/healthz" || true)
-            if [ "${code}" = "200" ]; then
-              echo "Web en producción: /healthz -> 200."
+            # /version.txt lo escribe el build: confirma que corre la imagen NUEVA (no basta /healthz).
+            deployed=$(curl -fsS --max-time 10 "${base}/version.txt" 2>/dev/null | tr -d '[:space:]' || true)
+            if [ "${deployed}" = "${EXPECTED}" ]; then
+              code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "${base}/healthz" || true)
+              echo "Web en producción con commit ${deployed}; /healthz -> ${code}."
+              if [ "${code}" != "200" ]; then
+                echo "::error::/healthz respondió ${code}."
+                exit 1
+              fi
               exit 0
             fi
-            echo "Intento ${attempt}/30: /healthz -> ${code}."
+            echo "Intento ${attempt}/30: commit desplegado='${deployed:-sin respuesta}', esperado='${EXPECTED}'."
             sleep 10
           done
-          echo "::error::La web no respondió 200 en /healthz en 5 minutos. Revisa Registros y Eventos en Kubero."
+          echo "::error::La web no reportó el commit ${EXPECTED} en /version.txt en 5 minutos. Revisa Registros y Eventos en Kubero (y que el paquete de ghcr.io sea público)."
           exit 1

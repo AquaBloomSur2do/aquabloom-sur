@@ -9,10 +9,10 @@
 | Entorno | Local con Docker, contra **PostgreSQL 17.12** real (`postgres:17.12`, contenedor `aquabloom-pg-real-dev`, `127.0.0.1:5433`) |
 | Estado general | ✅ **Todas las verificaciones locales en PASS**, primero sobre `6f784a3` (secciones 1 a 5) y de nuevo sobre `main` = `b3a17bd` con #363 y #351 (sección 7). En `kubero.inf.uct.cl` la app `api` ya corre la imagen de esta rama (`6f784a3`); la configuración y la evidencia en vivo están en la sección 6. |
 
-> **Alcance honesto:**
-> - Todo lo de este documento se ejecutó localmente, simulando el hardening por defecto de Kubero: raíz de solo lectura, `/tmp` escribible, sin root, sin capabilities y `no-new-privileges`.
-> - No se publicó ninguna imagen en ghcr.io ni se llamó al API de Kubero. Los dominios `*.inf.uct.cl` que aparecen son **ejemplos** de configuración, no URLs desplegadas.
-> - Las imágenes se construyeron desde el árbol de trabajo de la rama: el código de `main` (`6f784a3`) más los cambios de Kubero, todavía sin commit. `GIT_SHA` = `git rev-parse --short HEAD` = `6f784a3`.
+> **Alcance honesto: qué se probó en local y qué ya está en vivo.**
+> - **Local** (secciones 1 a 5 sobre `6f784a3`, sección 7 sobre `b3a17bd` y sección 8 sobre `4e2dc4a`): imágenes construidas desde el árbol de la rama y ejecutadas simulando el hardening de Kubero (raíz de solo lectura, `/tmp` escribible, sin root, sin capabilities y `no-new-privileges`) contra PostgreSQL 17.12 desechable.
+> - **En vivo en `kubero.inf.uct.cl`** (sección 6): la app `api` del pipeline `aquabloom-sur` ya corre en `https://api-aquabloom-sur.inf.uct.cl` con una imagen anterior (`6f784a3`). La app `web` (`https://aquabloom-sur.inf.uct.cl`) está creada, pero **todavía no está arriba**: `/healthz` responde 503 hasta que el workflow publique `aquabloom-sur-web` en ghcr.io y el paquete sea público.
+> - Los workflows de este PR **aún no se han ejecutado**: corren solo en `main`, así que el primer autodeploy ocurre al fusionar.
 
 ## 1. Resumen de verificaciones
 
@@ -304,7 +304,7 @@ $ curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/stations  -> 404 {"error":
 
 | Tipo | Nombre | Valor |
 |---|---|---|
-| Secret | `KUBERO_TOKEN` | Token personal de Kubero (Perfil → Tokens de API) de alguien del equipo del pipeline. |
+| Secret | `KUBERO_TOKEN` | Token personal de Kubero (Perfil → Tokens de API) de un integrante del equipo `integra_II_IV_grupo8`. **Dueño actual: Jaime** (token propio del grupo, distinto del `aquabloom-github-actions` que usa 4to año). |
 | Variable | `KUBERO_PIPELINE` | `aquabloom-sur` |
 | Variable | `KUBERO_API_APP` | `api` |
 | Variable | `KUBERO_WEB_APP` | nombre de la app web en Kubero |
@@ -313,6 +313,8 @@ $ curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/stations  -> 404 {"error":
 | Variable | `KUBERO_WEB_PUBLIC_URL` | `https://<dominio-web>` (opcional: verifica `/healthz`) |
 
 - Borrar las variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` si existen: ya no se usan.
+- **Rotar `KUBERO_TOKEN`** (vence, el dueño lo revoca o deja el equipo): otro integrante del equipo crea un token en Kubero → *Settings → Secrets and variables → Actions → KUBERO_TOKEN → Update* → *Run workflow* de **Deploy API to Kubero** para confirmar `API: 200` → recién entonces borrar el token anterior en Kubero. Actualizar el dueño en esta tabla.
+- **Cambiar `VITE_API_URL` no redespliega la web**: las variables no entran en el filtro de `paths`. Después de cambiarla, ejecutar **Deploy Web to Kubero** con *Run workflow* (`workflow_dispatch`) en `main`.
 - **ghcr.io:** los jobs piden `packages: write`. Después del primer push, en cada paquete (`aquabloom-sur-api`, `aquabloom-sur-web`) → *Package settings* → *Manage Actions access* → agregar el repositorio con rol **Write**, y marcarlo **Public** (o configurar credenciales de pull en Kubero).
 
 ### 6.4 Checklist post-merge
@@ -321,7 +323,12 @@ $ curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/stations  -> 404 {"error":
 - [ ] `curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/version` → `commit` = commit de `main`.
 - [ ] `curl -s https://api-aquabloom-sur.inf.uct.cl/api/v1/lakes` → 200.
 - [ ] `python -m apps.api.app.core.database` en la consola del pod → `Precondiciones de esquema: ok`.
-- [ ] `curl -I https://<dominio-web>/` y `/login` → 200.
+- [ ] `curl -I https://<dominio-web>/` y `/login` → 200, y `curl -s https://<dominio-web>/version.txt` = commit de `main`.
+- [ ] `curl -si https://api-aquabloom-sur.inf.uct.cl/api/v1/lakes/ | grep -i location` → `https://…` (no `http://`).
+
+### 6.5 Datos de demo (sintéticos)
+- `scripts/seed_demo_sintetico.py`: semilla idempotente (organización, usuario `investigador` sin MFA, 3 lagos con organización, estaciones, muestras, escenas y estimaciones). No contiene contraseñas: la genera y la imprime una vez, o la toma de `SEED_PASSWORD`. Se pega en la consola del pod `api` con `python - <<'PY' … PY`.
+- `scripts/verify_demo_apk.sh`: recorre el flujo de la APK con `curl` (login → lagos → `geom` → estaciones → estimaciones → observaciones). Pide la contraseña con `read -s`. Crea 1 observación sintética por ejecución.
 
 ## 7. Re-verificación tras integrar `main` (`b3a17bd`: #362, #363 y #351)
 
@@ -358,3 +365,33 @@ $ REQUIRE_PG_INTEGRATION=1 pytest apps/api/tests/ -q   (PostgreSQL 17.12) -> 774
 $ pytest apps/satellite/tests/ -q -> 35 passed
 $ python scripts/export_candidate_openapi.py --check contracts/openapi/gateway-candidate.json -> OK (rutas=71)
 ```
+
+## 8. Correcciones de la revisión (head `4e2dc4a` + cambios)
+
+### 8.1 Redirecciones con `https://` detrás del ingress
+El ingress de Kubero termina el TLS y reenvía al pod por HTTP con `X-Forwarded-Proto: https`; uvicorn lo ignoraba (solo confía en `127.0.0.1`), así que las redirecciones bajaban a `http://`. El `CMD` de `apps/api/Dockerfile` agrega `--proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-*}"`.
+
+```
+# Producción hoy (imagen 6f784a3):
+$ curl -si https://api-aquabloom-sur.inf.uct.cl/api/v1/lakes/ | grep -iE "^HTTP|^location"
+HTTP/1.1 307 Temporary Redirect
+location: http://api-aquabloom-sur.inf.uct.cl/api/v1/lakes
+
+# Local, simulando el ingress desde otra IP de la red de Docker
+# (curl -H "Host: api-aquabloom-sur.inf.uct.cl" -H "X-Forwarded-Proto: https" -H "X-Forwarded-For: 203.0.113.9" http://api:8000/api/v1/lakes/):
+imagen anterior  -> 307 · location: http://api-aquabloom-sur.inf.uct.cl/api/v1/lakes
+imagen corregida -> 307 · location: https://api-aquabloom-sur.inf.uct.cl/api/v1/lakes
+/api/v1/lakes (sin barra) -> 200 en ambas · id -u = 10001
+```
+
+### 8.2 La web confirma la versión desplegada
+El build escribe `dist/version.txt` con `GIT_SHA`, y nginx lo sirve con `Cache-Control: no-store`. El workflow web espera a que `/version.txt` muestre el commit nuevo, igual que la API con `/api/v1/version`, y además exige `/healthz` = 200.
+
+```
+$ curl -si http://127.0.0.1:8097/version.txt   ->  200 · Cache-Control: no-store · 4e2dc4a
+Script "Verificar la web en producción" (extraído del YAML): EXPECTED=4e2dc4a -> exit 0 · EXPECTED=zzzzzzz -> ::error:: exit 1
+$ actionlint 1.7.12 (con shellcheck) sobre los 4 workflows -> 0 problemas
+```
+
+### 8.3 Scripts de demo versionados
+`scripts/seed_demo_sintetico.py` (ruff check y format OK) y `scripts/verify_demo_apk.sh` (`bash -n` OK), probados contra la imagen corregida: la semilla corre dos veces sin duplicar y el flujo termina en `OK: flujo completo de la APK verificado.` (`POST /observations` 201).

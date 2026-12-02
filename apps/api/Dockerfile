@@ -44,4 +44,8 @@ USER 10001:10001
 EXPOSE 8000
 
 # `exec` deja a uvicorn como PID 1 para recibir SIGTERM y apagar limpio.
-CMD ["sh", "-c", "exec uvicorn apps.api.app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# El ingress de Kubero termina el TLS y reenvía por HTTP con `X-Forwarded-Proto: https`:
+# `--proxy-headers` + `--forwarded-allow-ips` hacen que uvicorn lo respete, así las
+# redirecciones (p. ej. la barra final) salen con `https://`. Al pod solo se llega por el
+# ingress del clúster; `FORWARDED_ALLOW_IPS` permite restringirlo más adelante.
+CMD ["sh", "-c", "exec uvicorn apps.api.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-*}\""]

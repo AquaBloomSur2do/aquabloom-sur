@@ -28,6 +28,10 @@ ENV VITE_API_URL=${VITE_API_URL}
 COPY . .
 RUN test -n "$VITE_API_URL" || (echo "ERROR: falta el build-arg VITE_API_URL" >&2; exit 1)
 RUN pnpm run build
+# Commit del build, servido en /version.txt para que el workflow confirme el despliegue.
+# Se declara después del build para no invalidar su caché.
+ARG GIT_SHA=unknown
+RUN printf '%s\n' "$GIT_SHA" > dist/version.txt
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS production
 ENV NGINX_ENTRYPOINT_QUIET_LOGS=1
