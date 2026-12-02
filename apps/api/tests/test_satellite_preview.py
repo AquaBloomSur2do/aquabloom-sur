@@ -119,6 +119,9 @@ def test_search_orders_scenes_reuses_token_and_skips_foreign_ids() -> None:
         if str(request.url) == TOKEN_URL:
             assert b"client_secret=test-provider-secret" in request.content
             return httpx.Response(200, json=TOKEN)
+        # Como CDSE real: el catálogo responde GeoJSON y rechaza otro `Accept` con 406.
+        if request.headers.get("accept", "*/*") not in {"*/*", "application/geo+json"}:
+            return httpx.Response(406, json={"code": 406})
         body = json.loads(request.content)
         assert body["bbox"] == VILLARRICA.as_list()
         assert body["collections"] == ["sentinel-2-l2a"]

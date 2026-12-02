@@ -71,10 +71,12 @@ class CopernicusPreviewClient:
         json_body: Any = None,
         form: dict[str, str] | None = None,
         authenticated: bool = True,
-        accept: str = "application/json",
+        accept: str | None = None,
         limit: int = MAX_JSON_BYTES,
     ) -> tuple[bytes, str]:
-        headers = {"Accept": accept}
+        # Sin `accept` no se fuerza el encabezado (httpx envía `*/*`): el catálogo
+        # responde `application/geo+json` y rechaza `Accept: application/json` con 406.
+        headers = {"Accept": accept} if accept else {}
         if authenticated:
             headers["Authorization"] = "Bearer " + self._access_token()
         try:
