@@ -43,7 +43,12 @@ SERVER_METADATA_KEYS = frozenset(
 def serialized_metadata_size(metadata: dict[str, Any]) -> int:
     """Tamaño en bytes de `metadata` serializada como JSON compacto en UTF-8."""
     return len(
-        json.dumps(metadata, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        json.dumps(
+            metadata,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
     )
 
 
@@ -99,7 +104,11 @@ class SampleCreate(BaseModel):
                 + ", ".join(reserved)
                 + "."
             )
-        if serialized_metadata_size(self.metadata) > MAX_METADATA_BYTES:
+        try:
+            metadata_size = serialized_metadata_size(self.metadata)
+        except ValueError as exc:
+            raise ValueError("metadata no admite NaN ni Infinity.") from exc
+        if metadata_size > MAX_METADATA_BYTES:
             raise ValueError("metadata supera el máximo de 16 KiB.")
         return self
 

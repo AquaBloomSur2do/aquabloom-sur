@@ -419,6 +419,44 @@ def test_non_finite_concentration_returns_422(api_client, scope, token: str) -> 
     assert _assert_error(response, 422)["error"] == "Validation Error"
 
 
+@pytest.mark.parametrize(
+    ("metadata", "non_finite"),
+    [
+        ('{"profundidad_m": NaN}', "NaN"),
+        ('{"temperatura": Infinity}', "Infinity"),
+        ('{"x": -Infinity}', "Infinity"),
+        ('{"lecturas": [1.0, NaN]}', "NaN"),
+        ('{"sensor": {"valor": Infinity}}', "Infinity"),
+    ],
+)
+def test_non_finite_metadata_returns_422_without_persisting(
+    api_client, scope, metadata: str, non_finite: str
+) -> None:
+    raw = (
+        f'{{"station_id": "{scope["station"]["id"]}", '
+        f'"chlorophyll_a_ug_l": 12.5, "metadata": {metadata}}}'
+    )
+    response = _post(api_client, scope["member"]["headers"], raw)
+    body = _assert_error(response, 422)
+    assert body["error"] == "Validation Error"
+    assert non_finite in json.dumps(body, ensure_ascii=False)
+
+    sample_count = database.fetch_one(
+        "SELECT count(*) AS total FROM public.samples WHERE station_id = %s",
+        (scope["station"]["id"],),
+    )
+    assert sample_count["total"] == 0
+    audit_count = database.fetch_one(
+        """
+        SELECT count(*) AS total FROM public.audit_events
+        WHERE resource_type = 'sample'
+          AND metadata ->> 'station_id' = %s
+        """,
+        (str(scope["station"]["id"]),),
+    )
+    assert audit_count["total"] == 0
+
+
 def test_collected_at_more_than_five_minutes_ahead_returns_422(
     api_client, scope
 ) -> None:
