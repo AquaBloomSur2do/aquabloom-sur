@@ -40,6 +40,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "description": "Bytes del archivo (1 B a 100 MiB).",
             "title": "File",
             "type": "string"
           }
@@ -1606,6 +1607,7 @@
         "title": "JobStatus",
         "type": "object"
       },
+      "JsonValue": {},
       "LakeCreate": {
         "properties": {
           "description": {
@@ -3121,6 +3123,54 @@
         "title": "OrganizationMemberResponse",
         "type": "object"
       },
+      "OrganizationMembershipOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "user_id",
+          "role",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "OrganizationMembershipOut",
+        "type": "object"
+      },
       "OrganizationOut": {
         "properties": {
           "created_at": {
@@ -4267,6 +4317,60 @@
         "title": "ReviewDecisionInput",
         "type": "object"
       },
+      "SampleCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "chlorophyll_a_ug_l": {
+            "description": "Concentración de clorofila-a medida (µg/L), finita y ≥ 0",
+            "minimum": 0.0,
+            "title": "Chlorophyll A Ug L",
+            "type": "number"
+          },
+          "collected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fecha y hora de la toma, con zona horaria. Si se omite, se usa la hora del servidor. No puede estar más de 5 minutos en el futuro.",
+            "title": "Collected At"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "description": "Datos adicionales de la toma (por ejemplo profundidad o notas), hasta 16 KiB. No admite claves reservadas del servidor.",
+            "title": "Metadata",
+            "type": "object"
+          },
+          "photo_import_ids": {
+            "description": "IDs de fotos subidas con POST /api/v1/imports (image/jpeg o image/png), hasta 10 y sin repetir.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Photo Import Ids",
+            "type": "array"
+          },
+          "station_id": {
+            "description": "Estación donde se tomó la muestra",
+            "format": "uuid",
+            "title": "Station Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_id",
+          "chlorophyll_a_ug_l"
+        ],
+        "title": "SampleCreate",
+        "type": "object"
+      },
       "SampleListResponse": {
         "properties": {
           "items": {
@@ -4301,9 +4405,16 @@
       "SampleResponse": {
         "properties": {
           "chlorophyll_a_ug_l": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Concentración de clorofila-a",
-            "title": "Chlorophyll A Ug L",
-            "type": "number"
+            "title": "Chlorophyll A Ug L"
           },
           "id": {
             "description": "Identificador interno de la muestra",
@@ -4315,6 +4426,21 @@
             "description": "Indica si la muestra está en cuarentena",
             "title": "Is Quarantined",
             "type": "boolean"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "description": "Datos adicionales de la toma, sin las claves internas del servidor",
+            "title": "Metadata",
+            "type": "object"
+          },
+          "photo_import_ids": {
+            "description": "IDs de las fotos (importaciones) vinculadas a la muestra",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Photo Import Ids",
+            "type": "array"
           },
           "quarantine_reason": {
             "anyOf": [
@@ -5375,7 +5501,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "40392f7",
+      "commit": "ff12fdb",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -7270,6 +7396,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResponse"
+                }
+              }
+            },
+            "description": "Reutiliza la importación existente (mismos bytes)."
+          },
           "201": {
             "content": {
               "application/json": {
@@ -7280,15 +7416,70 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
+            "description": "Archivo vacío."
+          },
+          "401": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "409": {
+            "description": "La clave de idempotencia ya se usó con otro archivo."
+          },
+          "413": {
+            "description": "El archivo supera 100 MiB."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
           }
         },
         "security": [
@@ -7326,15 +7517,52 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "401": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "description": "No existe la importación del archivo original."
+          },
+          "409": {
+            "description": "Ya existe un insumo con esa clave de origen."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
           }
         },
         "security": [
@@ -10220,7 +10448,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationMembershipOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -10662,6 +10892,44 @@
               "title": "Page Size",
               "type": "integer"
             }
+          },
+          {
+            "description": "Filtrar por estación",
+            "in": "query",
+            "name": "station_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filtrar por estación",
+              "title": "Station Id"
+            }
+          },
+          {
+            "description": "Filtrar por lago",
+            "in": "query",
+            "name": "lake_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filtrar por lago",
+              "title": "Lake Id"
+            }
           }
         ],
         "responses": {
@@ -10675,18 +10943,208 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "401": {
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "CONFLICT",
+                  "details": {
+                    "code": "EST-01"
+                  },
+                  "message": "El registro ya existe",
+                  "request_id": "req-126jkl"
+                }
+              }
+            },
+            "description": "Conflicto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "List Samples",
+        "tags": [
+          "Samples"
+        ]
+      },
+      "post": {
+        "operationId": "create_sample_api_v1_samples_post",
+        "parameters": [
+          {
+            "description": "Opcional. Reintentar con la misma clave y el mismo cuerpo devuelve la muestra ya registrada (200).",
+            "in": "header",
+            "name": "X-Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opcional. Reintentar con la misma clave y el mismo cuerpo devuelve la muestra ya registrada (200).",
+              "title": "X-Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SampleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SampleResponse"
+                }
+              }
+            },
+            "description": "Repetición con la misma clave y el mismo cuerpo."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SampleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAUTHORIZED",
+                  "details": {},
+                  "message": "Token inválido o expirado",
+                  "request_id": "req-123abc"
+                }
+              }
+            },
+            "description": "No autenticado"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN",
+                  "details": {},
+                  "message": "No tienes permiso catalog:create",
+                  "request_id": "req-124def"
+                }
+              }
+            },
+            "description": "Permiso insuficiente"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "details": {
+                    "id": "123e4567-e89b-12d3-a456-426614174000"
+                  },
+                  "message": "El recurso solicitado no existe",
+                  "request_id": "req-125ghi"
+                }
+              }
+            },
+            "description": "Recurso no encontrado"
+          },
+          "409": {
+            "description": "La clave de idempotencia ya se usó con otro cuerpo."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "details": {
+                    "latitude": "Debe ser mayor o igual a -90"
+                  },
+                  "message": "Datos de entrada inválidos",
+                  "request_id": "req-127mno"
+                }
+              }
+            },
+            "description": "Error de validación"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Sample",
         "tags": [
           "Samples"
         ]

@@ -26,11 +26,7 @@ from apps.api.app.domains.ingestion.domain_ingestion import (
     sanitize_upload_filename,
     verify_idempotency_checksum_match,
 )
-from apps.api.app.domains.ingestion.model_ingestion import query_samples_from_db
-from apps.api.app.domains.ingestion.schemas_ingestion import (
-    PreparedInputCreate,
-    SampleListResponse,
-)
+from apps.api.app.domains.ingestion.schemas_ingestion import PreparedInputCreate
 
 IMPORTS_STORAGE_PREFIX = "imports"
 
@@ -148,19 +144,3 @@ def register_prepared_input(prepared_input: PreparedInputCreate) -> dict[str, An
         raise
     except psycopg.errors.ForeignKeyViolation:
         raise ImportNotFoundError(str(prepared_input.original_import_id)) from None
-
-
-def list_samples_service(
-    client, *, quarantine: bool | None, page: int, page_size: int
-) -> SampleListResponse:
-    offset = (page - 1) * page_size
-    limit = offset + page_size - 1
-    items, total = query_samples_from_db(
-        client, quarantine=quarantine, offset=offset, limit=limit
-    )
-    return SampleListResponse(
-        items=items,
-        total=total,
-        page=page,
-        page_size=page_size,
-    )

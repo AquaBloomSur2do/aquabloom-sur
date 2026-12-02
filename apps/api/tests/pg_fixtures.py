@@ -157,6 +157,15 @@ class PgCleanup:
                 """,
                 (station_audit_ids,),
             )
+        if self.sample_ids:
+            # Eventos de alta de muestras in situ (sin FK hacia samples).
+            database.execute(
+                """
+                DELETE FROM public.audit_events
+                WHERE resource_type = 'sample' AND resource_id = ANY(%s::uuid[])
+                """,
+                (self.sample_ids,),
+            )
         if self.lake_ids:
             # Eventos de alta, edición y desactivación de lagos (sin FK hacia lakes).
             database.execute(

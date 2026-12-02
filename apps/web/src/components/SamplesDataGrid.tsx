@@ -5,9 +5,11 @@ export interface SampleRecord {
   id: string;
   station_id: string;
   sample_datetime_utc: string;
-  chlorophyll_a_ug_l: number;
+  chlorophyll_a_ug_l: number | null;
   is_quarantined: boolean;
   quarantine_reason: string | null;
+  photo_import_ids: string[];
+  metadata: Record<string, unknown>;
 }
 
 export interface SampleListResponse {
@@ -158,7 +160,9 @@ export const SamplesDataGrid: React.FC = () => {
                   </td>
                   <td>{new Date(sample.sample_datetime_utc).toUTCString()}</td>
                   <td className="cell-title">
-                    {sample.chlorophyll_a_ug_l} µg/L
+                    {sample.chlorophyll_a_ug_l === null
+                      ? 'Sin valor'
+                      : `${sample.chlorophyll_a_ug_l} µg/L`}
                   </td>
                   <td>
                     {sample.is_quarantined ? (
