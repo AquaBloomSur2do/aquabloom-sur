@@ -2,7 +2,6 @@ import math
 import os
 import uuid
 from datetime import UTC, date, datetime
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,8 +12,12 @@ os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
 os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
+from apps.api.app.core.auth import get_current_principal
 from apps.api.app.core.auth import verify_supabase_jwt as api_verify_jwt
-from apps.api.app.domains.dataset import controller_dataset
+from apps.api.app.domains.dataset import training_service_dataset
+from apps.api.app.domains.dataset.training_schemas_dataset import (
+    TrainingManifestResponse,
+)
 from apps.api.app.main import app as api_app
 from apps.satellite.app.core.auth import (
     verify_supabase_jwt as satellite_verify_jwt,
@@ -292,21 +295,27 @@ def test_scene_endpoint_response_matches_openapi(monkeypatch):
 
 def test_dataset_training_manifest_response_matches_openapi(monkeypatch):
     """Verifica respuesta real de metadatos de dataset contra OpenAPI (S2-180)."""
-    fake_client = SimpleNamespace(schema=lambda _name: object())
-    monkeypatch.setattr(controller_dataset, "supabase", fake_client)
     monkeypatch.setattr(
-        controller_dataset,
-        "validate_training_file_access",
-        lambda *_args, **_kwargs: {
-            "id": MANIFEST_ID,
-            "variables": ["clorofila_a", "NDCI"],
-            "checksum": "a" * 64,
-        },
+        training_service_dataset,
+        "get_training_manifest_metadata",
+        lambda *_args, **_kwargs: TrainingManifestResponse(
+            version_id=VERSION_ID,
+            manifest_id=MANIFEST_ID,
+            variables=["clorofila_a", "NDCI"],
+            checksum="a" * 64,
+            download_url=f"/api/v1/datasets/versions/{VERSION_ID}/training-file/download",
+        ),
     )
-
-    response = api_client.get(
-        f"/api/v1/datasets/versions/{VERSION_ID}/training-file"
-    )
+    api_app.dependency_overrides[get_current_principal] = lambda: {
+        "user_id": "00000000-0000-0000-0000-000000000001",
+        "role": "administrador",
+    }
+    try:
+        response = api_client.get(
+            f"/api/v1/datasets/versions/{VERSION_ID}/training-file"
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_current_principal, None)
 
     assert response.status_code == 200
     assert_response_matches_openapi(

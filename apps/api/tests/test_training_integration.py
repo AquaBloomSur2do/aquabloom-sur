@@ -245,6 +245,13 @@ def fake_staging_db(monkeypatch):
         "CoreServiceClient",
         lambda: FakeCoreServiceClient(),
     )
+    from apps.api.app.domains.dataset import training_service_dataset
+    from apps.api.app.gateway import executions_bridge as _eb
+
+    _fake_lookup = lambda _client, vid, oid: _fake_get_version(database, vid, oid)
+    monkeypatch.setattr(_eb, "get_dataset_version_for_training", _fake_lookup)
+    monkeypatch.setattr(controller_internal, "get_dataset_version_for_training", _fake_lookup)
+    monkeypatch.setattr(training_service_dataset, "get_dataset_version_for_training", _fake_lookup)
     monkeypatch.setattr(
         "apps.api.app.gateway.executions_bridge.supabase", database
     )
@@ -262,6 +269,32 @@ def fake_staging_db(monkeypatch):
         fake_authenticated_user,
     )
     return database
+
+
+def _fake_get_version(db, version_id, organization_id):
+    version = next(
+        (row for row in db.versions if str(row["id"]) == str(version_id)),
+        None,
+    )
+    if version is None:
+        return None
+    dataset = next(
+        (
+            row
+            for row in db.datasets
+            if str(row["id"]) == str(version["dataset_id"])
+            and str(row["organization_id"]) == str(organization_id)
+        ),
+        None,
+    )
+    if dataset is None:
+        return None
+    return {
+        "id": version["id"],
+        "dataset_id": version["dataset_id"],
+        "state": version["state"],
+        "status": version["state"],
+    }
 
 
 @pytest.mark.parametrize(
@@ -795,7 +828,10 @@ def use_provenance_manifest(monkeypatch, fake_staging_db):
     from pydantic import SecretStr
 
     from apps.api.app.core.config import settings
-    from apps.api.app.domains.dataset import service_dataset
+    from apps.api.app.domains.dataset import (
+        drafts_service_dataset,
+        training_service_dataset,
+    )
     from apps.api.app.domains.internal import controller_internal
 
     monkeypatch.setattr(
@@ -805,9 +841,14 @@ def use_provenance_manifest(monkeypatch, fake_staging_db):
 
     def _use(manifest):
         monkeypatch.setattr(
-            service_dataset,
-            "build_version_manifest_service",
-            lambda _client, _dataset_id, _version_id: manifest,
+            drafts_service_dataset,
+            "build_version_manifest",
+            lambda _dataset_id, _version_id, **_kwargs: manifest,
+        )
+        monkeypatch.setattr(
+            training_service_dataset,
+            "get_dataset_version_for_training",
+            lambda _client, vid, oid: _fake_get_version(fake_staging_db, vid, oid),
         )
 
     return _use
@@ -824,7 +865,9 @@ def use_provenance_manifest(monkeypatch, fake_staging_db):
 )
 def test_classify_dataset_origin_uses_manifest_flags(flags, expected):
     from apps.api.app.domains.dataset.schemas_dataset import ManifestItem
-    from apps.api.app.domains.dataset.service_dataset import classify_dataset_origin
+    from apps.api.app.domains.dataset.training_service_dataset import (
+        classify_dataset_origin,
+    )
 
     sources = [
         ManifestItem(id=f"src-{index}", checksum="a" * 64, is_synthetic=flag)
@@ -850,7 +893,9 @@ def test_classify_dataset_origin_considers_pilot_fixture(
         PilotFixtureInput,
         PilotFixtureMetadata,
     )
-    from apps.api.app.domains.dataset.service_dataset import classify_dataset_origin
+    from apps.api.app.domains.dataset.training_service_dataset import (
+        classify_dataset_origin,
+    )
 
     sources = [
         ManifestItem(id=f"src-{index}", checksum="a" * 64, is_synthetic=flag)

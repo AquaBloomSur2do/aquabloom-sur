@@ -1,15 +1,16 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 
 from apps.api.app.core.database import supabase
 from apps.api.app.core.dependencies import require_internal_service
 from apps.api.app.domains.dataset.schemas_dataset import DatasetProvenance
-from apps.api.app.domains.dataset.service_dataset import (
-    download_and_verify_training_bytes,
+from apps.api.app.domains.dataset.training_service_dataset import (
     get_dataset_provenance_for_training,
     get_dataset_version_for_training,
-    validate_training_file_access,
+    iter_training_file_chunks,
+    resolve_training_manifest_for_internal,
 )
 from apps.api.app.domains.identity.model_identity import (
     get_active_organization_membership,
@@ -54,9 +55,7 @@ def get_training_dataset_version(
     organization_id: UUID,
     _token: None = Depends(require_internal_service),
 ):
-    version = get_dataset_version_for_training(
-        _require_database(), version_id, organization_id
-    )
+    version = get_dataset_version_for_training(None, version_id, organization_id)
     if version is None or str(version.get("state", "")).upper() != "PUBLISHED":
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -74,9 +73,7 @@ def get_training_dataset_provenance(
     organization_id: UUID,
     _token: None = Depends(require_internal_service),
 ):
-    provenance = get_dataset_provenance_for_training(
-        _require_database(), version_id, organization_id
-    )
+    provenance = get_dataset_provenance_for_training(None, version_id, organization_id)
     if provenance is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -92,17 +89,11 @@ def download_training_file(
     user_id: UUID,
     _token: None = Depends(require_internal_service),
 ):
-    client = _require_database()
-    manifest = validate_training_file_access(
-        version_id,
-        str(user_id),
-        client,
-        client.schema("dataset"),
-        organization_id=organization_id,
+    manifest = resolve_training_manifest_for_internal(
+        version_id, organization_id, user_id
     )
-    file_bytes = download_and_verify_training_bytes(client, manifest)
-    return Response(
-        content=file_bytes,
-        media_type="text/csv",
+    return StreamingResponse(
+        iter_training_file_chunks(manifest["storage_path"]),
+        media_type="text/csv; charset=utf-8",
         headers={"X-Training-Checksum": manifest["checksum"]},
     )

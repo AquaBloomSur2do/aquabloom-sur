@@ -12,7 +12,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
-from apps.api.app.domains.dataset.service_dataset import (
+from apps.api.app.domains.dataset.training_service_dataset import (
     get_dataset_version_for_training,
 )
 from apps.scientific.app.core.database import supabase

@@ -594,8 +594,8 @@ def test_manifest_database_unavailable_returns_503(
 
 def test_draft_routes_are_served_by_the_drafts_controller() -> None:
     from apps.api.app.domains.dataset import (
-        controller_dataset,
         drafts_controller_dataset,
+        training_controller_dataset,
     )
 
     drafts = {
@@ -613,7 +613,7 @@ def test_draft_routes_are_served_by_the_drafts_controller() -> None:
     }
     legacy = {
         (method, route.path)
-        for route in controller_dataset.router.routes
+        for route in training_controller_dataset.router.routes
         for method in route.methods
     }
     assert drafts.isdisjoint(legacy)
