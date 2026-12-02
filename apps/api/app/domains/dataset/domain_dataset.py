@@ -1,12 +1,18 @@
-import csv
 import hashlib
-import io
 import json
 
-from apps.api.app.domains.dataset.schemas_dataset import VersionState
+from apps.api.app.domains.dataset.review_schemas_dataset import VersionState
 
 TRAINING_VARIABLES = ["temperatura", "clorofila_a", "turbidez", "ph"]
 MAX_TRAINING_FILE_SIZE = 1024 * 1024
+
+# Encabezado del CSV de entrenamiento que genera la publicación (AQU-490) y que
+# consume el worker científico (`apps/scientific/.../regression.py`).
+TRAINING_CSV_HEADER: tuple[str, ...] = ("acquisition_date", "ndci", "chlorophyll_a")
+# Índice espectral que entra al CSV (columna `ndci`).
+TRAINING_SPECTRAL_INDEX = "NDCI"
+# Prefijo del `storage_path` de los CSV dentro de `STORAGE_ROOT`.
+TRAINING_STORAGE_PREFIX = "training"
 
 READ_ROLES = {
     "admin",
@@ -41,24 +47,17 @@ def is_state_transition_allowed(
     return target_state in allowed
 
 
-def is_version_immutable(raw_state: str | None) -> bool:
+def is_version_content_locked(raw_state: str | None) -> bool:
+    """Contenido (escenas y decisiones) fijo: lo aprobado es lo que se publica.
+
+    Una versión APPROVED tampoco admite cambios; para modificarla se devuelve a
+    IN_REVIEW o DRAFT y se vuelve a aprobar.
+    """
     state_upper = str(raw_state or "DRAFT").upper()
-    return state_upper in {"PUBLISHED", "ARCHIVED"}
+    return state_upper in {"APPROVED", "PUBLISHED", "ARCHIVED"}
 
 
 def generate_deterministic_checksum(data: dict) -> str:
     """Genera un SHA-256 determinístico basado en el contenido del diccionario."""
     serialized = json.dumps(data, sort_keys=True).encode("utf-8")
     return hashlib.sha256(serialized).hexdigest()
-
-
-def build_default_training_csv_bytes() -> tuple[bytes, str]:
-    """Construye el archivo CSV de entrenamiento piloto y su checksum SHA-256."""
-    csv_buffer = io.StringIO(newline="")
-    writer = csv.writer(csv_buffer, lineterminator="\r\n")
-    writer.writerow(TRAINING_VARIABLES)
-    writer.writerow(["15.5", "2.1", "0.5", "7.2"])
-
-    csv_bytes = csv_buffer.getvalue().encode("utf-8")
-    checksum = hashlib.sha256(csv_bytes).hexdigest()
-    return csv_bytes, checksum

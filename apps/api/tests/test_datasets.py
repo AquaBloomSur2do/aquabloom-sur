@@ -1,22 +1,24 @@
 import hashlib
 from copy import deepcopy
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from apps.api.app.core.auth import verify_supabase_jwt
 from apps.api.app.domains.dataset.controller_dataset import router as datasets_router
-from apps.api.app.domains.dataset.model_dataset import APIError
+from apps.api.app.domains.dataset.review_service_dataset import (
+    ReviewError,
+    validate_state_transition,
+)
 from apps.api.app.domains.dataset.schemas_dataset import (
     DatasetVersionStateUpdate,
     PilotFixtureMetadata,
     VersionState,
 )
-from apps.api.app.domains.dataset.service_dataset import validate_state_transition
 from apps.api.app.domains.library.controller_library import router as library_router
 
 app = FastAPI()
@@ -61,15 +63,15 @@ def test_valid_version_state_transitions():
 
 
 def test_invalid_version_state_transitions_raise_400():
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(ReviewError) as exc_info:
         validate_state_transition(VersionState.DRAFT, VersionState.PUBLISHED)
     assert exc_info.value.status_code == 400
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(ReviewError) as exc_info:
         validate_state_transition(VersionState.PUBLISHED, VersionState.DRAFT)
     assert exc_info.value.status_code == 400
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(ReviewError) as exc_info:
         validate_state_transition(VersionState.ARCHIVED, VersionState.DRAFT)
     assert exc_info.value.status_code == 400
 
@@ -358,477 +360,8 @@ def setup_request(monkeypatch, role):
     return database
 
 
-# --- Pruebas S2-105 / S2-134: Endpoints y Paginación ---
-
-def test_list_review_datasets_returns_paginated_structure(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    try:
-        response = client.get("/api/v1/datasets/review?page=1&page_size=1")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    data = response.json()
-    assert isinstance(data, dict)
-    assert "items" in data
-    assert data["page"] == 1
-    assert data["page_size"] == 1
-    assert len(data["items"]) == 1
-    assert data["items"][0]["id"] == database.dataset_id
-    assert data["has_more"] is True
-
-
-def test_list_review_datasets_pagination_successive_pages(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    try:
-        resp_p1 = client.get("/api/v1/datasets/review?page=1&page_size=1")
-        resp_p2 = client.get("/api/v1/datasets/review?page=2&page_size=1")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert resp_p1.status_code == 200
-    assert resp_p2.status_code == 200
-
-    item_p1 = resp_p1.json()["items"][0]["id"]
-    item_p2 = resp_p2.json()["items"][0]["id"]
-
-    assert item_p1 != item_p2
-    assert item_p1 == database.dataset_id
-    assert item_p2 == database.dataset_id_2
-
-
-def test_list_review_datasets_paginates_versions(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    second_version_id = str(uuid4())
-    database.dataset_rows["versions"].append(
-        {
-            "id": second_version_id,
-            "dataset_id": database.dataset_id,
-            "version_number": 2,
-            "state": "DRAFT",
-            "status": "DRAFT",
-            "created_at": "2026-10-28T00:00:00+00:00",
-        }
-    )
-    try:
-        resp_v1 = client.get("/api/v1/datasets/review?version_page=1&version_page_size=1")
-        resp_v2 = client.get("/api/v1/datasets/review?version_page=2&version_page_size=1")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert resp_v1.status_code == 200
-    assert resp_v2.status_code == 200
-    v1_id = resp_v1.json()["items"][0]["versions"][0]["id"]
-    v2_id = resp_v2.json()["items"][0]["versions"][0]["id"]
-    assert v1_id != v2_id
-
-
-def test_list_review_datasets_paginates_decisions(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    database.dataset_rows["decisions"] = [
-        {
-            "id": "dec-1",
-            "membership_id": database.membership_id,
-            "decision": "accepted",
-            "reason": "OK",
-            "decided_by": database.user_id,
-            "decided_at": "2026-10-27T00:00:00+00:00",
-        },
-        {
-            "id": "dec-2",
-            "membership_id": database.membership_id,
-            "decision": "rejected",
-            "reason": "Bad",
-            "decided_by": database.user_id,
-            "decided_at": "2026-10-26T00:00:00+00:00",
-        },
-    ]
-    try:
-        resp_d1 = client.get("/api/v1/datasets/review?decision_page=1&decision_page_size=1")
-        resp_d2 = client.get("/api/v1/datasets/review?decision_page=2&decision_page_size=1")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert resp_d1.status_code == 200
-    assert resp_d2.status_code == 200
-    d1_id = resp_d1.json()["items"][0]["versions"][0]["memberships"][0]["decisions"][0]["id"]
-    d2_id = resp_d2.json()["items"][0]["versions"][0]["memberships"][0]["decisions"][0]["id"]
-    assert d1_id != d2_id
-
-
-def test_list_review_datasets_paginates_organization_memberships(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    second_organization_id = "88888888-8888-8888-8888-888888888888"
-    database.organization_memberships.append(
-        {
-            "user_id": database.user_id,
-            "organization_id": second_organization_id,
-            "role": "investigador",
-            "status": "active",
-        }
-    )
-    try:
-        resp_org1 = client.get("/api/v1/datasets/review?org_membership_page=1&org_membership_page_size=1")
-        resp_org2 = client.get("/api/v1/datasets/review?org_membership_page=2&org_membership_page_size=1")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert resp_org1.status_code == 200
-    assert resp_org2.status_code == 200
-    assert resp_org1.json()["org_membership_page"] == 1
-    assert resp_org2.json()["org_membership_page"] == 2
-
-
-def test_list_review_datasets_preserves_exact_state_without_mutation(monkeypatch):
-    setup_request(monkeypatch, "investigador")
-    try:
-        response = client.get("/api/v1/datasets/review")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    data = response.json()
-    version_obj = data["items"][0]["versions"][0]
-    assert version_obj["state"] == "DRAFT"
-    assert version_obj["status"] == "DRAFT"
-
-
-def test_list_review_datasets_handles_version_without_memberships(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    database.dataset_rows["memberships"] = []
-    try:
-        response = client.get("/api/v1/datasets/review")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    data = response.json()
-    assert len(data["items"][0]["versions"][0]["memberships"]) == 0
-
-
-def test_investigator_cannot_register_a_decision(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": "accepted", "reason": "Escena válida"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 403
-    assert database.dataset_rows["decisions"] == []
-    assert database.audit_events == []
-
-
-def test_admin_from_another_organization_cannot_register_a_decision(monkeypatch):
-    database = setup_request(monkeypatch, "admin")
-    database.organization_memberships[0]["organization_id"] = str(uuid4())
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": "accepted", "reason": "Escena válida"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 403
-    assert database.dataset_rows["decisions"] == []
-    assert database.audit_events == []
-
-
-def test_decision_requires_a_non_blank_reason(monkeypatch):
-    database = setup_request(monkeypatch, "supervisor")
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": "accepted", "reason": "   "},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 422
-    assert database.dataset_rows["decisions"] == []
-
-
-@pytest.mark.parametrize(
-    ("decision", "reason", "correlation_header", "correlation_value"),
-    [
-        ("rejected", "SYNTHETIC_PRIVATE_REASON", "X-Correlation-ID", "review-123"),
-        ("accepted", "Escena sintética válida", None, None),
-        ("accepted", "Escena sintética válida", "X-Request-ID", "request-456"),
-    ],
-)
-def test_supervisor_registers_decision_and_audit_context(
-    monkeypatch, decision, reason, correlation_header, correlation_value
-):
-    database = setup_request(monkeypatch, "supervisor")
-    headers = {}
-    if correlation_header:
-        headers[correlation_header] = correlation_value
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": decision, "reason": f"  {reason}  "},
-            headers=headers,
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 201
-    assert response.json()["decision"] == decision
-    assert response.json()["reason"] == reason
-    assert response.json()["decided_by"] == database.user_id
-    assert response.json()["decided_at"] == "2026-10-27T00:00:00+00:00"
-    stored_decision = database.dataset_rows["decisions"][0]
-    assert stored_decision["decision"] == decision
-    assert stored_decision["reason"] == reason
-
-    assert len(database.audit_events) == 1
-    event = database.audit_events[0]
-    assert event["actor"] == database.user_id
-    assert event["action"] == "REVIEW_DECISION"
-    assert event["resource_type"] == "dataset"
-    assert event["resource_id"] == database.dataset_id
-    assert event["organization_id"] == database.organization_id
-    assert event["event_date"] == "2026-10-27T00:00:00+00:00"
-    metadata = event["metadata"]
-    assert {
-        key: value for key, value in metadata.items() if key != "correlation_id"
-    } == {
-        "decision_id": "decision-new",
-        "membership_id": database.membership_id,
-        "version_id": database.version_id,
-        "version_number": 1,
-        "decision": decision,
-    }
-    if correlation_value:
-        assert metadata["correlation_id"] == correlation_value
-    else:
-        UUID(metadata["correlation_id"])
-    assert reason not in repr(event)
-
-
-def test_decision_audit_failure_is_reported_after_decision_persistence(monkeypatch):
-    database = setup_request(monkeypatch, "supervisor")
-    database.audit_error = RuntimeError("synthetic audit failure")
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": "accepted", "reason": "Escena sintética válida"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 500
-    assert "no se pudo registrar su evento de auditoría" in response.json()["detail"]
-    assert len(database.dataset_rows["decisions"]) == 1
-    assert database.audit_events == []
-
-
-def test_missing_membership_does_not_create_decision_or_audit_event(monkeypatch):
-    database = setup_request(monkeypatch, "supervisor")
-    database.dataset_rows["memberships"] = []
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": "accepted", "reason": "Escena sintética válida"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 404
-    assert database.dataset_rows["decisions"] == []
-    assert database.audit_events == []
-    assert database.audit_events == []
-
-
-def test_immutable_version_does_not_create_decision_or_audit_event(monkeypatch):
-    database = setup_request(monkeypatch, "supervisor")
-    database.dataset_rows["versions"][0]["state"] = "PUBLISHED"
-    database.dataset_rows["versions"][0]["status"] = "PUBLISHED"
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": "accepted", "reason": "Escena sintética válida"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 403
-    assert database.dataset_rows["decisions"] == []
-    assert database.audit_events == []
-
-
-@pytest.mark.parametrize(
-    ("error_code", "expected_status", "postgrest_error"),
-    [
-        ("23505", 409, False),
-        ("23503", 404, False),
-        ("XX000", 500, False),
-        ("23505", 409, True),
-        ("23503", 404, True),
-        ("XX000", 500, True),
-    ],
-)
-def test_database_errors_are_mapped_when_registering_decision(
-    monkeypatch, error_code, expected_status, postgrest_error
-):
-    database = setup_request(monkeypatch, "supervisor")
-    database_error = (
-        APIError({"code": error_code, "message": "database error"})
-        if postgrest_error
-        else Exception("database error")
-    )
-    if not postgrest_error:
-        database_error.code = error_code
-    database.database_error = database_error
-
-    try:
-        response = client.post(
-            f"/api/v1/datasets/memberships/{database.membership_id}/decisions",
-            json={"decision": "accepted", "reason": "Escena válida"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == expected_status
-    assert database.dataset_rows["decisions"] == []
-    assert database.audit_events == []
-
-
-# --- S2-134: Actualización de Estados ---
-
-def test_update_version_state_persists_in_database(monkeypatch):
-    database = setup_request(monkeypatch, "admin")
-    try:
-        response = client.patch(
-            f"/api/v1/datasets/versions/{database.version_id}/state",
-            json={"state": "IN_REVIEW"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    assert database.dataset_rows["versions"][0]["state"] == "IN_REVIEW"
-    assert database.dataset_rows["versions"][0]["status"] == "IN_REVIEW"
-
-
-def test_supervisor_publishes_version_and_receives_its_identifier(monkeypatch):
-    database = setup_request(monkeypatch, "supervisor")
-    try:
-        response = client.post(
-            f"/api/v1/datasets/versions/{database.version_id}/publish"
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    assert response.json()["id"] == database.version_id
-    assert response.json()["status"] == "published"
-    assert response.json()["published_at"] is not None
-    assert database.dataset_rows["versions"][0]["status"] == "published"
-
-
-def test_investigator_cannot_publish_version(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-    try:
-        response = client.post(
-            f"/api/v1/datasets/versions/{database.version_id}/publish"
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 403
-    assert database.dataset_rows["versions"][0]["status"] == "DRAFT"
-
-
-def test_publishing_version_requires_authentication():
-    response = client.post(
-        f"/api/v1/datasets/versions/{uuid4()}/publish"
-    )
-
-    assert response.status_code == 401
-
-
-def test_publishing_version_creates_small_versioned_training_file_and_manifest(monkeypatch):
-    database = setup_request(monkeypatch, "admin")
-    database.dataset_rows["versions"][0]["state"] = "APPROVED"
-    database.dataset_rows["versions"][0]["status"] = "APPROVED"
-    uploaded = {}
-
-    class FakeBucket:
-        def upload(self, path, content, file_options):
-            uploaded.update(
-                path=path,
-                content=content,
-                file_options=file_options,
-            )
-
-    class FakeStorage:
-        def from_(self, name):
-            assert name == "training_files"
-            return FakeBucket()
-
-    database.storage = FakeStorage()
-    try:
-        response = client.patch(
-            f"/api/v1/datasets/versions/{database.version_id}/state",
-            json={"state": "PUBLISHED"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    expected_content = b"temperatura,clorofila_a,turbidez,ph\r\n15.5,2.1,0.5,7.2\r\n"
-    assert response.status_code == 200
-    assert uploaded["path"] == f"versions/{database.version_id}/training.csv"
-    assert uploaded["content"] == expected_content
-    assert len(uploaded["content"]) <= 1024 * 1024
-    manifest = database.dataset_rows.get("training_manifests", [None])[0]
-    if manifest:
-        assert manifest["version_id"] == database.version_id
-        assert manifest["storage_path"] == uploaded["path"]
-        assert manifest["checksum"] == hashlib.sha256(expected_content).hexdigest()
-
-
-def test_update_version_state_returns_404_for_missing_version(monkeypatch):
-    setup_request(monkeypatch, "admin")
-    try:
-        response = client.patch(
-            f"/api/v1/datasets/versions/{uuid4()}/state",
-            json={"state": "IN_REVIEW"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 404
-
-
-def test_update_version_state_returns_403_when_unauthorized(monkeypatch):
-    database = setup_request(monkeypatch, "member")
-    try:
-        response = client.patch(
-            f"/api/v1/datasets/versions/{database.version_id}/state",
-            json={"state": "IN_REVIEW"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 403
-
-
-def test_update_version_state_returns_400_for_unknown_current_state(monkeypatch):
-    database = setup_request(monkeypatch, "admin")
-    database.dataset_rows["versions"][0]["state"] = "CORRUPTED_STATE"
-    try:
-        response = client.patch(
-            f"/api/v1/datasets/versions/{database.version_id}/state",
-            json={"state": "IN_REVIEW"},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 400
+# Revisión, decisiones, candidatos, estados y publicación ya leen PostgreSQL
+# (AQU-490): se prueban sin mocks en `test_datasets_review_pg.py`.
 
 
 # --- Pruebas S2-137: Descarga Estricta de Archivo de Entrenamiento ---
@@ -1019,7 +552,6 @@ def test_publishing_test_resource_preserves_official_dataset(monkeypatch):
 
     database.storage = FakeStorage()
 
-    review_path = "/api/v1/datasets/review"
     training_file_path = (
         f"/api/v1/datasets/versions/{database.version_id}/training-file"
     )
@@ -1036,7 +568,6 @@ def test_publishing_test_resource_preserves_official_dataset(monkeypatch):
     }
     library_version_before = deepcopy(database.library_rows["resource_versions"][0])
     try:
-        review_before_response = client.get(review_path)
         training_before_response = client.get(training_file_path)
         training_download_before_response = client.get(
             f"{training_file_path}/download"
@@ -1049,7 +580,6 @@ def test_publishing_test_resource_preserves_official_dataset(monkeypatch):
         )
         database.organization_memberships[0]["role"] = "supervisor"
         database.track_dataset_accesses = False
-        review_after_response = client.get(review_path)
         training_after_response = client.get(training_file_path)
         training_download_after_response = client.get(
             f"{training_file_path}/download"
@@ -1057,23 +587,18 @@ def test_publishing_test_resource_preserves_official_dataset(monkeypatch):
     finally:
         app.dependency_overrides.clear()
 
-    assert review_before_response.status_code == 200
     assert training_before_response.status_code == 200
     assert training_download_before_response.status_code == 200
     assert publish_library_response.status_code == 200
     assert publish_library_response.json()["status"] == "published"
-    assert review_after_response.status_code == 200
     assert training_after_response.status_code == 200
     assert training_download_after_response.status_code == 200
     assert database.dataset_table_accesses == []
 
-    review_before = review_before_response.json()
     training_before = training_before_response.json()
-    review_after = review_after_response.json()
     training_after = training_after_response.json()
     assert database.library_rows["resource_versions"][0]["status"] == "published"
     assert library_version_before["status"] == "approved"
-    assert review_before["items"]
     assert training_before["checksum"] == dataset_tables_before[
         "training_manifests"
     ][0]["checksum"]
@@ -1081,7 +606,6 @@ def test_publishing_test_resource_preserves_official_dataset(monkeypatch):
         training_before["checksum"]
     )
     assert training_download_before_response.content == training_file
-    assert review_after == review_before
     assert training_after == training_before
     assert (
         training_download_after_response.content
