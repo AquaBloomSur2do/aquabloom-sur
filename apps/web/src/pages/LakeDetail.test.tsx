@@ -12,6 +12,10 @@ vi.mock('../services/apiClient', async (importOriginal) => {
   return { ...original, apiClient: { get: mockGet } };
 });
 
+vi.mock('../contexts/useAuth', () => ({
+  useAuth: () => ({ user: { app_metadata: { role: 'investigador' } } }),
+}));
+
 vi.mock('../components/Map/BaseMap', () => ({
   default: () => <div data-testid="base-map" />,
 }));

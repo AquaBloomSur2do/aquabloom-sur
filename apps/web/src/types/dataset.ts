@@ -87,3 +87,45 @@ export interface DatasetManifest {
   manifest_checksum: string;
   global_checksum?: string;
 }
+
+// --- Contrato real de la API en PostgreSQL (AQU-490 / AQU-491) ---
+
+/** Estados del ciclo de vida de una versión (en MAYÚSCULAS en `state`). */
+export type DatasetVersionState =
+  | 'DRAFT'
+  | 'IN_REVIEW'
+  | 'APPROVED'
+  | 'PUBLISHED'
+  | 'ARCHIVED';
+
+/** GET /datasets/review: datasets paginados por nivel. */
+export interface DatasetReviewResponse {
+  items: ReviewDataset[];
+  page: number;
+  page_size: number;
+  has_more: boolean;
+  has_more_versions: boolean;
+  has_more_memberships: boolean;
+  has_more_decisions: boolean;
+  has_more_org_memberships: boolean;
+}
+
+/** POST /datasets/versions/{id}/candidates. */
+export interface IncorporateCandidatesResult {
+  message: string;
+  count: number;
+  inserted: Array<Omit<DatasetSceneMembership, 'decisions'>>;
+}
+
+/** GET /datasets/versions/{id}/training-file. */
+export interface TrainingFileManifest {
+  version_id: string;
+  manifest_id: string;
+  manifest_version?: string;
+  variables: string[];
+  sources: string[];
+  checksum: string;
+  download_url: string;
+  is_experimental?: boolean;
+  is_synthetic?: boolean;
+}

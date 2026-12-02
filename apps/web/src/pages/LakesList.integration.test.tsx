@@ -106,9 +106,9 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   const url = new URL(String(input));
   const headers = new Headers(init?.headers);
 
-  // Vista previa de cobertura del Dashboard (lakes?page=1&limit=5): no es LakesList.
-  if (url.pathname === '/api/v1/lakes' && url.searchParams.get('limit') === '5') {
-    return jsonResponse(paginated([]));
+  // Cobertura del Dashboard (lagos por último registro): no es LakesList.
+  if (url.pathname === '/api/v1/dashboard/lake-activity') {
+    return jsonResponse([]);
   }
 
   if (url.pathname === '/api/v1/lakes') {

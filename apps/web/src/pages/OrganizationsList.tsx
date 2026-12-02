@@ -234,7 +234,7 @@ export function OrganizationsList() {
                       <td>
                         <Link
                           className="btn btn-secondary btn-sm"
-                          to="/members"
+                          to={`/organizations/${organization.id}/members`}
                         >
                           Administrar miembros
                         </Link>

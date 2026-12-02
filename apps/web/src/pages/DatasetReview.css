@@ -1,0 +1,294 @@
+/* Pestaña de datasets: usa las variables y clases base de index.css. */
+.dataset-page {
+  display: grid;
+  gap: 18px;
+}
+
+.dataset-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.dataset-detail {
+  display: grid;
+  /* minmax(0, 1fr): sin esto la columna toma el ancho de la tabla de escenas
+     (~750 px) y desborda la página; así la tabla hace scroll en su .table-wrap. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+
+/* Listado lateral de datasets */
+.dataset-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.dataset-list__item {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.dataset-list__item:hover {
+  background: var(--ice);
+}
+
+.dataset-list__item.is-active {
+  background: var(--teal-soft);
+  border-color: var(--teal-2);
+}
+
+.dataset-list__item:focus-visible,
+.dataset-tab:focus-visible {
+  outline: 3px solid var(--aqua);
+  outline-offset: 2px;
+}
+
+.dataset-version-select {
+  min-width: 190px;
+}
+
+/* Ciclo de vida */
+.dataset-lifecycle {
+  display: grid;
+  gap: 14px;
+}
+
+.dataset-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dataset-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dataset-step__dot {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--ice);
+  font-size: 11px;
+}
+
+.dataset-step.is-done {
+  color: var(--success);
+}
+
+.dataset-step.is-done .dataset-step__dot {
+  background: var(--success-soft);
+}
+
+.dataset-step.is-current {
+  border-color: var(--teal-2);
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+
+.dataset-step.is-current .dataset-step__dot {
+  background: var(--teal);
+  color: var(--white);
+}
+
+.dataset-step.is-archived {
+  opacity: 0.55;
+}
+
+.dataset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Pestañas de la versión */
+.dataset-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.dataset-tab {
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dataset-tab:hover {
+  color: var(--ink);
+}
+
+.dataset-tab.is-active {
+  color: var(--teal);
+  border-bottom-color: var(--teal);
+}
+
+.dataset-table-note {
+  padding: 12px 18px 0;
+}
+
+/* Formularios de los paneles */
+.dataset-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.dataset-search {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(130px, 1fr)) auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.dataset-search__message {
+  grid-column: 1 / -1;
+}
+
+.dataset-decision {
+  /* Dos filas (decisión + Guardar, y el motivo debajo) para que la tabla quepa sin
+     desplazarse en pantallas de 1024 px con la barra lateral abierta. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'decision save'
+    'reason reason';
+  gap: 6px;
+  align-items: center;
+  min-width: 210px;
+}
+
+.dataset-decision > select {
+  grid-area: decision;
+}
+
+.dataset-decision > input {
+  grid-area: reason;
+}
+
+.dataset-decision > button {
+  grid-area: save;
+}
+
+.dataset-decision__error {
+  grid-column: 1 / -1;
+  color: var(--danger);
+}
+
+.dataset-scene-list {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.dataset-scene-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.dataset-training-form {
+  display: grid;
+  gap: 14px;
+}
+
+/* CSV de entrenamiento */
+.dataset-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.dataset-facts dt {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dataset-facts dd {
+  margin: 4px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dataset-hash {
+  font-family: var(--mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.dataset-sources {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Con la barra lateral (250 px), bajo 1280 px el detalle necesita todo el ancho:
+   la lista de datasets pasa arriba. */
+@media (max-width: 1280px) {
+  .dataset-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+
+  .dataset-search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dataset-steps,
+  .dataset-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

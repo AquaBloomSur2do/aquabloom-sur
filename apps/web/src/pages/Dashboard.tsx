@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { DashboardCard } from '../components/DashboardCard';
 import { useAuth } from '../contexts/useAuth';
 import { apiClient } from '../services/apiClient';
-import type { LakeSummary } from '../types/lake';
 
 /** GET /api/v1/dashboard/summary: conteos reales calculados por la API. */
 interface DashboardSummary {
@@ -16,25 +15,33 @@ interface ProfileSummary {
   id: string;
 }
 
-type CoverageLake = LakeSummary & { stations_count?: number };
+/** GET /api/v1/dashboard/lake-activity: lagos activos por último registro subido. */
+interface CoverageLake {
+  id: string;
+  name: string;
+  region: string;
+  status: string;
+  active_stations_count: number;
+  last_activity_at: string | null;
+  last_activity_source: 'sample' | 'scene' | null;
+}
 
 const COVERAGE_LIMIT = 5;
 
 const errorMessage = (err: unknown, fallback: string) =>
   err instanceof Error ? err.message : fallback;
 
-const normalizeLakes = (payload: unknown): CoverageLake[] => {
-  if (Array.isArray(payload)) return payload as CoverageLake[];
-  if (payload && typeof payload === 'object') {
-    const { items, data } = payload as { items?: unknown; data?: unknown };
-    if (Array.isArray(items)) return items as CoverageLake[];
-    if (Array.isArray(data)) return data as CoverageLake[];
-  }
-  return [];
+const ACTIVITY_SOURCE_LABELS: Record<NonNullable<CoverageLake['last_activity_source']>, string> = {
+  sample: 'Muestra',
+  scene: 'Escena',
 };
 
-const stationCount = (lake: CoverageLake) =>
-  lake.stations_count ?? lake.station_count ?? 0;
+const formatActivityDate = (value: string): string => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
+};
 
 const greeting = () => {
   const hour = new Date().getHours();
@@ -114,9 +121,9 @@ export const Dashboard: React.FC = () => {
       });
 
     apiClient
-      .get<unknown>(`lakes?page=1&limit=${COVERAGE_LIMIT}`)
+      .get<CoverageLake[]>(`dashboard/lake-activity?limit=${COVERAGE_LIMIT}`)
       .then((data) => {
-        if (isMounted) setLakes(normalizeLakes(data));
+        if (isMounted) setLakes(Array.isArray(data) ? data : []);
       })
       .catch((err: unknown) => {
         if (isMounted) {
@@ -222,7 +229,7 @@ export const Dashboard: React.FC = () => {
             <div>
               <h2 id="coverage-title">Cobertura por lago</h2>
               <p className="card-note">
-                Lagos del catálogo y estaciones de monitoreo asociadas.
+                Lagos con los registros subidos más recientes (muestras o escenas).
               </p>
             </div>
             {canCreateLake && (
@@ -246,10 +253,11 @@ export const Dashboard: React.FC = () => {
               </p>
             ) : (
               lakes.map((lake) => {
-                const isActive = ['active', 'activo'].includes(
-                  String(lake.status).toLowerCase(),
-                );
-                const stations = stationCount(lake);
+                const stations = lake.active_stations_count;
+                const lastActivity =
+                  lake.last_activity_at && lake.last_activity_source
+                    ? `${ACTIVITY_SOURCE_LABELS[lake.last_activity_source]} · ${formatActivityDate(lake.last_activity_at)}`
+                    : null;
                 return (
                   <Link
                     key={lake.id}
@@ -265,11 +273,14 @@ export const Dashboard: React.FC = () => {
                       <strong>{lake.name}</strong>
                       <small>
                         {lake.region} · {stations}{' '}
-                        {stations === 1 ? 'estación' : 'estaciones'}
+                        {stations === 1 ? 'estación activa' : 'estaciones activas'}
                       </small>
                     </span>
-                    <span className={`badge ${isActive ? 'public' : 'review'}`}>
-                      {isActive ? 'Activo' : 'Inactivo'}
+                    <span
+                      className={`badge ${lastActivity ? 'public' : 'draft'}`}
+                      title={lastActivity ? 'Último registro subido' : undefined}
+                    >
+                      {lastActivity ?? 'Sin registros'}
                     </span>
                   </Link>
                 );

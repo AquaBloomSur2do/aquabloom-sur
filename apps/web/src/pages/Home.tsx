@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { useAuth } from '../contexts/useAuth';
 
 const FEATURES = [
   {
@@ -45,6 +46,8 @@ const WORKFLOW = [
 ] as const;
 
 export function Home() {
+  const { user } = useAuth();
+
   return (
     <div className="home-page">
       <section className="home-hero">
@@ -57,12 +60,20 @@ export function Home() {
             satelitales y un dataset científico curado por la comunidad.
           </p>
           <div className="home-actions">
-            <Link to="/login" className="home-btn home-btn--primary">
-              Iniciar Sesión
-            </Link>
-            <Link to="/register" className="home-btn home-btn--ghost">
-              Crear cuenta
-            </Link>
+            {user ? (
+              <Link to="/dashboard" className="home-btn home-btn--primary">
+                Ir al dashboard
+              </Link>
+            ) : (
+              <>
+                <Link to="/login" className="home-btn home-btn--primary">
+                  Iniciar Sesión
+                </Link>
+                <Link to="/register" className="home-btn home-btn--ghost">
+                  Crear cuenta
+                </Link>
+              </>
+            )}
           </div>
         </div>
 

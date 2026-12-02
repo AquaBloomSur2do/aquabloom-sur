@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
+
 from apps.api.app.core import database
 from apps.api.app.core.auth import create_access_token
 from apps.api.tests.test_openapi_contracts import assert_response_matches_openapi
@@ -313,3 +315,123 @@ def test_database_unavailable_returns_503(
     body = _assert_correlation(response)
     assert body["error"] == "ServiceUnavailable"
     assert "postgresql://" not in response.text
+
+
+# --- GET /api/v1/dashboard/lake-activity ---
+
+
+@pytest.fixture
+def activity_cleanup(pg_cleanup):
+    """Muestras y escenas creadas por la prueba; se borran antes que lagos y estaciones."""
+    tracked: dict[str, list[str]] = {"samples": [], "scenes": []}
+    yield tracked
+    if tracked["samples"]:
+        database.execute(
+            "DELETE FROM public.samples WHERE id = ANY(%s::uuid[])",
+            (tracked["samples"],),
+        )
+    if tracked["scenes"]:
+        database.execute(
+            "DELETE FROM satellite.scenes WHERE id = ANY(%s::uuid[])",
+            (tracked["scenes"],),
+        )
+
+
+def _add_sample(activity_cleanup, station_id, hours_ago: int) -> None:
+    row = database.fetch_one(
+        """
+        INSERT INTO public.samples (station_id, collected_at, value)
+        VALUES (%s, now() - make_interval(hours => %s), 1.5)
+        RETURNING id
+        """,
+        (station_id, hours_ago),
+    )
+    activity_cleanup["samples"].append(str(row["id"]))
+
+
+def _add_scene(activity_cleanup, lake_id, hours_ago: int) -> None:
+    row = database.fetch_one(
+        """
+        INSERT INTO satellite.scenes (lake_id, scene_identifier, acquisition_date, created_at)
+        VALUES (%s, %s, current_date, now() - make_interval(hours => %s))
+        RETURNING id
+        """,
+        (lake_id, f"S2_PYTEST_{uuid4().hex[:10]}", hours_ago),
+    )
+    activity_cleanup["scenes"].append(str(row["id"]))
+
+
+def test_dashboard_lake_activity_orders_by_last_upload(
+    api_client, create_pg_user, create_pg_lake, create_pg_station, activity_cleanup
+) -> None:
+    user = create_pg_user()
+    with_sample = create_pg_lake()
+    with_scene = create_pg_lake()
+    without_records = create_pg_lake()
+    inactive = create_pg_lake(status="inactive")
+
+    station = create_pg_station(with_sample["id"])
+    inactive_station = create_pg_station(with_sample["id"])
+    database.execute(
+        "UPDATE public.stations SET status = 'inactive' WHERE id = %s",
+        (inactive_station["id"],),
+    )
+    _add_sample(activity_cleanup, station["id"], hours_ago=48)
+    _add_sample(activity_cleanup, station["id"], hours_ago=24)  # la más reciente manda
+    _add_scene(activity_cleanup, with_scene["id"], hours_ago=1)
+    _add_scene(activity_cleanup, inactive["id"], hours_ago=0)  # lago inactivo: fuera
+
+    response = api_client.get(
+        "/api/v1/dashboard/lake-activity", params={"limit": 50}, headers=user["headers"]
+    )
+
+    assert response.status_code == 200
+    assert_response_matches_openapi(
+        api_client, "/api/v1/dashboard/lake-activity", "get", 200, response.json()
+    )
+    items = {item["id"]: item for item in response.json()}
+    order = [item["id"] for item in response.json()]
+    assert str(inactive["id"]) not in items
+    assert order.index(str(with_scene["id"])) < order.index(str(with_sample["id"]))
+    assert order.index(str(with_sample["id"])) < order.index(str(without_records["id"]))
+
+    assert items[str(with_scene["id"])]["last_activity_source"] == "scene"
+    sample_item = items[str(with_sample["id"])]
+    assert sample_item["last_activity_source"] == "sample"
+    assert sample_item["active_stations_count"] == 1
+    assert sample_item["name"] == with_sample["name"]
+    assert sample_item["region"] == with_sample["region"]
+    assert items[str(without_records["id"])]["last_activity_at"] is None
+    assert items[str(without_records["id"])]["last_activity_source"] is None
+
+
+def test_dashboard_lake_activity_respects_limit(
+    api_client, create_pg_user, create_pg_lake, activity_cleanup
+) -> None:
+    user = create_pg_user()
+    for _ in range(3):
+        _add_scene(activity_cleanup, create_pg_lake()["id"], hours_ago=0)
+
+    response = api_client.get(
+        "/api/v1/dashboard/lake-activity", params={"limit": 2}, headers=user["headers"]
+    )
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+
+
+def test_dashboard_lake_activity_auth_and_validation(
+    api_client, create_pg_user
+) -> None:
+    missing = api_client.get("/api/v1/dashboard/lake-activity")
+    assert missing.status_code == 401
+    _assert_correlation(missing)
+
+    user = create_pg_user()
+    for bad_limit in (0, 51):
+        response = api_client.get(
+            "/api/v1/dashboard/lake-activity",
+            params={"limit": bad_limit},
+            headers=user["headers"],
+        )
+        assert response.status_code == 422
+        _assert_correlation(response)
