@@ -1,7 +1,8 @@
 // Cliente de la API de datasets en PostgreSQL (AQU-490 / AQU-491) y de las altas
 // de muestras y observaciones NDCI que alimentan el CSV de entrenamiento.
 import { ApiError, apiClient } from './apiClient';
-import { AUTH_BASE_URL, getAccessToken, refreshSession } from './authSession';
+import { AUTH_BASE_URL } from './authSession';
+import { fetchWithSession } from './sessionFetch';
 import type {
   DatasetDecision,
   DatasetDecisionValue,
@@ -92,18 +93,6 @@ export const datasetsApi = {
       unit: 'adimensional',
     }),
 };
-
-async function fetchWithSession(url: string): Promise<Response> {
-  const send = () => {
-    const token = getAccessToken();
-    return fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  };
-  let response = await send();
-  if (response.status === 401 && (await refreshSession())) {
-    response = await send();
-  }
-  return response;
-}
 
 /**
  * Descarga el CSV de entrenamiento (`download_url` del manifiesto) con la sesión

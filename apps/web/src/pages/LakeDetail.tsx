@@ -9,6 +9,9 @@ import { NotFound } from './NotFound';
 import BaseMap from '../components/Map/BaseMap';
 import { SceneSelector } from '../components/SceneSelector';
 import { SatelliteQueryPanel } from '../components/SatelliteQueryPanel';
+import { CopernicusPreviewPanel } from '../components/copernicus/CopernicusPreviewPanel';
+import { SatelliteEstimatesPanel } from '../components/copernicus/SatelliteEstimatesPanel';
+import type { MapImageOverlay } from '../types/copernicus';
 import type { Scene } from '../types/scene';
 import './LakeDetail.css';
 
@@ -41,14 +44,14 @@ const mockScenes = [
 export function LakeDetail({ sandbox = false }: LakeDetailProps) {
   const { user } = useAuth();
   // Mismos roles que tienen `catalog:create` en la API (alta de escenas).
-  const canRegisterScenes = ['administrador', 'investigador'].includes(
-    String(user?.app_metadata?.role ?? '').toLowerCase(),
-  );
+  const userRole = String(user?.app_metadata?.role ?? '').toLowerCase();
+  const canRegisterScenes = ['administrador', 'investigador'].includes(userRole);
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [lake, setLake] = useState<LakeDetailResponse | null>(null);
   const [stations, setStations] = useState<Station[]>([]);
   const [selectedScene, setSelectedScene] = useState<Scene | null>(null);
+  const [mapOverlay, setMapOverlay] = useState<MapImageOverlay | null>(null);
   const [selectedMockSceneId, setSelectedMockSceneId] = useState<string | null>(
     null
   );
@@ -148,7 +151,11 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
       <div className="lake-viewer-toolbar">
         <div>
           <h2>Visor Cartográfico</h2>
-          <p className="card-note">Polígono del lago sobre el mapa base.</p>
+          <p className="card-note">
+            {mapOverlay
+              ? 'Escena Sentinel-2 de Copernicus bajo el contorno del lago.'
+              : 'Polígono del lago sobre el mapa base.'}
+          </p>
         </div>
         <span className="badge restricted">
           {geomFeature ? 'Geometría disponible' : 'Sin geometría'}
@@ -158,7 +165,7 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
         {sandbox ? (
           <p className="lake-viewer-empty">Vista de demostración sin mapa.</p>
         ) : (
-          <BaseMap geometries={geomFeature} />
+          <BaseMap geometries={geomFeature} overlay={mapOverlay} />
         )}
       </div>
       <div className="lake-viewer-stats">
@@ -337,6 +344,16 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
                   cloudCoverPercentage={
                     selectedScene?.cloud_cover ?? undefined
                   }
+                />
+                <CopernicusPreviewPanel
+                  key={`preview-${lakeToDisplay.id}`}
+                  lakeId={lakeToDisplay.id}
+                  onOverlayChange={setMapOverlay}
+                />
+                <SatelliteEstimatesPanel
+                  key={`estimates-${lakeToDisplay.id}`}
+                  lakeId={lakeToDisplay.id}
+                  role={userRole}
                 />
               </div>
 
