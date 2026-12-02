@@ -32,7 +32,7 @@ def get_training_manifest_by_version(
 ) -> dict[str, Any] | None:
     return connection.execute(
         """
-        SELECT id, version_id, storage_path, checksum, variables
+        SELECT id, version_id, storage_path, checksum, variables, sources
         FROM dataset.training_manifests
         WHERE version_id = %s
         LIMIT 1
@@ -53,7 +53,8 @@ def get_running_training_job_manifest(
                m.id AS manifest_id,
                m.storage_path,
                m.checksum,
-               m.variables
+               m.variables,
+               m.sources
         FROM scientific.jobs AS j
         JOIN dataset.versions AS v ON v.id = j.dataset_version_id
         JOIN dataset.datasets AS d ON d.id = v.dataset_id

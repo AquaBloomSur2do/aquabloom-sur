@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -13,7 +13,6 @@ from fastapi import HTTPException, status
 from apps.api.app.core import file_storage
 from apps.api.app.core.auth import verify_organization_role
 from apps.api.app.core.database import get_db_connection
-from apps.api.app.core.permissions import has_permission
 from apps.api.app.domains.dataset import (
     drafts_service_dataset,
 )
@@ -39,7 +38,7 @@ _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 EXPECTED_TRAINING_HEADER = ",".join(TRAINING_CSV_HEADER)
 
 
-def _parse_uuid_or_404(raw_id: str | UUID, label: str) -> UUID:
+def _parse_uuid_or_404(raw_id: str | UUID, not_found_detail: str) -> UUID:
     if isinstance(raw_id, UUID):
         return raw_id
     try:
@@ -47,7 +46,7 @@ def _parse_uuid_or_404(raw_id: str | UUID, label: str) -> UUID:
     except (ValueError, TypeError):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"{label} no encontrado.",
+            detail=not_found_detail,
         ) from None
 
 
@@ -76,9 +75,8 @@ def resolve_training_manifest_for_principal(
     *,
     organization_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """Valida acceso lector/admin, estado PUBLISHED y existencia del manifiesto."""
-    version_id = _parse_uuid_or_404(raw_version_id, "Versión")
-    is_global_admin = has_permission(principal, "admin")
+    """Valida membresía activa con rol lector, estado PUBLISHED y existencia del manifiesto."""
+    version_id = _parse_uuid_or_404(raw_version_id, "Versión no encontrada.")
 
     with get_db_connection() as connection:
         version = model.get_version_with_dataset(connection, version_id)
@@ -95,18 +93,17 @@ def resolve_training_manifest_for_principal(
                 detail="Versión no encontrada.",
             )
 
-        if not is_global_admin:
-            if version["organization_id"] is None:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="No tienes permisos para esta organización.",
-                )
-            verify_organization_role(
-                principal["user_id"],
-                version["organization_id"],
-                READ_ROLES,
-                connection=connection,
+        if version["organization_id"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No tienes permisos para esta organización.",
             )
+        verify_organization_role(
+            principal["user_id"],
+            version["organization_id"],
+            READ_ROLES,
+            connection=connection,
+        )
 
         if version["current_state"] != "PUBLISHED":
             raise HTTPException(
@@ -130,6 +127,8 @@ def get_training_manifest_metadata(
 ) -> TrainingManifestResponse:
     manifest = resolve_training_manifest_for_principal(raw_version_id, principal)
     version_id = manifest["version_id"]
+    raw_sources = manifest.get("sources")
+    sources = list(raw_sources) if isinstance(raw_sources, list) else []
     return TrainingManifestResponse(
         version_id=version_id,
         manifest_id=manifest["id"],
@@ -137,79 +136,92 @@ def get_training_manifest_metadata(
         checksum=manifest["checksum"],
         download_url=f"/api/v1/datasets/versions/{version_id}/training-file/download",
         manifest_version="1.0.0",
-        sources=[],
+        sources=sources,
         is_experimental=False,
         is_synthetic=False,
     )
 
 
-def verify_training_file_on_disk(
+def open_verified_training_file(
     storage_path: str,
     expected_checksum: str,
     *,
     expected_header: str | None = None,
-) -> None:
-    """Recorre el archivo por bloques de 64 KiB y verifica integridad antes de responder."""
+) -> BinaryIO:
+    """Abre el archivo una sola vez, verifica integridad por bloques de 64 KiB y hace seek(0)."""
     digest = hashlib.sha256()
     total_size = 0
     header_buf = bytearray()
     header_checked = expected_header is None
 
     try:
-        with file_storage.open_file(storage_path) as handle:
-            while chunk := handle.read(STREAM_CHUNK_SIZE):
-                total_size += len(chunk)
-                if total_size > MAX_TRAINING_FILE_SIZE:
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail="El archivo de entrenamiento supera el límite permitido.",
-                    )
-                digest.update(chunk)
-                if not header_checked:
-                    header_buf.extend(chunk)
-                    if b"\n" in header_buf or len(header_buf) > 512:
-                        first_line = header_buf.split(b"\n", 1)[0].rstrip(b"\r")
-                        if (
-                            first_line.decode("utf-8", errors="replace")
-                            != expected_header
-                        ):
-                            raise HTTPException(
-                                status_code=status.HTTP_502_BAD_GATEWAY,
-                                detail="El encabezado del CSV de entrenamiento no es válido.",
-                            )
-                        header_checked = True
-    except HTTPException:
-        raise
+        handle = file_storage.resolve_storage_path(storage_path).open("rb")
     except (file_storage.InvalidStoragePathError, OSError) as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Error al leer el archivo físico de entrenamiento.",
         ) from exc
 
-    if not header_checked:
-        first_line = header_buf.rstrip(b"\r\n")
-        if first_line.decode("utf-8", errors="replace") != expected_header:
+    try:
+        while chunk := handle.read(STREAM_CHUNK_SIZE):
+            total_size += len(chunk)
+            if total_size > MAX_TRAINING_FILE_SIZE:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="El archivo de entrenamiento supera el límite permitido.",
+                )
+            digest.update(chunk)
+            if not header_checked:
+                header_buf.extend(chunk)
+                if b"\n" in header_buf or len(header_buf) > 512:
+                    first_line = header_buf.split(b"\n", 1)[0].rstrip(b"\r")
+                    if first_line.decode("utf-8", errors="replace") != expected_header:
+                        raise HTTPException(
+                            status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail="El encabezado del CSV de entrenamiento no es válido.",
+                        )
+                    header_checked = True
+
+        if not header_checked:
+            first_line = header_buf.rstrip(b"\r\n")
+            if first_line.decode("utf-8", errors="replace") != expected_header:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="El encabezado del CSV de entrenamiento no es válido.",
+                )
+
+        if total_size == 0 or digest.hexdigest() != expected_checksum.lower():
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="El encabezado del CSV de entrenamiento no es válido.",
+                detail="El checksum o tamaño del archivo de entrenamiento no coincide con el manifiesto.",
             )
 
-    if total_size == 0 or digest.hexdigest() != expected_checksum.lower():
+        handle.seek(0)
+        return handle
+    except HTTPException:
+        handle.close()
+        raise
+    except OSError as exc:
+        handle.close()
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="El checksum o tamaño del archivo de entrenamiento no coincide con el manifiesto.",
-        )
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error al leer el archivo físico de entrenamiento.",
+        ) from exc
 
 
-def iter_training_file_chunks(storage_path: str) -> Iterator[bytes]:
-    """Generador por bloques de 64 KiB para StreamingResponse."""
-    with file_storage.open_file(storage_path) as handle:
+def iter_opened_training_file(handle: BinaryIO) -> Iterator[bytes]:
+    """Generador por bloques de 64 KiB sobre un handle ya verificado; siempre lo cierra."""
+    try:
         while chunk := handle.read(STREAM_CHUNK_SIZE):
             yield chunk
+    finally:
+        handle.close()
 
 
-def resolve_running_training_job_file(raw_job_id: str | UUID) -> dict[str, Any]:
-    job_id = _parse_uuid_or_404(raw_job_id, "Trabajo")
+def resolve_running_training_job_file(
+    raw_job_id: str | UUID,
+) -> tuple[dict[str, Any], BinaryIO]:
+    job_id = _parse_uuid_or_404(raw_job_id, "Trabajo no encontrado.")
     with get_db_connection() as connection:
         row = model.get_running_training_job_manifest(connection, job_id)
     if row is None:
@@ -218,12 +230,12 @@ def resolve_running_training_job_file(raw_job_id: str | UUID) -> dict[str, Any]:
             detail="Trabajo de entrenamiento activo o manifiesto no encontrado.",
         )
     _validate_manifest_fields(row)
-    verify_training_file_on_disk(
+    handle = open_verified_training_file(
         row["storage_path"],
         row["checksum"],
         expected_header=EXPECTED_TRAINING_HEADER,
     )
-    return row
+    return row, handle
 
 
 # --- Funciones internas (controller_internal.py y executions_bridge.py) ---------------
@@ -291,8 +303,8 @@ def get_dataset_provenance_for_training(
 
 def resolve_training_manifest_for_internal(
     version_id: UUID, organization_id: UUID, user_id: UUID
-) -> dict[str, Any]:
-    """Resuelve manifiesto para descarga interna validando organización, estado y rol en PG."""
+) -> tuple[dict[str, Any], BinaryIO]:
+    """Resuelve manifiesto y abre el CSV verificado validando membresía activa en PG."""
     with get_db_connection() as connection:
         user = connection.execute(
             "SELECT id, role, status FROM public.users WHERE id = %s",
@@ -307,5 +319,5 @@ def resolve_training_manifest_for_internal(
     manifest = resolve_training_manifest_for_principal(
         version_id, principal, organization_id=organization_id
     )
-    verify_training_file_on_disk(manifest["storage_path"], manifest["checksum"])
-    return manifest
+    handle = open_verified_training_file(manifest["storage_path"], manifest["checksum"])
+    return manifest, handle

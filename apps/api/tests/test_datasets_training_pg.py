@@ -115,27 +115,42 @@ def test_training_file_metadata_200_forma_exacta_y_roles(
     training_cleanup,
 ):
     auditor = create_pg_user(role="auditor")
-    admin = create_pg_user(role="administrador")
+    global_admin = create_pg_user(role="administrador")
     org = create_pg_organization(members=[(auditor, "auditor")])
     data = _create_dataset_version(training_cleanup, organization_id=org["id"])
 
-    for user in (auditor, admin):
-        res = api_client.get(
+    res = api_client.get(
+        f"/api/v1/datasets/versions/{data['version_id']}/training-file",
+        headers=auditor["headers"],
+    )
+    assert res.status_code == 200
+    assert res.json() == {
+        "version_id": data["version_id"],
+        "manifest_id": data["manifest_id"],
+        "variables": ["acquisition_date", "ndci", "chlorophyll_a"],
+        "checksum": data["checksum"],
+        "download_url": f"/api/v1/datasets/versions/{data['version_id']}/training-file/download",
+        "manifest_version": "1.0.0",
+        "sources": [],
+        "is_experimental": False,
+        "is_synthetic": False,
+    }
+
+    # Administrador global sin membresía en la organización -> 403
+    assert (
+        api_client.get(
             f"/api/v1/datasets/versions/{data['version_id']}/training-file",
-            headers=user["headers"],
-        )
-        assert res.status_code == 200
-        assert res.json() == {
-            "version_id": data["version_id"],
-            "manifest_id": data["manifest_id"],
-            "variables": ["acquisition_date", "ndci", "chlorophyll_a"],
-            "checksum": data["checksum"],
-            "download_url": f"/api/v1/datasets/versions/{data['version_id']}/training-file/download",
-            "manifest_version": "1.0.0",
-            "sources": [],
-            "is_experimental": False,
-            "is_synthetic": False,
-        }
+            headers=global_admin["headers"],
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.get(
+            f"/api/v1/datasets/versions/{data['version_id']}/training-file/download",
+            headers=global_admin["headers"],
+        ).status_code
+        == 403
+    )
 
 
 def test_training_file_401_sin_token_y_token_adulterado(api_client):
@@ -496,3 +511,76 @@ def test_rutas_internas_migradas_200_y_404(
         ).status_code
         == 404
     )
+
+
+def test_download_401_y_403_permisos_y_version_draft(
+    api_client,
+    create_pg_user,
+    create_pg_organization,
+    training_storage,
+    training_cleanup,
+):
+    outsider = create_pg_user(role="investigador")
+    member_no_reader = create_pg_user(role="investigador")
+    reader = create_pg_user(role="investigador")
+    org = create_pg_organization(
+        members=[(reader, "investigador"), (member_no_reader, "member")]
+    )
+    pub = _create_dataset_version(training_cleanup, organization_id=org["id"])
+    draft = _create_dataset_version(
+        training_cleanup, organization_id=org["id"], state="DRAFT"
+    )
+
+    assert (
+        api_client.get(
+            f"/api/v1/datasets/versions/{pub['version_id']}/training-file/download"
+        ).status_code
+        == 401
+    )
+    assert (
+        api_client.get(
+            f"/api/v1/datasets/versions/{pub['version_id']}/training-file/download",
+            headers=outsider["headers"],
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.get(
+            f"/api/v1/datasets/versions/{pub['version_id']}/training-file/download",
+            headers=member_no_reader["headers"],
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.get(
+            f"/api/v1/datasets/versions/{draft['version_id']}/training-file/download",
+            headers=reader["headers"],
+        ).status_code
+        == 403
+    )
+
+
+def test_ruta_interna_download_403_inactivo_y_sin_membresia(
+    api_client,
+    create_pg_user,
+    create_pg_organization,
+    training_storage,
+    training_cleanup,
+    internal_token,
+):
+    outsider = create_pg_user(role="investigador")
+    global_admin = create_pg_user(role="administrador")
+    inactive_user = create_pg_user(role="investigador", status="inactive")
+    org = create_pg_organization(members=[(inactive_user, "investigador")])
+    pub = _create_dataset_version(training_cleanup, organization_id=org["id"])
+    headers = {"X-Internal-Token": internal_token}
+
+    for user in (outsider, global_admin, inactive_user):
+        assert (
+            api_client.get(
+                f"/internal/v1/datasets/versions/{pub['version_id']}/training-file/download",
+                params={"organization_id": str(org["id"]), "user_id": str(user["id"])},
+                headers=headers,
+            ).status_code
+            == 403
+        )

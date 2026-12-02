@@ -9,7 +9,7 @@ from apps.api.app.domains.dataset.schemas_dataset import DatasetProvenance
 from apps.api.app.domains.dataset.training_service_dataset import (
     get_dataset_provenance_for_training,
     get_dataset_version_for_training,
-    iter_training_file_chunks,
+    iter_opened_training_file,
     resolve_training_manifest_for_internal,
 )
 from apps.api.app.domains.identity.model_identity import (
@@ -89,11 +89,11 @@ def download_training_file(
     user_id: UUID,
     _token: None = Depends(require_internal_service),
 ):
-    manifest = resolve_training_manifest_for_internal(
+    manifest, handle = resolve_training_manifest_for_internal(
         version_id, organization_id, user_id
     )
     return StreamingResponse(
-        iter_training_file_chunks(manifest["storage_path"]),
+        iter_opened_training_file(handle),
         media_type="text/csv; charset=utf-8",
         headers={"X-Training-Checksum": manifest["checksum"]},
     )

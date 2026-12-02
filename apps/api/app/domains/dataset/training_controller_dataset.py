@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import BinaryIO
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
@@ -16,10 +18,10 @@ router = APIRouter(prefix="/api/v1/datasets", tags=["Datasets"])
 
 
 def _csv_streaming_response(
-    storage_path: str, version_id: object, checksum: str
+    handle: BinaryIO, version_id: object, checksum: str
 ) -> StreamingResponse:
     return StreamingResponse(
-        service.iter_training_file_chunks(storage_path),
+        service.iter_opened_training_file(handle),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="training_{version_id}.csv"',
@@ -45,10 +47,10 @@ def download_training_file_proxy(
     principal: dict = Depends(get_current_principal),  # noqa: B008
 ):
     manifest = service.resolve_training_manifest_for_principal(version_id, principal)
-    service.verify_training_file_on_disk(manifest["storage_path"], manifest["checksum"])
-    return _csv_streaming_response(
-        manifest["storage_path"], manifest["version_id"], manifest["checksum"]
+    handle = service.open_verified_training_file(
+        manifest["storage_path"], manifest["checksum"]
     )
+    return _csv_streaming_response(handle, manifest["version_id"], manifest["checksum"])
 
 
 @router.get("/training-jobs/{job_id}/file")
@@ -56,7 +58,5 @@ def download_training_job_file(
     job_id: str,
     _token: None = Depends(require_internal_service),
 ):
-    row = service.resolve_running_training_job_file(job_id)
-    return _csv_streaming_response(
-        row["storage_path"], row["version_id"], row["checksum"]
-    )
+    row, handle = service.resolve_running_training_job_file(job_id)
+    return _csv_streaming_response(handle, row["version_id"], row["checksum"])
