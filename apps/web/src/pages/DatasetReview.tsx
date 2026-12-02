@@ -1,297 +1,161 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import { StartTrainingButton } from '../components/StartTrainingButton';
-import { ApiError, apiClient } from '../services/apiClient';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AddScenesPanel } from '../components/datasets/AddScenesPanel';
+import { SceneReviewTable } from '../components/datasets/SceneReviewTable';
+import { TrainingDataPanel } from '../components/datasets/TrainingDataPanel';
+import { TrainingFilePanel } from '../components/datasets/TrainingFilePanel';
+import { VersionLifecycle } from '../components/datasets/VersionLifecycle';
+import {
+  STATE_LABELS,
+  latestDecision,
+  type ReviewSummary,
+} from '../components/datasets/datasetHelpers';
+import { useAuth } from '../contexts/useAuth';
+import { apiClient } from '../services/apiClient';
+import {
+  DATASET_APPROVAL_ROLES,
+  SAMPLE_WRITER_ROLES,
+  describeDatasetError,
+  isContentLocked,
+  datasetsApi,
+  normalizeState,
+} from '../services/datasets';
 import type {
-  DatasetDecision,
-  DatasetDecisionInput,
-  DatasetDecisionValue,
+  DatasetReviewResponse,
+  DatasetVersion,
+  DatasetVersionState,
   ReviewDataset,
-  DatasetCandidate,
-  DatasetManifest,
 } from '../types/dataset';
+import './DatasetReview.css';
 
-const decisionLabels: Record<DatasetDecisionValue, string> = {
-  accepted: 'Incluida',
-  rejected: 'Rechazada',
-};
-
-function isDatasetList(value: unknown): value is ReviewDataset[] {
-  return Array.isArray(value);
+interface OrganizationSummary {
+  id: string;
+  name: string;
+  role: string;
 }
 
+type VersionTab = 'scenes' | 'add' | 'training-data' | 'training-file';
+
+const STATE_BADGES: Record<DatasetVersionState, string> = {
+  DRAFT: 'draft',
+  IN_REVIEW: 'review',
+  APPROVED: 'review',
+  PUBLISHED: 'validated',
+  ARCHIVED: 'restricted',
+};
+
+const versionState = (version: DatasetVersion): DatasetVersionState =>
+  normalizeState(version.state ?? version.status);
+
+const summarize = (version: DatasetVersion | undefined): ReviewSummary => {
+  const summary: ReviewSummary = { total: 0, undecided: 0, accepted: 0, rejected: 0 };
+  for (const membership of version?.memberships ?? []) {
+    summary.total += 1;
+    const decision = latestDecision(membership);
+    if (!decision) summary.undecided += 1;
+    else if (decision.decision === 'accepted') summary.accepted += 1;
+    else summary.rejected += 1;
+  }
+  return summary;
+};
+
+const formatDate = (value: string | null | undefined): string => {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
 export function DatasetReview() {
-  const [datasets, setDatasets] = useState<ReviewDataset[]>([]);
+  const { user } = useAuth();
+  const [review, setReview] = useState<DatasetReviewResponse | null>(null);
+  const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [datasetId, setDatasetId] = useState('');
   const [versionId, setVersionId] = useState('');
-  const [decisions, setDecisions] = useState<
-    Record<string, DatasetDecisionValue>
-  >({});
-  const [reasons, setReasons] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [savingMembershipId, setSavingMembershipId] = useState<string | null>(
-    null
-  );
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [successes, setSuccesses] = useState<Record<string, string>>({});
-  const [publishingVersionId, setPublishingVersionId] = useState<string | null>(
-    null
-  );
-  const [publicationError, setPublicationError] = useState<string | null>(null);
-  const [publicationSuccess, setPublicationSuccess] = useState<string | null>(
-    null
-  );
+  const [tab, setTab] = useState<VersionTab>('scenes');
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const [candidates, setCandidates] = useState<DatasetCandidate[]>([]);
-  const [loadingCandidates, setLoadingCandidates] = useState(false);
-
-  const [manifest, setManifest] = useState<DatasetManifest | null>(null);
-  const [manifestLoading, setManifestLoading] = useState(false);
-  const [manifestError, setManifestError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let mounted = true;
-
-    const loadDatasets = async () => {
-      try {
-        const response = await apiClient.get<unknown>('datasets/review');
-        if (!isDatasetList(response)) {
-          throw new Error(
-            'La respuesta de datasets no tiene un formato válido.'
-          );
-        }
-        if (mounted) {
-          setDatasets(response);
-          setDatasetId(response[0]?.id ?? '');
-          setVersionId(response[0]?.versions[0]?.id ?? '');
-        }
-      } catch (error) {
-        if (mounted) {
-          setLoadError(
-            error instanceof Error
-              ? error.message
-              : 'No se pudieron cargar los datasets.'
-          );
-        }
-      } finally {
-        if (mounted) setLoading(false);
+  const load = useCallback(async () => {
+    try {
+      const [reviewResult, organizationList] = await Promise.all([
+        datasetsApi.review(),
+        apiClient.get<OrganizationSummary[]>('organizations/').catch(() => []),
+      ]);
+      if (!reviewResult || !Array.isArray(reviewResult.items)) {
+        throw new Error('La respuesta de datasets no tiene un formato válido.');
       }
-    };
-
-    void loadDatasets();
-    return () => {
-      mounted = false;
-    };
+      setReview(reviewResult);
+      setOrganizations(organizationList);
+      setLoadError(null);
+      // Conserva la selección si sigue existiendo; si no, el primer dataset.
+      setDatasetId((current) =>
+        reviewResult.items.some((dataset) => dataset.id === current)
+          ? current
+          : (reviewResult.items[0]?.id ?? ''),
+      );
+    } catch (error) {
+      setLoadError(describeDatasetError(error, 'No se pudieron cargar los datasets.'));
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
-  // --- Carga de Candidatos (S2-139) ---
   useEffect(() => {
-    if (!datasetId) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
 
-    let mounted = true;
-    const controller = new AbortController();
+  const datasets = useMemo(() => review?.items ?? [], [review]);
+  const dataset: ReviewDataset | undefined = datasets.find((item) => item.id === datasetId);
+  const versions = useMemo(
+    () => [...(dataset?.versions ?? [])].sort((a, b) => b.version_number - a.version_number),
+    [dataset],
+  );
+  const version = versions.find((item) => item.id === versionId) ?? versions[0];
+  const state = version ? versionState(version) : 'DRAFT';
+  const summary = summarize(version);
+  const organization = organizations.find((org) => org.id === dataset?.organization_id);
+  const orgRole = organization?.role.trim().toLowerCase() ?? '';
+  const canApprove = DATASET_APPROVAL_ROLES.includes(orgRole);
+  const globalRole = String(user?.app_metadata?.role ?? '').toLowerCase();
+  const canWriteTrainingData = SAMPLE_WRITER_ROLES.includes(globalRole) && Boolean(orgRole);
+  const locked = isContentLocked(state);
+  const existingSceneIdentifiers = useMemo(
+    () => new Set((version?.memberships ?? []).map((membership) => membership.scene_external_id)),
+    [version],
+  );
 
-    const loadCandidates = async () => {
-      setLoadingCandidates(true);
-      try {
-        const response = await apiClient.get<DatasetCandidate[]>(
-          `datasets/candidates?dataset_id=${datasetId}`,
-          { signal: controller.signal }
-        );
-        if (mounted) setCandidates(response);
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
+  const tabs: Array<{ id: VersionTab; label: string }> = [
+    { id: 'scenes', label: `Escenas (${summary.total})` },
+    ...(canApprove && !locked ? [{ id: 'add' as const, label: 'Agregar escenas' }] : []),
+    ...(canWriteTrainingData && state !== 'ARCHIVED'
+      ? [{ id: 'training-data' as const, label: 'Datos de entrenamiento' }]
+      : []),
+    ...(state === 'PUBLISHED' ? [{ id: 'training-file' as const, label: 'CSV de entrenamiento' }] : []),
+  ];
+  const activeTab = tabs.some((item) => item.id === tab) ? tab : 'scenes';
 
-        if (mounted) {
-          setCandidates([
-            {
-              id: 'c-1',
-              lake_id: 'lago-villarrica-uuid-mock',
-              data_uri: 's3://ingest/batch-1.csv',
-              status: 'REJECTED',
-              submitted_at: new Date().toISOString(),
-              exclusion_reason: 'Falla regla S2-121: 85% de nubosidad.',
-              source_provider: 'Sentinel-2 L2A',
-            },
-            {
-              id: 'c-2',
-              lake_id: 'lago-villarrica-uuid-mock',
-              data_uri: 's3://ingest/batch-2.csv',
-              status: 'PENDING',
-              submitted_at: new Date().toISOString(),
-              exclusion_reason: 'Evaluación de calidad geoespacial pendiente.',
-              source_provider: 'Estación Fija (Terreno)',
-            },
-          ]);
-        }
-      } finally {
-        if (mounted) setLoadingCandidates(false);
-      }
-    };
-
-    void loadCandidates();
-
-    return () => {
-      mounted = false;
-      controller.abort();
-    };
-  }, [datasetId]);
-
-  useEffect(() => {
-    if (!datasetId || !versionId) {
-      return;
-    }
-
-    let mounted = true;
-    const controller = new AbortController();
-
-    const loadManifest = async () => {
-      setManifestLoading(true);
-      setManifestError(null);
-      try {
-        const response = await apiClient.get<DatasetManifest>(
-          `datasets/${datasetId}/versions/${versionId}/manifest`,
-          { signal: controller.signal }
-        );
-        if (mounted) setManifest(response);
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
-        if (mounted) {
-          setManifestError(
-            error instanceof Error
-              ? error.message
-              : 'No se pudo cargar el manifiesto de la versión.'
-          );
-        }
-      } finally {
-        if (mounted) setManifestLoading(false);
-      }
-    };
-
-    void loadManifest();
-
-    return () => {
-      mounted = false;
-      controller.abort();
-    };
-  }, [datasetId, versionId]);
-
-  const selectedDataset = datasets.find((dataset) => dataset.id === datasetId);
-  const versions = selectedDataset?.versions ?? [];
-  const selectedVersion = versions.find((version) => version.id === versionId);
-  const selectedVersionState =
-    selectedVersion?.state ?? selectedVersion?.status;
-  const isSelectedVersionPublished =
-    selectedVersionState?.toUpperCase() === 'PUBLISHED';
-
-  const handleDatasetChange = (nextDatasetId: string) => {
-    const nextDataset = datasets.find(
-      (dataset) => dataset.id === nextDatasetId
-    );
-    setDatasetId(nextDatasetId);
-    setVersionId(nextDataset?.versions[0]?.id ?? '');
-    setManifest(null);
+  const refresh = async (message: string) => {
+    setNotice(message);
+    await load();
   };
 
-  const submitDecision = async (
-    event: FormEvent<HTMLFormElement>,
-    membershipId: string
-  ) => {
-    event.preventDefault();
-    const body: DatasetDecisionInput = {
-      decision: decisions[membershipId] ?? 'accepted',
-      reason: reasons[membershipId]?.trim() ?? '',
-    };
-    setSavingMembershipId(membershipId);
-    setErrors((current) => ({ ...current, [membershipId]: '' }));
-    setSuccesses((current) => ({ ...current, [membershipId]: '' }));
-
-    try {
-      const saved = await apiClient.post<DatasetDecision>(
-        `datasets/memberships/${membershipId}/decisions`,
-        body
-      );
-      setDatasets((current) =>
-        current.map((dataset) => ({
-          ...dataset,
-          versions: dataset.versions.map((version) => ({
-            ...version,
-            memberships: version.memberships.map((membership) =>
-              membership.id === membershipId
-                ? { ...membership, decisions: [saved, ...membership.decisions] }
-                : membership
-            ),
-          })),
-        }))
-      );
-      setSuccesses((current) => ({
-        ...current,
-        [membershipId]: `Respuesta guardada: ${decisionLabels[saved.decision]}.`,
-      }));
-      setReasons((current) => ({ ...current, [membershipId]: '' }));
-    } catch (error) {
-      const message =
-        error instanceof ApiError && error.status === 403
-          ? 'No tienes permisos para registrar decisiones en este dataset.'
-          : error instanceof ApiError && error.status === 401
-            ? 'Tu sesión ya no está autorizada para guardar la decisión.'
-            : error instanceof Error
-              ? error.message
-              : 'No se pudo guardar la decisión.';
-      setErrors((current) => ({ ...current, [membershipId]: message }));
-    } finally {
-      setSavingMembershipId(null);
-    }
+  const selectDataset = (nextId: string) => {
+    setDatasetId(nextId);
+    setVersionId('');
+    setTab('scenes');
+    setNotice(null);
   };
 
-  const publishVersion = async () => {
-    if (!selectedVersion) return;
-
-    const targetVersionId = selectedVersion.id;
-    setPublishingVersionId(targetVersionId);
-    setPublicationError(null);
-    setPublicationSuccess(null);
-
-    try {
-      const published =
-        await apiClient.publishDatasetVersion(targetVersionId);
-      setDatasets((current) =>
-        current.map((dataset) => ({
-          ...dataset,
-          versions: dataset.versions.map((version) =>
-            version.id === published.id
-              ? {
-                  ...version,
-                  ...published,
-                  state: 'PUBLISHED',
-                  memberships: version.memberships,
-                }
-              : version
-          ),
-        }))
-      );
-      setPublicationSuccess(`Versión publicada. ID: ${published.id}`);
-    } catch (error) {
-      const message =
-        error instanceof ApiError && error.status === 401
-          ? 'Tu sesión ya no está autorizada para publicar esta versión.'
-          : error instanceof ApiError && error.status === 403
-            ? 'No tienes permisos para publicar esta versión.'
-            : error instanceof ApiError && error.status === 404
-              ? 'La versión seleccionada ya no existe.'
-              : error instanceof ApiError && error.status === 409
-                ? 'No se puede publicar esta versión en su estado actual.'
-                : error instanceof Error
-                  ? error.message
-                  : 'No se pudo publicar la versión.';
-      setPublicationError(message);
-    } finally {
-      setPublishingVersionId(null);
-    }
+  const selectVersion = (nextId: string) => {
+    setVersionId(nextId);
+    setTab('scenes');
+    setNotice(null);
   };
 
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="content-container">
         <div className="card card-body" role="status">
@@ -308,593 +172,246 @@ export function DatasetReview() {
           <div>
             <h1>No se pudieron cargar los datasets</h1>
             <p>{loadError}</p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>
+              Reintentar
+            </button>
           </div>
         </section>
       </div>
     );
   }
 
+  const truncated =
+    review?.has_more ||
+    review?.has_more_versions ||
+    review?.has_more_memberships ||
+    review?.has_more_decisions ||
+    review?.has_more_org_memberships;
+
   return (
-    <main className="content-container" style={{ display: 'grid', gap: '18px' }}>
+    <main className="content-container dataset-page">
       <header className="page-head">
         <div>
-          <div className="eyebrow">
-            Gobernanza científica · Núcleo de modelamiento
-          </div>
+          <div className="eyebrow">Colaboración · Dataset oficial</div>
           <h1>Revisión de datasets</h1>
           <p className="subtitle">
-            Revisa las escenas de una versión y registra su decisión de inclusión
-            con el motivo correspondiente.
+            Arma cada versión con escenas satelitales, decide cuáles entran, apruébala y
+            publícala para generar el CSV de entrenamiento.
           </p>
         </div>
-        {selectedVersion && (
-          <div className="head-actions">
-            <span
-              className={`badge ${
-                isSelectedVersionPublished
-                  ? 'validated'
-                  : selectedVersionState === 'APPROVED'
-                    ? 'review'
-                    : 'draft'
-              }`}
-            >
-              Versión v{selectedVersion.version_number} ·{' '}
-              {selectedVersionState ?? selectedVersion.status}
-            </span>
-            <button
-              type="button"
-              onClick={() => void publishVersion()}
-              disabled={
-                selectedVersion.status === 'published' ||
-                publishingVersionId !== null
-              }
-              className="btn btn-primary"
-            >
-              {publishingVersionId === selectedVersion.id
-                ? 'Publicando...'
-                : selectedVersion.status === 'published'
-                  ? 'Versión publicada'
-                  : 'Publicar versión'}
-            </button>
-          </div>
-        )}
       </header>
 
-      {publicationError && (
-        <p className="status-banner danger" role="alert">
-          {publicationError}
-        </p>
-      )}
-      {publicationSuccess && (
-        <p className="status-banner success" role="status">
-          {publicationSuccess}
+      {truncated && (
+        <p className="status-banner warning" role="status">
+          Hay más datos de los que se muestran (máximo 100 por nivel).
         </p>
       )}
 
       {datasets.length === 0 ? (
-        <div className="card card-body">
+        <section className="card card-body">
           <p className="subtitle">
-            No hay datasets disponibles para tu organización.
+            No hay datasets visibles. Aparecen los de las organizaciones donde tienes rol de
+            administrador, supervisor, investigador o auditor.
           </p>
-        </div>
+        </section>
       ) : (
-        <>
-          <section className="grid grid-3">
-            <article className="card kpi">
-              <div className="kpi-icon">DS</div>
-              <div>
-                <div className="kpi-value">{datasets.length}</div>
-                <div className="kpi-label">Datasets en revisión</div>
-              </div>
-            </article>
-            <article className="card kpi">
-              <div className="kpi-icon blue">S2</div>
-              <div>
-                <div className="kpi-value">
-                  {selectedVersion?.memberships.length ?? 0}
-                </div>
-                <div className="kpi-label">Escenas vinculadas a la versión</div>
-              </div>
-            </article>
-            <article className="card kpi">
-              <div className="kpi-icon amber">IN</div>
-              <div>
-                <div className="kpi-value">{candidates.length}</div>
-                <div className="kpi-label">
-                  Candidatos en bandeja de ingesta
-                </div>
-              </div>
-            </article>
-          </section>
-
-          <section className="card">
+        <div className="dataset-layout">
+          <aside className="card dataset-list" aria-label="Datasets">
             <div className="card-head">
-              <div>
-                <h2>Selección de Dataset Oficial y Versión</h2>
-                <div className="card-note">
-                  Cada versión conserva procedencia, decisiones de curaduría y
-                  trazabilidad inmutable.
-                </div>
-              </div>
+              <h2>Datasets ({datasets.length})</h2>
             </div>
-            <div className="card-body grid grid-2">
-              <label className="label">
-                Dataset
-                <select
-                  className="control"
-                  value={datasetId}
-                  onChange={(event) => handleDatasetChange(event.target.value)}
-                >
-                  {datasets.map((dataset) => (
-                    <option key={dataset.id} value={dataset.id}>
-                      {dataset.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <ul>
+              {datasets.map((item) => {
+                const latest = [...item.versions].sort(
+                  (a, b) => b.version_number - a.version_number,
+                )[0];
+                const latestState = latest ? versionState(latest) : null;
+                const orgName =
+                  organizations.find((org) => org.id === item.organization_id)?.name ??
+                  'Organización';
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={`dataset-list__item ${item.id === datasetId ? 'is-active' : ''}`}
+                      aria-pressed={item.id === datasetId}
+                      onClick={() => selectDataset(item.id)}
+                    >
+                      <strong>{item.name}</strong>
+                      <span className="card-note">{orgName}</span>
+                      {latest && latestState && (
+                        <span className={`badge ${STATE_BADGES[latestState]}`}>
+                          v{latest.version_number} · {STATE_LABELS[latestState]}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
 
-              <label className="label">
-                Versión
-                <select
-                  className="control"
-                  value={versionId}
-                  onChange={(event) => {
-                    setVersionId(event.target.value);
-                    setManifest(null);
-                  }}
-                  disabled={versions.length === 0}
-                >
-                  {versions.map((version) => (
-                    <option key={version.id} value={version.id}>
-                      Versión {version.version_number} ({version.status})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </section>
-
-          {selectedVersionState === 'APPROVED' && (
-            <section
-              aria-label="Estado de publicación"
-              className="status-banner warning"
-            >
-              <div>
-                <p style={{ fontWeight: 750 }}>
-                  Aprobado en revisión técnica (No publicado)
-                </p>
-                <p style={{ fontSize: '12px', marginTop: '2px' }}>
-                  No publicado (pendiente de publicación)
-                </p>
-              </div>
-              <span className="badge review">Revisión técnica aprobada</span>
-            </section>
-          )}
-
-          {isSelectedVersionPublished && selectedVersion && (
-            <section
-              aria-label="Estado de publicación"
-              className="status-banner success"
-            >
-              <div>
-                <p style={{ fontWeight: 750 }}>Publicado oficialmente</p>
-                <p style={{ fontSize: '12px', marginTop: '2px' }}>
-                  Versión congelada e inmutable para entrenamiento y validación
-                  de modelos.
-                </p>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  gap: '12px',
-                }}
-              >
-                <span className="badge validated">Oficial · Inmutable</span>
-                <StartTrainingButton
-                  datasetVersionId={selectedVersion.id}
-                  datasetId={selectedDataset?.id}
-                  organizationId={selectedDataset?.organization_id}
-                />
-              </div>
-            </section>
-          )}
-
-          {selectedVersion && (
-            <section aria-label="Manifiesto de la versión" className="card">
-              <div className="card-head">
-                <div>
-                  <h2>Manifiesto y Trazabilidad</h2>
-                  <div className="card-note">
-                    Integridad criptográfica y declaración de procedencia de las
-                    fuentes de la versión.
+          {dataset && (
+            <section className="dataset-detail">
+              <article className="card">
+                <div className="card-head">
+                  <div>
+                    <h2>{dataset.name}</h2>
+                    <p className="card-note">
+                      {organization?.name ?? 'Organización'} · creado {formatDate(dataset.created_at)}
+                      {organization ? ` · tu rol: ${organization.role}` : ''}
+                    </p>
                   </div>
-                </div>
-              </div>
-
-              <div className="card-body">
-                {manifestLoading ? (
-                  <p className="subtitle">Cargando manifiesto...</p>
-                ) : manifestError ? (
-                  <p className="status-banner danger" role="alert">
-                    {manifestError}
-                  </p>
-                ) : manifest ? (
-                  <div style={{ display: 'grid', gap: '16px' }}>
-                    <div className="grid grid-2">
-                      <div>
-                        <p className="card-note">Identificación</p>
-                        <p style={{ fontWeight: 600, fontSize: '14px' }}>
-                          Versión: {manifest.version_number} (
-                          {manifest.version_id})
-                        </p>
-                      </div>
-                      <div>
-                        <p className="card-note">Checksum Global</p>
-                        <p
-                          className="code-pill"
-                          style={{
-                            wordBreak: 'break-all',
-                            display: 'inline-block',
-                          }}
-                        >
-                          {manifest.global_checksum ||
-                            manifest.manifest_checksum}
-                        </p>
-                      </div>
-                    </div>
-
-                    {manifest.sources && manifest.sources.length > 0 && (
-                      <div
-                        style={{
-                          borderTop: '1px solid var(--border, #e2e8f0)',
-                          paddingTop: '14px',
-                        }}
+                  {versions.length > 0 && (
+                    <label className="label dataset-version-select" htmlFor="dataset-version">
+                      Versión
+                      <select
+                        id="dataset-version"
+                        className="control"
+                        value={version?.id ?? ''}
+                        onChange={(event) => selectVersion(event.target.value)}
                       >
-                        <h3
-                          style={{
-                            fontSize: '14px',
-                            fontWeight: 700,
-                            marginBottom: '10px',
-                          }}
-                        >
-                          Fuentes de Datos
-                        </h3>
-                        <ul
-                          style={{
-                            display: 'grid',
-                            gap: '10px',
-                            listStyle: 'none',
-                            padding: 0,
-                            margin: 0,
-                          }}
-                        >
-                          {manifest.sources.map((source) => (
-                            <li key={source.id} className="queue-card">
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'flex-start',
-                                  gap: '12px',
-                                  flexWrap: 'wrap',
-                                }}
-                              >
-                                <div>
-                                  <p
-                                    style={{
-                                      fontWeight: 600,
-                                      fontSize: '14px',
-                                    }}
-                                  >
-                                    {source.source_name || 'Fuente Desconocida'}
-                                  </p>
-                                  <p
-                                    className="card-note"
-                                    style={{
-                                      fontFamily: 'monospace',
-                                      marginTop: '4px',
-                                    }}
-                                  >
-                                    ID: {source.id}
-                                  </p>
-                                  <p
-                                    className="card-note"
-                                    style={{ fontFamily: 'monospace' }}
-                                  >
-                                    SHA-256: {source.checksum}
-                                  </p>
-                                </div>
-                                <div
-                                  style={{
-                                    display: 'flex',
-                                    gap: '8px',
-                                    flexWrap: 'wrap',
-                                  }}
-                                >
-                                  {source.is_synthetic && (
-                                    <span
-                                      className="badge review"
-                                      title="Advertencia: Datos de prueba sintéticos"
-                                    >
-                                      <span aria-hidden="true">🧪</span>{' '}
-                                      Sintético
-                                    </span>
-                                  )}
-                                  {source.is_experimental && (
-                                    <span
-                                      className="badge reported"
-                                      title="Advertencia: Datos experimentales no calibrados"
-                                    >
-                                      <span aria-hidden="true">⚠️</span>{' '}
-                                      Experimental
-                                    </span>
-                                  )}
-                                  {!source.is_synthetic &&
-                                    !source.is_experimental && (
-                                      <span
-                                        className="badge draft"
-                                        title="Condición de la fuente no informada"
-                                      >
-                                        <span aria-hidden="true">❔</span>{' '}
-                                        Condición no informada
-                                      </span>
-                                    )}
-                                </div>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
+                        {versions.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            v{item.version_number} · {STATE_LABELS[versionState(item)]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+                {dataset.description && (
+                  <div className="card-body">
+                    <p className="subtitle">{dataset.description}</p>
                   </div>
-                ) : (
-                  <p className="subtitle">
-                    El manifiesto no está disponible para esta versión.
-                  </p>
                 )}
-              </div>
-            </section>
-          )}
+              </article>
 
-          {!selectedVersion || selectedVersion.memberships.length === 0 ? (
-            <div className="card card-body">
-              <p className="subtitle">
-                Esta versión todavía no contiene escenas para revisar.
-              </p>
-            </div>
-          ) : (
-            <section aria-label="Escenas de la versión" className="card">
-              <div className="card-head">
-                <div>
-                  <h2>Escenas Incluidas (Memberships)</h2>
-                  <div className="card-note">
-                    Verifica calidad, nubosidad y procedencia antes de emitir el
-                    veredicto de inclusión.
-                  </div>
-                </div>
-                <span className="badge restricted">
-                  {selectedVersion.memberships.length} escena(s) en cola
-                </span>
-              </div>
-
-              <div
-                className="card-body"
-                style={{ display: 'grid', gap: '14px' }}
-              >
-                {selectedVersion.memberships.map((membership) => {
-                  const latestDecision = membership.decisions[0];
-                  const isSaving = savingMembershipId === membership.id;
-                  return (
-                    <article key={membership.id} className="queue-card">
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'flex-start',
-                          gap: '12px',
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <div>
-                          <h2 style={{ fontSize: '15px' }}>
-                            {membership.scene_external_id}
-                          </h2>
-                          <p className="card-note">
-                            Proveedor:{' '}
-                            <strong>{membership.scene_provider}</strong>
-                          </p>
-                        </div>
-                        {latestDecision ? (
-                          <span
-                            className={`badge ${
-                              latestDecision.decision === 'accepted'
-                                ? 'validated'
-                                : 'reported'
-                            }`}
-                          >
-                            {decisionLabels[latestDecision.decision]}
-                          </span>
-                        ) : (
-                          <span className="badge review">
-                            Pendiente de decisión
-                          </span>
-                        )}
+              {!version ? (
+                <section className="card card-body">
+                  <p className="subtitle">Este dataset todavía no tiene versiones.</p>
+                </section>
+              ) : (
+                <>
+                  <section className="grid grid-3 dataset-kpis" aria-label="Resumen de la versión">
+                    <article className="card kpi">
+                      <div className="kpi-icon">S2</div>
+                      <div>
+                        <div className="kpi-value">{summary.total}</div>
+                        <div className="kpi-label">Escenas en la versión</div>
                       </div>
-
-                      {latestDecision && (
-                        <p
-                          style={{
-                            marginTop: '10px',
-                            padding: '8px 12px',
-                            background: 'var(--ice)',
-                            borderRadius: '8px',
-                            fontSize: '12px',
-                          }}
-                        >
-                          Decisión anterior:{' '}
-                          {decisionLabels[latestDecision.decision]}
-                          {latestDecision.reason
-                            ? ` — ${latestDecision.reason}`
-                            : ''}
-                        </p>
-                      )}
-
-                      <form
-                        className="decision-form-grid"
-                        onSubmit={(event) =>
-                          void submitDecision(event, membership.id)
-                        }
-                      >
-                        <label className="label">
-                          Decisión
-                          <select
-                            className="control"
-                            aria-label={`Decisión para ${membership.scene_external_id}`}
-                            value={decisions[membership.id] ?? 'accepted'}
-                            onChange={(event) =>
-                              setDecisions((current) => ({
-                                ...current,
-                                [membership.id]: event.target
-                                  .value as DatasetDecisionValue,
-                              }))
-                            }
-                          >
-                            <option value="accepted">Incluir</option>
-                            <option value="rejected">Excluir</option>
-                          </select>
-                        </label>
-
-                        <label className="label">
-                          Motivo
-                          <textarea
-                            className="control"
-                            aria-label={`Motivo para ${membership.scene_external_id}`}
-                            placeholder="Describe el fundamento técnico o científico de la decisión..."
-                            value={reasons[membership.id] ?? ''}
-                            onChange={(event) =>
-                              setReasons((current) => ({
-                                ...current,
-                                [membership.id]: event.target.value,
-                              }))
-                            }
-                            maxLength={2000}
-                            required
-                            rows={2}
-                          />
-                        </label>
-
-                        <button
-                          type="submit"
-                          disabled={isSaving}
-                          className="btn btn-primary"
-                        >
-                          {isSaving ? 'Guardando...' : 'Guardar decisión'}
-                        </button>
-                      </form>
-
-                      {errors[membership.id] && (
-                        <p
-                          className="status-banner danger"
-                          style={{ marginTop: '12px' }}
-                          role="alert"
-                        >
-                          {errors[membership.id]}
-                        </p>
-                      )}
-                      {successes[membership.id] && (
-                        <p
-                          className="status-banner success"
-                          style={{ marginTop: '12px' }}
-                          role="status"
-                        >
-                          {successes[membership.id]}
-                        </p>
-                      )}
                     </article>
-                  );
-                })}
-              </div>
+                    <article className="card kpi">
+                      <div className="kpi-icon blue">✓</div>
+                      <div>
+                        <div className="kpi-value">{summary.accepted}</div>
+                        <div className="kpi-label">
+                          Aceptadas · {summary.rejected} rechazadas
+                        </div>
+                      </div>
+                    </article>
+                    <article className="card kpi">
+                      <div className="kpi-icon amber">?</div>
+                      <div>
+                        <div className="kpi-value">{summary.undecided}</div>
+                        <div className="kpi-label">Sin decisión</div>
+                      </div>
+                    </article>
+                  </section>
+
+                  <section className="card" aria-label="Estado de la versión">
+                    <div className="card-head">
+                      <div>
+                        <h2>Versión v{version.version_number}</h2>
+                        <p className="card-note">
+                          Creada {formatDate(version.created_at)}
+                          {version.published_at ? ` · publicada ${formatDate(version.published_at)}` : ''}
+                        </p>
+                      </div>
+                      <span className={`badge ${STATE_BADGES[state]}`}>{STATE_LABELS[state]}</span>
+                    </div>
+                    <div className="card-body">
+                      <VersionLifecycle
+                        key={version.id}
+                        versionId={version.id}
+                        state={state}
+                        summary={summary}
+                        canApprove={canApprove}
+                        onChanged={refresh}
+                      />
+                    </div>
+                  </section>
+
+                  {notice && (
+                    <p className="status-banner success" role="status">
+                      {notice}
+                    </p>
+                  )}
+
+                  <section className="card">
+                    <div className="dataset-tabs" role="tablist" aria-label="Secciones de la versión">
+                      {tabs.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="tab"
+                          id={`dataset-tab-${item.id}`}
+                          aria-selected={activeTab === item.id}
+                          aria-controls="dataset-tabpanel"
+                          className={`dataset-tab ${activeTab === item.id ? 'is-active' : ''}`}
+                          onClick={() => setTab(item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div
+                      id="dataset-tabpanel"
+                      role="tabpanel"
+                      aria-labelledby={`dataset-tab-${activeTab}`}
+                    >
+                      {activeTab === 'scenes' && (
+                        <SceneReviewTable
+                          memberships={version.memberships}
+                          canDecide={canApprove}
+                          lockedReason={
+                            locked
+                              ? state === 'APPROVED'
+                                ? 'La versión está aprobada: para cambiar escenas o decisiones, devuélvela a borrador.'
+                                : 'Las escenas y decisiones de esta versión ya no se pueden cambiar.'
+                              : null
+                          }
+                          onDecided={refresh}
+                        />
+                      )}
+                      {activeTab === 'add' && (
+                        <AddScenesPanel
+                          key={version.id}
+                          versionId={version.id}
+                          existingSceneIdentifiers={existingSceneIdentifiers}
+                          onAdded={async (message) => {
+                            setTab('scenes');
+                            await refresh(message);
+                          }}
+                        />
+                      )}
+                      {activeTab === 'training-data' && <TrainingDataPanel />}
+                      {activeTab === 'training-file' && (
+                        <TrainingFilePanel
+                          key={version.id}
+                          versionId={version.id}
+                          datasetName={dataset.name}
+                          versionNumber={version.version_number}
+                        />
+                      )}
+                    </div>
+                  </section>
+                </>
+              )}
             </section>
           )}
-
-          {/* SECCIÓN TAREA S2-139: VISTA DE CANDIDATOS */}
-          <section className="card" aria-label="Candidatos en cuarentena">
-            <div className="card-head">
-              <div>
-                <h2>Bandeja de Entrada: Candidatos de Ingesta</h2>
-                <p className="card-note">
-                  Muestras y observaciones crudas esperando ser evaluadas o ya
-                  descartadas automáticamente (S2-139).
-                </p>
-              </div>
-              <span className="badge draft">Pre-curaduría</span>
-            </div>
-
-            {loadingCandidates ? (
-              <div className="card-body">
-                <p className="subtitle">Cargando candidatos...</p>
-              </div>
-            ) : candidates.length === 0 ? (
-              <div className="card-body">
-                <p className="subtitle">
-                  No hay candidatos pendientes de Ingesta para este dataset.
-                </p>
-              </div>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>ID / Archivo</th>
-                      <th>Procedencia</th>
-                      <th>Estado</th>
-                      <th>Motivo de Exclusión / Nota</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {candidates.map((candidate) => (
-                      <tr
-                        key={candidate.id}
-                        className={
-                          candidate.status === 'REJECTED'
-                            ? 'row-quarantine'
-                            : ''
-                        }
-                      >
-                        <td>
-                          <span className="code-pill">
-                            {candidate.data_uri}
-                          </span>
-                        </td>
-                        <td className="cell-title">
-                          {candidate.source_provider || 'Desconocido'}
-                        </td>
-                        <td>
-                          <span
-                            className={`badge ${
-                              candidate.status === 'REJECTED'
-                                ? 'reported'
-                                : candidate.status === 'APPROVED'
-                                  ? 'validated'
-                                  : 'review'
-                            }`}
-                          >
-                            {candidate.status}
-                          </span>
-                        </td>
-                        <td>{candidate.exclusion_reason || '-'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </>
+        </div>
       )}
     </main>
   );
 }
-
