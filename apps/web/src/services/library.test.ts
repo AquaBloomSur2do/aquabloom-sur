@@ -3,7 +3,6 @@ import { apiClient } from './apiClient';
 import {
   createResource,
   createVersion,
-  decideLibraryReviewRequest,
   deleteVersionFile,
   downloadVersionFile,
   fetchActiveLibraryLakes,
@@ -17,7 +16,6 @@ import {
   listResourceReports,
   reportVersion,
   resolveResourceReport,
-  submitLibraryVersionForReview,
   uploadVersionFile,
 } from './library';
 import type {
@@ -292,28 +290,6 @@ describe('library service', () => {
     expectNoOrganizationHeader();
   });
 
-  it('envía a revisión y decide sin X-Organization-ID', async () => {
-    vi.mocked(apiClient.post).mockResolvedValue({ id: 'review-1' });
-
-    await submitLibraryVersionForReview('version-1');
-    await decideLibraryReviewRequest('review-1', {
-      decision: 'approved',
-      reason: '  Revisión completa.  ',
-    });
-
-    expect(apiClient.post).toHaveBeenCalledWith(
-      'library/versions/version-1/review-requests',
-      undefined,
-      { signal: undefined },
-    );
-    expect(apiClient.post).toHaveBeenCalledWith(
-      'library/review-requests/review-1/decision',
-      { decision: 'approved', reason: 'Revisión completa.' },
-      { signal: undefined },
-    );
-    expectNoOrganizationHeader();
-  });
-
   it('registra una decisión de revisión con el motivo normalizado', async () => {
     const reviewResponse = { review_id: 'review-1' };
     vi.mocked(apiClient.post).mockResolvedValue(reviewResponse);
@@ -333,7 +309,7 @@ describe('library service', () => {
 
   it('rechaza decisiones sin motivo y no envía la solicitud', async () => {
     await expect(
-      decideLibraryReviewRequest('review-1', {
+      reviewLibraryVersion('version-1', {
         decision: 'changes_requested',
         reason: '   ',
       }),

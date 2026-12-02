@@ -149,8 +149,8 @@ paths:
     get:
       summary: Obtener detalle completo y procedencia de una estimación persistida
       description: >
-        Actualmente implementada en apps/scientific y candidata a exposición
-        directa en el API Gateway. Requiere membresía activa y rol autorizado
+        Contrato histórico: la implementaba el servicio scientific, ya eliminado;
+        la API actual no expone esta ruta. Requiere membresía activa y rol autorizado
         (admin, administrador, supervisor, investigador, auditor) o permiso
         predictions:read / catalog:read.
       operationId: getPredictionDetail
@@ -281,8 +281,8 @@ paths:
     post:
       summary: Persistir predicción científica inmutable (Ruta interna)
       description: >
-        Ruta interna de apps/scientific protegida con X-Internal-Token para
-        registrar resultados inmutables en scientific.predictions.
+        Contrato histórico de una ruta interna del servicio scientific (eliminado),
+        protegida con X-Internal-Token, que registraba resultados en scientific.predictions.
       operationId: createInternalPrediction
       tags:
         - Internal

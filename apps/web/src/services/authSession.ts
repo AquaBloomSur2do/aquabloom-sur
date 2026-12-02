@@ -1,5 +1,5 @@
 // Sesión propia de AquaBloom (POST /auth/login, /auth/refresh, /auth/logout).
-// Sustituye a Supabase Auth: los tokens los emite la API y se validan contra
+// Los tokens los emite la API (JWT propio) y se validan contra
 // sesiones revocables en PostgreSQL. Se guardan en sessionStorage (se borran
 // al cerrar la pestaña) y nunca contienen secretos del servidor.
 

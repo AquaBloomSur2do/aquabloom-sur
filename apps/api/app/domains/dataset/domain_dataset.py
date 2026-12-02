@@ -1,5 +1,3 @@
-import hashlib
-import json
 
 from apps.api.app.domains.dataset.review_schemas_dataset import VersionState
 
@@ -7,7 +5,7 @@ TRAINING_VARIABLES = ["temperatura", "clorofila_a", "turbidez", "ph"]
 MAX_TRAINING_FILE_SIZE = 1024 * 1024
 
 # Encabezado del CSV de entrenamiento que genera la publicación (AQU-490) y que
-# consume el worker científico (`apps/scientific/.../regression.py`).
+# usa el entrenamiento científico.
 TRAINING_CSV_HEADER: tuple[str, ...] = ("acquisition_date", "ndci", "chlorophyll_a")
 # Índice espectral que entra al CSV (columna `ndci`).
 TRAINING_SPECTRAL_INDEX = "NDCI"
@@ -55,9 +53,3 @@ def is_version_content_locked(raw_state: str | None) -> bool:
     """
     state_upper = str(raw_state or "DRAFT").upper()
     return state_upper in {"APPROVED", "PUBLISHED", "ARCHIVED"}
-
-
-def generate_deterministic_checksum(data: dict) -> str:
-    """Genera un SHA-256 determinístico basado en el contenido del diccionario."""
-    serialized = json.dumps(data, sort_keys=True).encode("utf-8")
-    return hashlib.sha256(serialized).hexdigest()

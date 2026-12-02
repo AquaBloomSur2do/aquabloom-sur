@@ -32,22 +32,3 @@ class PreparedInputResponse(BaseModel):
     source_key: str
     metadata: dict[str, Any]
     created_at: datetime
-
-
-class ImportCreate(BaseModel):
-    srid: int
-    chlorophyll_a: float
-
-    @field_validator("srid")
-    @classmethod
-    def validate_srid(cls, v: int) -> int:
-        if v != 4326:
-            raise ValueError("El SRID debe ser exactamente 4326")
-        return v
-
-    @field_validator("chlorophyll_a")
-    @classmethod
-    def validate_chlorophyll(cls, v: float) -> float:
-        if v < 0:
-            raise ValueError("chlorophyll_a no puede ser negativo")
-        return v

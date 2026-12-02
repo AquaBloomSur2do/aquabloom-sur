@@ -22,7 +22,7 @@ REQUIRED_REPORT_LINKS = (
     "job_id",
 )
 
-# Expected values from apps/scientific/tests/fixtures/library/sample_library.manifest.json.
+# Expected values from the sample library manifest (its fixture lived in the removed scientific service).
 # Pinning them avoids trusting a checksum calculated from the downloaded content.
 SAMPLE_LIBRARY_SHA256 = "c2a25f7fb98e601422a5a774fb127e03be3cd9363f17ac5a09e0f3d456133e3b"
 SAMPLE_LIBRARY_SIZE_BYTES = 238

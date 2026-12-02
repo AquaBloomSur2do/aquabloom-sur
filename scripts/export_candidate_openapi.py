@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -72,27 +71,6 @@ CLIENT_OPERATION_EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
                     }
                 ],
                 "meta": {"total": 1, "page": 1, "page_size": 10},
-            },
-        },
-    },
-    ("/api/v1/library/status", "get"): {
-        "response": {
-            "name": "modulo_biblioteca_habilitado",
-            "summary": "Estado de arranque y autorización del módulo de biblioteca",
-            "value": {
-                "module": "library",
-                "status": "ready",
-                "enabled": True,
-                "environment": "staging",
-                "authorization": {
-                    "provider": "core_supabase_jwt_rbac",
-                    "required_permission": "catalog:read",
-                    "authenticated_subject": "11111111-1111-4111-8111-111111111111",
-                },
-                "routes": [
-                    "/api/v1/library/resources",
-                    "/api/v1/library/status",
-                ],
             },
         },
     },
@@ -174,16 +152,6 @@ CLIENT_OPERATION_EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
                     "status": "draft",
                     "created_at": "2026-11-28T12:00:00Z",
                 },
-            },
-        },
-    },
-    ("/api/v1/library/review-requests/{review_request_id}/decision", "post"): {
-        "request": {
-            "name": "aprobar_solicitud_revision",
-            "summary": "Decisión de aprobación por un revisor autorizado",
-            "value": {
-                "decision": "approved",
-                "reason": "Metadatos, atribución y licencia validados.",
             },
         },
     },
@@ -293,8 +261,6 @@ def load_live_gateway_openapi() -> dict[str, Any]:
     repo_root = str(Path(__file__).resolve().parents[1])
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
-    os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-    os.environ.setdefault("SUPABASE_KEY", "openapi-export-placeholder-key")
 
     from apps.api.app.main import app
 

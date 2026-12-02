@@ -78,14 +78,6 @@ def reset_client(client: CopernicusPreviewClient | None = None) -> None:
         _cache.clear()
 
 
-def is_available() -> bool:
-    try:
-        _get_client()
-    except PreviewDisabledError:
-        return False
-    return True
-
-
 def _lake_bounds(lake_id: UUID) -> Bounds:
     lake = model_lakes.get_active_lake(lake_id)
     if lake is None:

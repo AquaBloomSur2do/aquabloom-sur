@@ -3,7 +3,7 @@
 Orquesta y registra de forma auditable las tres dimensiones exigidas para el
 commit de entrega:
 1. Análisis estático (`ruff check`, `pnpm run lint`, `pnpm run build`).
-2. Pruebas críticas (`pytest` en API, Satellite, Scientific y `Vitest` en Web).
+2. Pruebas críticas (`pytest` en API y `Vitest` en Web).
 3. Comprobación determinista de secretos sobre todos los archivos rastreados
    por Git (claves privadas, tokens, archivos `.env` rastreados y credenciales
    hardcodeadas, redactando siempre cualquier coincidencia).
@@ -444,18 +444,6 @@ def build_default_ci_steps(
             repo_root,
         ),
         (
-            "Ruff · Satellite",
-            "static_analysis",
-            [ruff_bin, "check", "apps/satellite/"],
-            repo_root,
-        ),
-        (
-            "Ruff · Scientific",
-            "static_analysis",
-            [ruff_bin, "check", "apps/scientific/"],
-            repo_root,
-        ),
-        (
             "Ruff · Scripts",
             "static_analysis",
             [ruff_bin, "check", "scripts/"],
@@ -477,18 +465,6 @@ def build_default_ci_steps(
             "Pytest · API",
             "critical_tests",
             [sys.executable, "-m", "pytest", "apps/api/tests/", "-q"],
-            repo_root,
-        ),
-        (
-            "Pytest · Satellite",
-            "critical_tests",
-            [sys.executable, "-m", "pytest", "apps/satellite/tests/", "-q"],
-            repo_root,
-        ),
-        (
-            "Pytest · Scientific",
-            "critical_tests",
-            [sys.executable, "-m", "pytest", "apps/scientific/tests/", "-q"],
             repo_root,
         ),
         (
@@ -519,8 +495,6 @@ def execute_candidate_ci(
     full_sha, short_sha = resolve_git_commit_info(repo_root)
     base_env = os.environ.copy()
     base_env["PYTHONPATH"] = str(repo_root)
-    base_env.setdefault("SUPABASE_URL", "https://example.supabase.co")
-    base_env.setdefault("SUPABASE_KEY", "test-key")
 
     checks: list[CheckResult] = []
     if not secrets_only:

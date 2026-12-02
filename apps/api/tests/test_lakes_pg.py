@@ -1,7 +1,7 @@
 """`GET /api/v1/lakes`, `GET /api/v1/lakes/{lake_id}` y `POST /api/v1/lakes` contra
 PostgreSQL REAL (esquema desplegado, `schema_pg_real.sql`).
 
-Sin FakeSupabase, sin mocks de BD y sin `dependency_overrides`: usuarios, lagos,
+Sin mocks de BD y sin `dependency_overrides`: usuarios, lagos,
 estaciones y auditoría son filas sintéticas reales que se borran por id al terminar.
 Cada prueba usa una región propia para que los totales no dependan de otras filas.
 """

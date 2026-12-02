@@ -285,7 +285,7 @@ def probe_catalog_endpoint(
             ok=True,
             duration_ms=duration_ms,
             detail=(
-                f"Ruta de catálogo montada (HTTP {status_code} sin Supabase "
+                f"Ruta de catálogo montada (HTTP {status_code} sin PostgreSQL "
                 "en entorno aislado)."
             ),
         )
@@ -396,11 +396,7 @@ def _run_worktree_check(
     port = _find_free_port()
     base_url = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
-    env.setdefault("SUPABASE_URL", "https://example.supabase.co")
-    env.setdefault("SUPABASE_KEY", "staging-rollback-rehearsal-key")
     env["ENVIRONMENT"] = "staging"
-    env["SATELLITE_SERVICE_URL"] = "http://satellite:8002"
-    env["SCIENTIFIC_SERVICE_URL"] = "http://scientific:8003"
     env["GIT_SHA"] = revision
     env["APP_VERSION"] = revision
     env["PYTHONPATH"] = str(worktree_dir)
@@ -580,7 +576,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-catalog-unavailable",
         action="store_true",
-        help="Acepta HTTP 500/502/503 en catálogo si no hay Supabase real.",
+        help="Acepta HTTP 500/502/503 en catálogo si no hay PostgreSQL real.",
     )
     parser.add_argument(
         "--format",

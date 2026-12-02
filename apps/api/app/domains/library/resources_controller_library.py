@@ -17,15 +17,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
 
 from apps.api.app.core.auth import get_current_principal
 from apps.api.app.core.handlers import (
-    build_error_response,
     resolve_request_correlation_id,
 )
 from apps.api.app.domains.library import resources_service_library as service
 from apps.api.app.domains.library.access_service_library import LibraryRuleError
+from apps.api.app.domains.library.errors_controller_library import (
+    rule_error_body,
+    rule_error_response,
+)
 from apps.api.app.domains.library.resources_schemas_library import (
     ResourceInput,
     ResourceListOutput,
@@ -35,38 +37,14 @@ from apps.api.app.domains.library.resources_schemas_library import (
 router = APIRouter(prefix="/api/v1/library", tags=["Library"])
 
 
-def _rule_error_body(description: str, code: str) -> dict[str, Any]:
-    return {
-        "description": description,
-        "content": {
-            "application/json": {
-                "example": {
-                    "error": code,
-                    "message": description,
-                    "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
-                }
-            }
-        },
-    }
-
-
-def _rule_error_response(request: Request, exc: LibraryRuleError) -> JSONResponse:
-    return build_error_response(
-        request,
-        status_code=exc.status_code,
-        error=exc.code,
-        message=exc.message,
-    )
-
-
 @router.post(
     "/resources",
     response_model=VersionOutput,
     status_code=status.HTTP_201_CREATED,
     responses={
-        400: _rule_error_body("Lago no disponible.", "invalid_request"),
-        403: _rule_error_body("Sin permiso de autor de biblioteca.", "forbidden"),
-        409: _rule_error_body("Límite de recursos alcanzado.", "version_conflict"),
+        400: rule_error_body("Lago no disponible.", "invalid_request"),
+        403: rule_error_body("Sin permiso de autor de biblioteca.", "forbidden"),
+        409: rule_error_body("Límite de recursos alcanzado.", "version_conflict"),
         429: {
             "description": "Límite de escrituras de biblioteca; incluye Retry-After."
         },
@@ -85,7 +63,7 @@ async def create_library_resource(
             correlation_id=resolve_request_correlation_id(request),
         )
     except LibraryRuleError as exc:
-        return _rule_error_response(request, exc)
+        return rule_error_response(request, exc)
 
 
 @router.get("/resources", response_model=ResourceListOutput)
@@ -108,7 +86,7 @@ async def list_library_resources(
     "/resources/{resource_id}",
     response_model=VersionOutput,
     responses={
-        404: _rule_error_body("Recurso o versión visible ausente.", "not_found")
+        404: rule_error_body("Recurso o versión visible ausente.", "not_found")
     },
 )
 async def get_library_resource(
@@ -121,4 +99,4 @@ async def get_library_resource(
             service.get_resource, resource_id, principal=principal
         )
     except LibraryRuleError as exc:
-        return _rule_error_response(request, exc)
+        return rule_error_response(request, exc)

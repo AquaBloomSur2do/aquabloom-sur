@@ -38,13 +38,13 @@ def test_secret_scanner_detects_real_credentials_and_redacts_output():
 def test_secret_scanner_ignores_safe_placeholders_and_env_examples(tmp_path: Path):
     env_example = tmp_path / ".env.example"
     env_example.write_text(
-        "SUPABASE_URL=https://example.supabase.co\n"
-        "SUPABASE_KEY=<SUPABASE_SERVICE_KEY>\n"
+        "DATABASE_URL=postgresql://<usuario>:<clave>@localhost:5432/aquabloom\n"
+        "JWT_SECRET=<JWT_SECRET>\n"
         "INTERNAL_SERVICE_TOKEN=test-placeholder-token-value\n",
         encoding="utf-8",
     )
     real_env = tmp_path / ".env"
-    real_env.write_text("SUPABASE_KEY=irrelevant\n", encoding="utf-8")
+    real_env.write_text("JWT_SECRET=irrelevant\n", encoding="utf-8")
 
     scanned, findings = scan_files_for_secrets(tmp_path, [env_example, real_env])
 

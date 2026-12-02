@@ -1,7 +1,7 @@
 """Escenas (`GET /api/v1/scenes`, `GET /api/v1/lakes/{lake_id}/scenes`) y estimaciones
 (`GET /api/v1/lakes/{lake_id}/estimates`) contra PostgreSQL REAL (`schema_pg_real.sql`).
 
-Sin FakeSupabase, sin mocks de BD y sin `dependency_overrides`: lagos, estaciones,
+Sin mocks de BD y sin `dependency_overrides`: lagos, estaciones,
 escenas, modelos, estimaciones y resultados satelitales son filas SINTÉTICAS reales
 que se borran por id al terminar. Al final de cada prueba se verifica que no quede
 ninguna fila residual en las tablas usadas.
@@ -19,7 +19,6 @@ from starlette.routing import NoMatchFound
 
 from apps.api.app.core import database
 from apps.api.app.core.database import Jsonb
-from apps.api.app.gateway import service_gateway
 from apps.api.tests.test_openapi_contracts import assert_response_matches_openapi
 
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
@@ -437,10 +436,6 @@ def test_scenes_valida_parametros_con_422(api_client, create_pg_user, params):
 def test_scenes_ya_no_pasa_por_el_proxy_hacia_satellite(
     api_client, create_pg_user, lake_with_scenes, monkeypatch
 ):
-    def _proxy_prohibido(*_args, **_kwargs):
-        raise AssertionError("/api/v1/scenes no debe reenviarse a satellite")
-
-    monkeypatch.setattr(service_gateway.httpx, "AsyncClient", _proxy_prohibido)
     user = create_pg_user()
 
     response = api_client.get(

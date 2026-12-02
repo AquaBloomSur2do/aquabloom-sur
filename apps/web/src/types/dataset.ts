@@ -47,47 +47,6 @@ export interface ReviewDataset {
   versions: DatasetVersion[];
 }
 
-export interface DatasetDecisionInput {
-  decision: DatasetDecisionValue;
-  reason: string;
-}
-
-export interface DatasetCandidate {
-  id: string;
-  lake_id: string;
-  data_uri: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
-  submitted_at: string;
-  exclusion_reason?: string; // Motivo de exclusión si aplica
-  source_provider?: string;  // Procedencia
-}
-
-export interface ManifestItem {
-  id: string;
-  source_name?: string | null;
-  checksum: string;
-  is_synthetic?: boolean;
-  is_experimental?: boolean;
-}
-
-export interface ManifestRule {
-  id: string;
-  description: string;
-  checksum: string;
-}
-
-export interface DatasetManifest {
-  dataset_id: string;
-  version_id: string;
-  version_number: string;
-  records: ManifestItem[];
-  sources: ManifestItem[];
-  observations: ManifestItem[];
-  rules: ManifestRule[];
-  manifest_checksum: string;
-  global_checksum?: string;
-}
-
 // --- Contrato real de la API en PostgreSQL (AQU-490 / AQU-491) ---
 
 /** Estados del ciclo de vida de una versión (en MAYÚSCULAS en `state`). */

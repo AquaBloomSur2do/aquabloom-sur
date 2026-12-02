@@ -7,8 +7,6 @@ on:
     branches: [main]
     paths:
       - "apps/api/**"
-      - "apps/satellite/app/**"
-      - "apps/scientific/app/**"
       - ".dockerignore"
       - ".github/workflows/deploy-api-kubero.yml"
   workflow_dispatch:

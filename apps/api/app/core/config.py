@@ -15,7 +15,6 @@ from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REDACTED_VALUE = "[REDACTED]"
-ALLOWED_URL_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 STRICT_STARTUP_ENVIRONMENTS: frozenset[str] = frozenset(
     {"staging", "production"}
 )
@@ -44,7 +43,6 @@ SENSITIVE_ENV_MARKERS: tuple[str, ...] = (
     "PASSWORD",
     "PASSWD",
 )
-CONTROL_OR_SPACE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
 # Sin STORAGE_ROOT (solo fuera de producción) los archivos van a una carpeta temporal.
 DEFAULT_LOCAL_STORAGE_DIRNAME = "aquabloom-storage"
 
@@ -134,63 +132,6 @@ def sanitize_url_for_diagnostic(
     return redact_sensitive_text(rebuilt, secret_values)
 
 
-def _find_url_error_reason(value: str) -> str | None:
-    """Evalúa una URL no vacía y devuelve la razón de invalidez si existe."""
-    if CONTROL_OR_SPACE_RE.search(value):
-        return "contiene espacios o caracteres de control no permitidos."
-
-    try:
-        parsed = urlsplit(value)
-        port = parsed.port
-    except ValueError:
-        return "formato de URL o puerto inválido."
-
-    scheme = parsed.scheme.lower()
-    reason: str | None = None
-    if scheme not in ALLOWED_URL_SCHEMES:
-        scheme_label = scheme or "ausente"
-        reason = (
-            f"esquema '{scheme_label}' no permitido; "
-            "se requiere 'http' o 'https'."
-        )
-    elif not parsed.hostname:
-        reason = "falta el host en la URL de dependencia."
-    elif parsed.username is not None or parsed.password is not None:
-        reason = "no debe incluir credenciales embebidas en la URL."
-    elif port is not None and not (1 <= port <= 65535):
-        reason = "puerto fuera de rango válido (1-65535)."
-    return reason
-
-
-def validate_dependency_url(
-    variable: str,
-    raw_url: str | None,
-    *,
-    secret_values: Iterable[str] = (),
-) -> ConfigValidationIssue | None:
-    """Valida que una URL de dependencia sea HTTP(S) válida y sin credenciales."""
-    if raw_url is None or not raw_url.strip():
-        return ConfigValidationIssue(
-            variable=variable,
-            reason=(
-                "valor vacío o no definido; "
-                "se requiere una URL http/https válida."
-            ),
-            sanitized_value="<vacía>",
-        )
-
-    value = raw_url.strip()
-    reason = _find_url_error_reason(value)
-    if reason is None:
-        return None
-
-    return ConfigValidationIssue(
-        variable=variable,
-        reason=reason,
-        sanitized_value=sanitize_url_for_diagnostic(value, secret_values),
-    )
-
-
 def decode_mfa_encryption_key(raw: str) -> bytes:
     """Decodifica `MFA_ENCRYPTION_KEY` de forma ESTRICTA (única implementación).
 
@@ -221,8 +162,6 @@ def _collect_secret_values(cfg: Settings) -> list[str]:
         "database_url",
         "jwt_secret",
         "mfa_encryption_key",
-        "supabase_key",
-        "supabase_jwt_secret",
         "internal_service_token",
     ):
         secret_obj = getattr(cfg, attr, None)
@@ -258,21 +197,7 @@ def build_startup_diagnostic(
     )
     dependencies: dict[str, str] = {
         "DATABASE_URL": sanitize_url_for_diagnostic(database_url, secret_values),
-        "SATELLITE_SERVICE_URL": sanitize_url_for_diagnostic(
-            cfg.satellite_service_url, secret_values
-        ),
-        "SCIENTIFIC_SERVICE_URL": sanitize_url_for_diagnostic(
-            cfg.scientific_service_url, secret_values
-        ),
     }
-    if cfg.core_api_url is not None:
-        dependencies["CORE_API_URL"] = sanitize_url_for_diagnostic(
-            cfg.core_api_url, secret_values
-        )
-    if cfg.supabase_url is not None:
-        dependencies["SUPABASE_URL"] = sanitize_url_for_diagnostic(
-            cfg.supabase_url, secret_values
-        )
 
     return {
         "environment": cfg.environment,
@@ -281,8 +206,6 @@ def build_startup_diagnostic(
         "credentials": {
             "DATABASE_URL": _credential_status(cfg.database_url),
             "JWT_SECRET": _credential_status(cfg.jwt_secret),
-            "SUPABASE_KEY": _credential_status(cfg.supabase_key),
-            "SUPABASE_JWT_SECRET": _credential_status(cfg.supabase_jwt_secret),
             "INTERNAL_SERVICE_TOKEN": _credential_status(
                 cfg.internal_service_token
             ),
@@ -296,48 +219,6 @@ def build_startup_diagnostic(
             for issue in issues
         ],
     }
-
-
-def _validate_gateway_limits(
-    cfg: Settings,
-    issues: list[ConfigValidationIssue],
-) -> None:
-    if cfg.gateway_upstream_timeout_seconds <= 0:
-        issues.append(
-            ConfigValidationIssue(
-                variable="GATEWAY_UPSTREAM_TIMEOUT_SECONDS",
-                reason="debe ser mayor a 0 segundos.",
-                sanitized_value=str(cfg.gateway_upstream_timeout_seconds),
-            )
-        )
-    if cfg.gateway_connect_timeout_seconds <= 0:
-        issues.append(
-            ConfigValidationIssue(
-                variable="GATEWAY_CONNECT_TIMEOUT_SECONDS",
-                reason="debe ser mayor a 0 segundos.",
-                sanitized_value=str(cfg.gateway_connect_timeout_seconds),
-            )
-        )
-    elif (
-        cfg.gateway_upstream_timeout_seconds > 0
-        and cfg.gateway_connect_timeout_seconds
-        > cfg.gateway_upstream_timeout_seconds
-    ):
-        issues.append(
-            ConfigValidationIssue(
-                variable="GATEWAY_CONNECT_TIMEOUT_SECONDS",
-                reason="no puede exceder GATEWAY_UPSTREAM_TIMEOUT_SECONDS.",
-                sanitized_value=str(cfg.gateway_connect_timeout_seconds),
-            )
-        )
-    if cfg.gateway_max_request_body_bytes <= 0:
-        issues.append(
-            ConfigValidationIssue(
-                variable="GATEWAY_MAX_REQUEST_BODY_BYTES",
-                reason="debe ser mayor a 0 bytes.",
-                sanitized_value=str(cfg.gateway_max_request_body_bytes),
-            )
-        )
 
 
 def _probe_writable_directory(path: Path) -> None:
@@ -420,24 +301,6 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
     secret_values = _collect_secret_values(cfg)
     issues: list[ConfigValidationIssue] = []
 
-    url_checks: list[tuple[str, str | None]] = [
-        ("SATELLITE_SERVICE_URL", cfg.satellite_service_url),
-        ("SCIENTIFIC_SERVICE_URL", cfg.scientific_service_url),
-    ]
-    if cfg.core_api_url is not None:
-        url_checks.append(("CORE_API_URL", cfg.core_api_url))
-    if cfg.supabase_url is not None:
-        url_checks.append(("SUPABASE_URL", cfg.supabase_url))
-
-    for env_var, raw_url in url_checks:
-        issue = validate_dependency_url(
-            env_var,
-            raw_url,
-            secret_values=secret_values,
-        )
-        if issue is not None:
-            issues.append(issue)
-
     if cfg.database_url is None or not cfg.database_url.get_secret_value().strip():
         issues.append(
             ConfigValidationIssue(
@@ -449,19 +312,9 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
 
     optional_secrets: tuple[tuple[str, SecretStr | None, str], ...] = (
         (
-            "SUPABASE_KEY",
-            cfg.supabase_key,
-            "credencial legada definida pero vacía.",
-        ),
-        (
             "INTERNAL_SERVICE_TOKEN",
             cfg.internal_service_token,
             "token interno definido pero vacío.",
-        ),
-        (
-            "SUPABASE_JWT_SECRET",
-            cfg.supabase_jwt_secret,
-            "secreto JWT definido pero vacío.",
         ),
         (
             "COPERNICUS_CLIENT_ID",
@@ -484,7 +337,6 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
                 )
             )
 
-    _validate_gateway_limits(cfg, issues)
     _validate_storage(cfg, issues)
 
     diagnostic = build_startup_diagnostic(
@@ -504,22 +356,15 @@ def validate_startup_configuration(cfg: Settings) -> dict[str, Any]:
 class Settings(BaseSettings):
     environment: str = "development"
     cors_origins: str = "http://localhost:5173"
-    core_api_url: str | None = None
-    satellite_service_url: str = "http://satellite:8000"
-    scientific_service_url: str = "http://scientific:8000"
     internal_service_token: SecretStr | None = None
     git_sha: str | None = None
     app_version: str | None = None
-    library_module_enabled: bool = False
     app_revision: str = Field(
         default="",
         validation_alias=AliasChoices("APP_REVISION", "GIT_SHA"),
     )
-    gateway_upstream_timeout_seconds: float = 10.0
-    gateway_connect_timeout_seconds: float = 3.0
-    gateway_max_request_body_bytes: int = 10 * 1024 * 1024
 
-    # PostgreSQL + PostGIS propio y JWT propio (RNF-03: solo desde el entorno).
+    # PostgreSQL propio y JWT propio (RNF-03: solo desde el entorno).
     database_url: SecretStr | None = None
     jwt_secret: SecretStr
     jwt_issuer: str = "aquabloom-sur"
@@ -543,11 +388,6 @@ class Settings(BaseSettings):
     satellite_preview_enabled: bool = False
     copernicus_client_id: SecretStr | None = None
     copernicus_client_secret: SecretStr | None = None
-
-    # Legado Supabase: opcional y sin uso en el núcleo; se elimina al terminar Tanda 1.
-    supabase_url: str | None = None
-    supabase_key: SecretStr | None = None
-    supabase_jwt_secret: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=(".env", "apps/api/.env", "../../.env"),

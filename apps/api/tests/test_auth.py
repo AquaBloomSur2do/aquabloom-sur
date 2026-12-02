@@ -1,4 +1,3 @@
-import os
 import time
 
 import pytest
@@ -7,75 +6,15 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_KEY", "test-service-key")
-os.environ.setdefault("SUPABASE_JWT_SECRET", "test-secret")
-
-# Importamos la clase original de Supabase para interceptarla desde la raíz
-from supabase.client import Client as SupabaseClient
-
 from apps.api.app.core import auth
 from apps.api.app.main import app
 
 # Usuarios reales en PostgreSQL: los permisos salen de public.users (get_current_user).
 pytest_plugins = ("apps.api.tests.pg_fixtures",)
 
-# Datos falsos exactos para evitar que los validadores de la API colapsen
-fake_data = [
-    {
-        "id": "11111111-1111-1111-1111-111111111111",
-        "name": "Lago admin",
-        "region": "Araucania",
-        "description": "Creación autorizada",
-        "geom": {"type": "Polygon", "coordinates": [[[0, 0], [5, 0], [5, 5], [0, 0]]]},
-        "status": "active",
-        "created_at": "2024-01-01T00:00:00Z",
-        "updated_at": "2024-01-01T00:00:00Z",
-    }
-]
-
-
-class FakeResponse:
-    def __init__(self, data=None):
-        self.data = fake_data if data is None else data
-        self.count = len(self.data)
-
-
-class MagicSupabaseMock:
-    def __init__(self):
-        self.inserted_data = None
-
-    def __call__(self, *args, **kwargs):
-        return self
-
-    def insert(self, payload, *args, **kwargs):
-        self.inserted_data = payload
-        return self
-
-    def execute(self, *args, **kwargs):
-        response = FakeResponse()
-        if self.inserted_data is not None:
-            response.data = [
-                {
-                    **self.inserted_data,
-                    "id": fake_data[0]["id"],
-                    "status": "active",
-                    "created_at": fake_data[0]["created_at"],
-                    "updated_at": fake_data[0]["updated_at"],
-                }
-            ]
-        return response
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: self
-
 
 @pytest.fixture
-def client(monkeypatch):
-    # PARCHE MAESTRO: Intercepta cualquier uso de Supabase en todo el proyecto
-    # garantizando que ninguna prueba intente conectarse a internet.
-    monkeypatch.setattr(SupabaseClient, "table", lambda self, name: MagicSupabaseMock())
-
+def client():
     app.dependency_overrides.clear()
     with TestClient(app) as test_client:
         yield test_client
@@ -90,135 +29,6 @@ dummy_payload = {
 }
 
 
-class FakeTable:
-    def __init__(self, db, table_name):
-        self.db = db
-        self.table_name = table_name
-        self._filters = {}
-        self._payload = None
-        self._count = False
-        self._range = None
-
-    def select(self, *args, **kwargs):
-        self._count = kwargs.get("count") == "exact"
-        return self
-
-    def upsert(self, payload, **kwargs):
-        self._payload = payload
-        return self
-
-    def eq(self, field, value):
-        self._filters[field] = ("eq", value)
-        return self
-
-    def neq(self, field, value):
-        self._filters[field] = ("neq", value)
-        return self
-
-    def ilike(self, field, value):
-        self._filters[field] = ("ilike", value)
-        return self
-
-    def range(self, start, end):
-        self._range = (start, end)
-        return self
-
-    def maybe_single(self):
-        return self
-
-    def execute(self):
-        if self.table_name == "profiles":
-            return type(
-                "Response",
-                (),
-                {
-                    "data": [
-                        {
-                            "id": "123e4567-e89b-12d3-a456-426614174000",
-                            "email": "user@test.com",
-                        }
-                    ]
-                },
-            )()
-        if self.table_name == "memberships":
-            return type(
-                "Response",
-                (),
-                {
-                    "data": [
-                        {
-                            "id": "11111111-1111-1111-1111-111111111111",
-                            "user_id": "123e4567-e89b-12d3-a456-426614174000",
-                            "role": "admin",
-                            "status": "active",
-                            "organization": {
-                                "id": "22222222-2222-2222-2222-222222222222",
-                                "name": "Org",
-                                "status": "active",
-                            },
-                        }
-                    ]
-                },
-            )()
-        if self.table_name == "lakes":
-            rows = list(self.db.tables.get("lakes", []))
-            for field, (op, value) in self._filters.items():
-                if op == "eq":
-                    rows = [item for item in rows if str(item.get(field)) == str(value)]
-                elif op == "neq":
-                    rows = [item for item in rows if str(item.get(field)) != str(value)]
-                elif op == "ilike":
-                    pattern = value.replace("%", "").lower()
-                    rows = [
-                        item
-                        for item in rows
-                        if pattern in str(item.get(field, "")).lower()
-                    ]
-            if self._range is not None:
-                start, end = self._range
-                rows = rows[start : end + 1]
-            return type("Response", (), {"data": rows, "count": len(rows)})()
-        return type("Response", (), {"data": []})()
-
-
-class FakeSupabase:
-    def __init__(self):
-        self.tables = {
-            "lakes": [
-                {
-                    "id": "11111111-1111-1111-1111-111111111111",
-                    "name": "Lago Villarrica",
-                    "region": "Araucania",
-                    "description": "Creación autorizada",
-                    "geom": {
-                        "type": "Polygon",
-                        "coordinates": [[[0, 0], [5, 0], [5, 5], [0, 0]]],
-                    },
-                    "status": "active",
-                    "created_at": "2024-01-01T00:00:00Z",
-                    "updated_at": "2024-01-01T00:00:00Z",
-                }
-            ],
-            "profiles": [],
-            "memberships": [
-                {
-                    "id": "11111111-1111-1111-1111-111111111111",
-                    "user_id": "123e4567-e89b-12d3-a456-426614174000",
-                    "role": "admin",
-                    "status": "active",
-                    "organization": {
-                        "id": "22222222-2222-2222-2222-222222222222",
-                        "name": "Org",
-                        "status": "active",
-                    },
-                }
-            ],
-        }
-
-    def table(self, table_name):
-        return FakeTable(self, table_name)
-
-
 def test_token_ausente(client):
     response = client.post("/api/v1/lakes", json=dummy_payload)
     assert response.status_code == 401
@@ -230,7 +40,7 @@ def test_token_vencido(client):
     def mock_expired():
         raise HTTPException(status_code=401, detail="Token expired")
 
-    app.dependency_overrides[auth.verify_supabase_jwt] = mock_expired
+    app.dependency_overrides[auth.verify_bearer_token] = mock_expired
 
     response = client.post("/api/v1/lakes", json=dummy_payload)
     assert response.status_code == 401
@@ -257,7 +67,7 @@ def test_verifica_token_propio_hs256():
     )
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
-    payload = auth.verify_supabase_jwt(credentials)
+    payload = auth.verify_bearer_token(credentials)
 
     assert payload["sub"] == "11111111-1111-1111-1111-111111111111"
     assert payload["iss"] == auth.settings.jwt_issuer
@@ -280,5 +90,5 @@ def test_rechaza_token_es256_aunque_tenga_emisor_valido():
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
     with pytest.raises(auth.AuthException) as exc_info:
-        auth.verify_supabase_jwt(credentials)
+        auth.verify_bearer_token(credentials)
     assert exc_info.value.details == {"code": "INVALID_TOKEN"}

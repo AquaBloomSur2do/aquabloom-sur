@@ -1,17 +1,16 @@
-"""Comprobación de salud de dependencias del piloto desde el Gateway (S3-28)."""
+"""Salud de la API y de su base de datos (S3-28): `/health/dependencies` y `/gateway/health`."""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 from typing import Annotated, Any, Literal, TypedDict
 
-import httpx
-from fastapi import APIRouter, Depends, Request, Security
+from fastapi import APIRouter, Depends, Security
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from apps.api.app.core.auth import get_current_user, verify_supabase_jwt
+from apps.api.app.core.auth import get_current_user, verify_bearer_token
 from apps.api.app.core.config import Settings, settings
 from apps.api.app.core.database import (
     DatabaseNotConfiguredError,
@@ -20,12 +19,7 @@ from apps.api.app.core.database import (
 )
 from apps.api.app.core.system import API_VERSION, SERVICE_NAME
 
-HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
-SATELLITE_HEALTH_PATH = "/health"
-SCIENTIFIC_HEALTH_PATH = "/api/v1/health"
-
 DatabaseChecker = Callable[[], dict[str, Any]]
-HttpClientFactory = Callable[[float], httpx.AsyncClient]
 
 router = APIRouter(tags=["System"])
 
@@ -36,7 +30,6 @@ class DependencyHealth(BaseModel):
     status: Literal["ok", "degraded", "error"]
     healthy: bool
     detail: str
-    http_status: int | None = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -59,8 +52,6 @@ class GatewayDependenciesStatus(BaseModel):
     """Estado resumido de dependencias para `GET /api/v1/gateway/health`."""
 
     core_database: Literal["ok", "error"]
-    satellite: Literal["ok", "unavailable"]
-    scientific: Literal["ok", "unavailable"]
 
     model_config = ConfigDict(extra="forbid")
 
@@ -92,17 +83,8 @@ def get_database_health_checker() -> DatabaseChecker:
     return check_database_connection
 
 
-def _default_http_client_factory(timeout_seconds: float) -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=timeout_seconds)
-
-
-def get_health_http_client_factory() -> HttpClientFactory:
-    """Proveedor inyectable del cliente HTTP asíncrono para sondeos de salud."""
-    return _default_http_client_factory
-
-
 def _authenticate_gateway_health(
-    payload: Annotated[dict[str, Any], Security(verify_supabase_jwt)],
+    payload: Annotated[dict[str, Any], Security(verify_bearer_token)],
 ) -> GatewayAuthContext:
     """Valida el Bearer token del endpoint de salud del Gateway.
 
@@ -112,7 +94,7 @@ def _authenticate_gateway_health(
       (responde `401` si el usuario está inactivo o la sesión fue revocada).
     - Base de datos caída o no configurada (`DatabaseUnavailableError` /
       `DatabaseNotConfiguredError`): únicamente se valida la firma criptográfica
-      y vigencia del JWT (`verify_supabase_jwt`) y se devuelve `database_down=True`
+      y vigencia del JWT (`verify_bearer_token`) y se devuelve `database_down=True`
       para emitir de inmediato el `503` con la forma del contrato
       (`core_database: "error"`), evitando un segundo timeout contra el pool. Este
       atajo solo aplica a JWT con firma válida y la respuesta no expone datos de
@@ -163,156 +145,27 @@ def _build_database_dependency_health(
     )
 
 
-def _evaluate_http_health_response(
-    response: httpx.Response,
-) -> DependencyHealth:
-    """Evalúa la respuesta HTTP de un microservicio sin exponer datos internos."""
-    if response.status_code != 200:
-        return DependencyHealth(
-            status="error",
-            healthy=False,
-            detail=f"Respuesta HTTP inesperada ({response.status_code}).",
-            http_status=response.status_code,
-        )
-
-    try:
-        payload = response.json()
-    except ValueError:
-        return DependencyHealth(
-            status="error",
-            healthy=False,
-            detail="Respuesta de salud con formato inválido.",
-            http_status=response.status_code,
-        )
-
-    if not isinstance(payload, dict):
-        return DependencyHealth(
-            status="error",
-            healthy=False,
-            detail="Respuesta de salud con formato inválido.",
-            http_status=response.status_code,
-        )
-
-    reported_status = str(payload.get("status", "")).strip().lower()
-    if reported_status == "ok":
-        return DependencyHealth(
-            status="ok",
-            healthy=True,
-            detail="Servicio operativo.",
-            http_status=response.status_code,
-        )
-
-    status_label = reported_status or "desconocido"
-    return DependencyHealth(
-        status="degraded",
-        healthy=False,
-        detail=f"El servicio reportó estado '{status_label}'.",
-        http_status=response.status_code,
-    )
-
-
-async def probe_http_dependency(
-    client: httpx.AsyncClient,
-    *,
-    base_url: str,
-    health_path: str,
-    headers: dict[str, str],
-) -> DependencyHealth:
-    """Consulta el endpoint de salud de un microservicio con error controlado."""
-    normalized_base = base_url.strip().rstrip("/")
-    if not normalized_base:
-        return DependencyHealth(
-            status="error",
-            healthy=False,
-            detail="URL del servicio no configurada.",
-        )
-
-    target_url = f"{normalized_base}{health_path}"
-    try:
-        response = await client.get(target_url, headers=headers)
-    except httpx.TimeoutException:
-        return DependencyHealth(
-            status="error",
-            healthy=False,
-            detail="Tiempo de espera agotado al consultar el servicio.",
-        )
-    except httpx.RequestError:
-        return DependencyHealth(
-            status="error",
-            healthy=False,
-            detail="Servicio no disponible o error de conexión.",
-        )
-
-    return _evaluate_http_health_response(response)
-
-
-async def check_pilot_dependencies(
-    *,
-    db_checker: DatabaseChecker,
-    satellite_url: str,
-    scientific_url: str,
-    correlation_id: str | None = None,
-    timeout_seconds: float = HEALTH_CHECK_TIMEOUT_SECONDS,
-    http_client_factory: HttpClientFactory | None = None,
+def check_pilot_dependencies(
+    *, db_checker: DatabaseChecker
 ) -> tuple[dict[str, Any], dict[str, DependencyHealth], list[str]]:
-    """Comprueba database, satellite y scientific en paralelo."""
-    headers: dict[str, str] = {}
-    if correlation_id:
-        headers["X-Correlation-ID"] = correlation_id
-
-    factory = (
-        _default_http_client_factory
-        if http_client_factory is None
-        else http_client_factory
-    )
-    async with factory(timeout_seconds) as client:
-        db_status, satellite_health, scientific_health = await asyncio.gather(
-            asyncio.to_thread(_safe_check_database, db_checker),
-            probe_http_dependency(
-                client,
-                base_url=satellite_url,
-                health_path=SATELLITE_HEALTH_PATH,
-                headers=headers,
-            ),
-            probe_http_dependency(
-                client,
-                base_url=scientific_url,
-                health_path=SCIENTIFIC_HEALTH_PATH,
-                headers=headers,
-            ),
-        )
-
-    dependencies: dict[str, DependencyHealth] = {
-        "database": _build_database_dependency_health(db_status),
-        "satellite": satellite_health,
-        "scientific": scientific_health,
-    }
-    unhealthy_dependencies = [
-        name for name, state in dependencies.items() if not state.healthy
-    ]
-    return db_status, dependencies, unhealthy_dependencies
+    """Comprueba PostgreSQL, la única dependencia externa de la API."""
+    db_status = _safe_check_database(db_checker)
+    dependencies = {"database": _build_database_dependency_health(db_status)}
+    unhealthy = [name for name, state in dependencies.items() if not state.healthy]
+    return db_status, dependencies, unhealthy
 
 
 @router.get(
     "/api/v1/health/dependencies",
     response_model=GatewayHealthResponse,
-    summary="Salud agregada: PostgreSQL, satellite y scientific (S3-28)",
+    summary="Salud agregada de la API y PostgreSQL (S3-28)",
 )
 async def health_dependencies(
-    request: Request,
     config: Annotated[Settings, Depends(get_health_settings)],
     db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
-    http_client_factory: Annotated[
-        HttpClientFactory, Depends(get_health_http_client_factory)
-    ],
 ) -> GatewayHealthResponse:
-    correlation_id = getattr(request.state, "correlation_id", None)
-    db_status, dependencies, unhealthy = await check_pilot_dependencies(
-        db_checker=db_checker,
-        satellite_url=config.satellite_service_url,
-        scientific_url=config.scientific_service_url,
-        correlation_id=correlation_id,
-        http_client_factory=http_client_factory,
+    db_status, dependencies, unhealthy = await run_in_threadpool(
+        check_pilot_dependencies, db_checker=db_checker
     )
     return GatewayHealthResponse(
         service=SERVICE_NAME,
@@ -337,36 +190,25 @@ async def health_dependencies(
     },
 )
 async def gateway_health(
-    request: Request,
     auth_context: Annotated[
         GatewayAuthContext, Depends(_authenticate_gateway_health)
     ],
     config: Annotated[Settings, Depends(get_health_settings)],
     db_checker: Annotated[DatabaseChecker, Depends(get_database_health_checker)],
-    http_client_factory: Annotated[
-        HttpClientFactory, Depends(get_health_http_client_factory)
-    ],
 ) -> JSONResponse:
-    correlation_id = getattr(request.state, "correlation_id", None)
     effective_db_checker: DatabaseChecker = (
         (lambda: {"status": "error", "detail": "Base de datos no disponible."})
         if auth_context["database_down"]
         else db_checker
     )
-    _db_status, dependencies, unhealthy = await check_pilot_dependencies(
-        db_checker=effective_db_checker,
-        satellite_url=config.satellite_service_url,
-        scientific_url=config.scientific_service_url,
-        correlation_id=correlation_id,
-        http_client_factory=http_client_factory,
+    _db_status, dependencies, unhealthy = await run_in_threadpool(
+        check_pilot_dependencies, db_checker=effective_db_checker
     )
     payload = GatewayStatusResponse(
         status="ok" if not unhealthy else "degraded",
         revision=config.deployed_commit,
         dependencies=GatewayDependenciesStatus(
             core_database="ok" if dependencies["database"].healthy else "error",
-            satellite="ok" if dependencies["satellite"].healthy else "unavailable",
-            scientific="ok" if dependencies["scientific"].healthy else "unavailable",
         ),
     )
     return JSONResponse(

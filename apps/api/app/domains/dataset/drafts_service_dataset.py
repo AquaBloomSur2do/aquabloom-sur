@@ -1,10 +1,8 @@
 """Manifiesto de una versión de dataset (`GET .../manifest`) sobre PostgreSQL.
 
-Diferencias deliberadas con la implementación anterior (Supabase), avisadas en el PR:
-- Lee **solo los datos de la versión pedida** (antes consultaba escenas, observaciones
-  y muestras de forma global, de cualquier organización).
-- **Nunca inventa valores**: si la base falla, el handler global responde 503 (antes
-  devolvía filas "de demostración").
+Reglas:
+- Lee **solo los datos de la versión pedida**, nunca de otras organizaciones.
+- **Nunca inventa valores**: si la base falla, el handler global responde 503.
 - Versión inexistente o que no pertenece al dataset: 404. Usuario sin membresía
   efectiva en la organización del dataset: 403 (el administrador global ve todas).
 

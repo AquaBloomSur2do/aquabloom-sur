@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -96,11 +96,3 @@ class StationOut(BaseModel):
 class StationCreated(BaseModel):
     id: UUID
     message: Literal["Estación creada exitosamente."]
-
-
-class StationErrorDetail(BaseModel):
-    message: str
-
-
-class StationRow(BaseModel):
-    data: dict[str, Any]

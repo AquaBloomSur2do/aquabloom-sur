@@ -6,7 +6,7 @@ Cubre el contrato que usa la APK de 4to: alta con fotos subidas por
 listado filtrado ANTES de paginar, 401/403/404/409/422/503 y el flujo completo
 foto → muestra → observación.
 
-Sin FakeSupabase, sin mocks de BD y sin `dependency_overrides`. `STORAGE_ROOT` apunta
+Sin mocks de BD y sin `dependency_overrides`. `STORAGE_ROOT` apunta
 a una carpeta temporal de cada prueba (configuración, no BD). Todos los datos son
 sintéticos y se borran por id; al final se comprueba que no quede ninguna fila.
 """

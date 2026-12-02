@@ -51,8 +51,6 @@ jobs:
           --health-retries 12
     env:
       PYTHONPATH: .
-      SUPABASE_URL: https://example.supabase.co
-      SUPABASE_KEY: test-key
       JWT_SECRET: ci-secret-de-al-menos-32-caracteres-xx
       ENVIRONMENT: development
       DATABASE_URL: postgresql://aquabloom_test:ci-test-only-password@127.0.0.1:5432/aquabloom_test
@@ -69,8 +67,7 @@ jobs:
       - name: Instalar dependencias
         run: |
           pip install -r apps/api/requirements.txt
-          pip install -r apps/satellite/requirements.txt
-          pip install pytest ruff redis rasterio pyjwt httpx
+          pip install pytest ruff
       - name: Ejecutar Linter
         run: ruff check apps/api/
       - name: Cargar esquema real (solo DDL, sin datos)
@@ -87,30 +84,3 @@ jobs:
           fi
       - name: Ejecutar pruebas
         run: pytest apps/api/tests/ -v
-
-  satellite-ci:
-    name: Validar servicio Satellite
-    runs-on: ubuntu-latest
-    env:
-      PYTHONPATH: .
-      SUPABASE_URL: https://example.supabase.co
-      SUPABASE_KEY: test-key
-      JWT_SECRET: ci-secret-de-al-menos-32-caracteres-xx
-    steps:
-      - name: Checkout del código
-        uses: actions/checkout@v4
-      - name: Configurar Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Instalar dependencias y herramientas
-        run: |
-          pip install -r apps/satellite/requirements.txt
-          pip install -r apps/api/requirements.txt
-          pip install pytest ruff redis rasterio pyjwt httpx
-      - name: Ejecutar linter
-        run: ruff check apps/satellite/
-      - name: Ejecutar pruebas
-        run: pytest apps/satellite/tests/ -v
-
-        

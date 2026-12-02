@@ -10,7 +10,7 @@ Reglas obligatorias para todo PR y ticket de Linear que migre un dominio de `app
 
 ## 1. Decisiones de arquitectura
 
-- **Prohibido Supabase** en código nuevo: nada de `supabase-py`, PostgREST (`.table()`, `.rpc()`, `.schema()`), Supabase Auth ni Supabase Storage.
+- **Sin Supabase:** el código ya no tiene `supabase-py`, PostgREST, Supabase Auth ni Supabase Storage (limpieza de cierre, rama `chore/limpieza-codigo`). No se reintroducen.
 - **Prohibido copiar, adaptar o consultar** código de `AquaBloom-API/` (ni de sus copias). Con 4to año solo se alinean **contratos HTTP**.
 - **Arquitectura:** `apps/api/app/core/` + `apps/api/app/domains/<dominio>/` (controller, schemas, service, domain, model). El SQL va en `model_*.py`.
 - **No modificar el historial aplicado.** Si el esquema necesita un cambio real, se propone `008_<descripcion>.sql` con justificación, prueba de upgrade, plan de rollback y aprobación. Nunca se tocan las migraciones `001`–`007` ni se fuerza el esquema con `DROP`/`TRUNCATE`/renombrados.
@@ -70,7 +70,6 @@ with get_db_connection() as conn:          # varias escrituras = UNA transacció
 
   - **Nunca** responder 503 por una violación de constraint, ni exponer SQL o valores.
 - **Validador de esquema** (solo lectura, para CI y despliegue): `python -m apps.api.app.core.database`, o `verify_schema_preconditions()`.
-- `supabase = None` es compatibilidad temporal. Al migrar un dominio, **eliminar** su `from apps.api.app.core.database import supabase`.
 
 ## 4. Identidad y sesiones (`apps/api/app/core/auth.py`)
 
@@ -179,7 +178,7 @@ Fuente: `ENDPOINTS_API.md`, sección "Errores, cabeceras y redirecciones". **Man
 
 ## 7. Pruebas: prohibido el "verde falso"
 
-- **Prohibido en pruebas nuevas:** `FakeSupabase`, `FakeDatabase`, `MagicMock` o `monkeypatch` de la BD, y `dependency_overrides` de BD o auth.
+- **Prohibido en pruebas nuevas:** `FakeDatabase`, `MagicMock` o `monkeypatch` de la BD, y `dependency_overrides` de BD o auth.
 - **Fixtures reales** en `apps/api/tests/pg_fixtures.py`, registradas con `pytest_plugins = ("apps.api.tests.pg_fixtures",)`:
   - `pg_pool`, `api_client`, `pg_cleanup`, `restore_pg_pool`
   - `create_pg_user` (users + profiles + token), `create_pg_session` (sesión + token con `sid`)
@@ -210,4 +209,4 @@ REQUIRE_PG_INTEGRATION=1 TEST_DATABASE_URL=postgresql://aquabloom:aquabloom_dev@
 
 - **Antes:** `pip install -r apps/api/requirements.txt`.
 - **Si el contenedor recién se creó:** esperar a `docker exec aquabloom-pg-real-dev pg_isready -U aquabloom` antes del segundo comando.
-- **Las suites de satellite y scientific se corren por separado**, porque comparten el nombre de paquete `tests`.
+- **Suite completa:** `pytest apps/api/tests/ -q -p no:cacheprovider` con las mismas variables (los servicios `apps/satellite` y `apps/scientific` ya no existen; la adquisición satelital vive en `apps/api/app/domains/acquisition`).

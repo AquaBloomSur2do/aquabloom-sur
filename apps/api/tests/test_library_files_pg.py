@@ -576,7 +576,7 @@ def test_delete_in_production_requires_recent_mfa(
     assert _file_row(world["draft"]["id"]) is None
 
 
-def test_old_supabase_upload_route_is_gone(api_client: TestClient, world):
+def test_old_storage_upload_route_is_gone(api_client: TestClient, world):
     response = api_client.post(
         "/api/v1/library/files",
         files={"file": ("protocolo.md", MARKDOWN.encode(), "text/markdown")},

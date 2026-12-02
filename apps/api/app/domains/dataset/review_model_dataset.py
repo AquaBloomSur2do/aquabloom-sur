@@ -1,4 +1,4 @@
-"""SQL de revisión, aprobación y estados de datasets (PostgreSQL, sin Supabase).
+"""SQL de revisión, aprobación y estados de datasets (PostgreSQL).
 
 Tablas: `dataset.datasets`, `dataset.versions`, `dataset.memberships`,
 `dataset.decisions` y `dataset.training_manifests`. Los estados se guardan en

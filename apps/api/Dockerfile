@@ -26,10 +26,8 @@ WORKDIR /app
 COPY apps/api/requirements.txt ./apps/api/requirements.txt
 RUN pip install -r apps/api/requirements.txt
 
-# Código: el Core importa módulos de satellite y scientific del monorepo.
+# Código de la API.
 COPY apps/api/app ./apps/api/app
-COPY apps/satellite/app ./apps/satellite/app
-COPY apps/scientific/app ./apps/scientific/app
 
 # Revisión desplegada (la informan /api/v1/health y /api/v1/version).
 ARG GIT_SHA=unknown

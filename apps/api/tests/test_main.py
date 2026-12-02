@@ -74,11 +74,8 @@ def test_cors_allows_and_exposes_correlation_headers():
 
 
 def test_missing_configuration(monkeypatch):
-    """Verifica que el sistema falle rápido si falta JWT_SECRET (Supabase es opcional)."""
+    """Verifica que el sistema falle rápido si falta JWT_SECRET."""
     monkeypatch.delenv("JWT_SECRET", raising=False)
-    monkeypatch.delenv("SUPABASE_URL", raising=False)
-    monkeypatch.delenv("SUPABASE_KEY", raising=False)
-    monkeypatch.delenv("SUPABASE_JWT_SECRET", raising=False)
 
     with pytest.raises(ValidationError):
         # _env_file=None evita que Pydantic lea secretamente el archivo local

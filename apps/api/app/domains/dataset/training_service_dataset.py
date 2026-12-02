@@ -242,7 +242,7 @@ def resolve_running_training_job_file(
 
 
 def get_dataset_version_for_training(
-    _client_or_unused: Any, version_id: UUID, organization_id: UUID
+    version_id: UUID, organization_id: UUID
 ) -> dict[str, Any] | None:
     """Obtiene una versión de dataset de la organización desde PostgreSQL."""
     with get_db_connection() as connection:
@@ -276,9 +276,9 @@ def classify_dataset_origin(
 
 
 def get_dataset_provenance_for_training(
-    _client_or_unused: Any, version_id: UUID, organization_id: UUID
+    version_id: UUID, organization_id: UUID
 ) -> DatasetProvenance | None:
-    version = get_dataset_version_for_training(None, version_id, organization_id)
+    version = get_dataset_version_for_training(version_id, organization_id)
     if version is None or str(version.get("state", "")).upper() != "PUBLISHED":
         return None
     try:

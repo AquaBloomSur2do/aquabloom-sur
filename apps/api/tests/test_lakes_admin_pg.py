@@ -1,7 +1,7 @@
 """`PATCH /api/v1/lakes/{lake_id}` y `DELETE /api/v1/lakes/{lake_id}` contra PostgreSQL
 REAL (esquema desplegado, `schema_pg_real.sql`).
 
-Sin FakeSupabase, sin mocks de BD y sin `dependency_overrides`: usuarios, lagos,
+Sin mocks de BD y sin `dependency_overrides`: usuarios, lagos,
 organizaciones, estaciones y auditoría son filas sintéticas reales que se borran por
 id al terminar (`pg_cleanup` también borra los `audit_events` de los lagos).
 """

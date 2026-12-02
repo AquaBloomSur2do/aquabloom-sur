@@ -20,7 +20,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
 
 from apps.api.app.core.auth import get_current_principal, get_current_user
 from apps.api.app.core.config import settings
@@ -31,6 +30,10 @@ from apps.api.app.core.handlers import (
 from apps.api.app.core.security_guards import require_recent_mfa
 from apps.api.app.domains.library import files_service_library as service
 from apps.api.app.domains.library.access_service_library import LibraryRuleError
+from apps.api.app.domains.library.errors_controller_library import (
+    rule_error_body,
+    rule_error_response,
+)
 from apps.api.app.domains.library.files_model_library import STORED_CONTENT_TYPE
 from apps.api.app.domains.library.resources_schemas_library import VersionOutput
 
@@ -54,27 +57,6 @@ UPLOAD_OPENAPI = {
         },
     }
 }
-
-
-def _rule_error_body(description: str, code: str) -> dict[str, Any]:
-    return {
-        "description": description,
-        "content": {
-            "application/json": {
-                "example": {
-                    "error": code,
-                    "message": description,
-                    "correlation_id": "56b61000-9d1e-4c71-af3b-000000000032",
-                }
-            }
-        },
-    }
-
-
-def _rule_error_response(request: Request, exc: LibraryRuleError) -> JSONResponse:
-    return build_error_response(
-        request, status_code=exc.status_code, error=exc.code, message=exc.message
-    )
 
 
 def is_production() -> bool:
@@ -124,12 +106,12 @@ def _content_disposition(filename: str) -> str:
     response_model=VersionOutput,
     openapi_extra=UPLOAD_OPENAPI,
     responses={
-        400: _rule_error_body("Nombre o contenido inválido.", "invalid_request"),
-        403: _rule_error_body(
+        400: rule_error_body("Nombre o contenido inválido.", "invalid_request"),
+        403: rule_error_body(
             "Solo el propietario autor puede cambiar el archivo.", "forbidden"
         ),
-        404: _rule_error_body("Versión ausente o sin visibilidad.", "not_found"),
-        409: _rule_error_body("Estado, revisión o cuota.", "version_conflict"),
+        404: rule_error_body("Versión ausente o sin visibilidad.", "not_found"),
+        409: rule_error_body("Estado, revisión o cuota.", "version_conflict"),
         413: {"description": "El archivo supera 1 MiB."},
         415: {
             "description": "Content-Type distinto de text/markdown, text/plain u application/octet-stream."
@@ -169,7 +151,7 @@ async def upload_library_version_file(
             correlation_id=resolve_request_correlation_id(request),
         )
     except LibraryRuleError as exc:
-        return _rule_error_response(request, exc)
+        return rule_error_response(request, exc)
 
 
 @router.get(
@@ -180,8 +162,8 @@ async def upload_library_version_file(
             "description": "Bytes UTF-8 del archivo.",
             "content": {STORED_CONTENT_TYPE: {"schema": {"type": "string"}}},
         },
-        404: _rule_error_body("Versión invisible o sin archivo.", "not_found"),
-        409: _rule_error_body("El checksum guardado no coincide.", "version_conflict"),
+        404: rule_error_body("Versión invisible o sin archivo.", "not_found"),
+        409: rule_error_body("El checksum guardado no coincide.", "version_conflict"),
     },
 )
 async def download_library_version_file(
@@ -195,7 +177,7 @@ async def download_library_version_file(
             service.download_file, resource_id, version_id, principal=principal
         )
     except LibraryRuleError as exc:
-        return _rule_error_response(request, exc)
+        return rule_error_response(request, exc)
     except service.FileIntegrityError:
         return build_error_response(
             request,
@@ -220,13 +202,13 @@ async def download_library_version_file(
     response_class=Response,
     dependencies=[Depends(require_recent_mfa_in_production)],
     responses={
-        403: _rule_error_body(
+        403: rule_error_body(
             "Solo el propietario autor puede borrar el archivo.", "forbidden"
         ),
-        404: _rule_error_body(
+        404: rule_error_body(
             "Versión ausente, sin visibilidad o sin archivo.", "not_found"
         ),
-        409: _rule_error_body("Estado o revisión.", "version_conflict"),
+        409: rule_error_body("Estado o revisión.", "version_conflict"),
         429: {
             "description": "Límite de escrituras de biblioteca; incluye Retry-After."
         },
@@ -249,5 +231,5 @@ async def delete_library_version_file(
             correlation_id=resolve_request_correlation_id(request),
         )
     except LibraryRuleError as exc:
-        return _rule_error_response(request, exc)
+        return rule_error_response(request, exc)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

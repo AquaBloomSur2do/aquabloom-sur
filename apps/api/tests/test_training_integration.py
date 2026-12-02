@@ -5,13 +5,10 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import httpx
 import pytest
 from fastapi import Header, HTTPException, status
 from fastapi.testclient import TestClient
 
-os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_KEY", "test-service-key")
 os.environ.setdefault("INTERNAL_SERVICE_TOKEN", "test-secret-token")
 
 from contextlib import nullcontext
@@ -25,13 +22,7 @@ from apps.api.app.core.dependencies import (
 )
 from apps.api.app.domains.executions import model_executions, service_executions
 from apps.api.app.domains.internal import controller_internal
-from apps.api.app.gateway import controller_gateway, service_gateway
 from apps.api.app.main import app
-from apps.scientific.app.core.dependencies import (
-    require_authenticated_user,
-    require_internal_service,
-)
-from apps.scientific.app.main import app as scientific_app
 
 client = TestClient(app)
 
@@ -200,59 +191,6 @@ class FakeStagingDatabase:
 @pytest.fixture(autouse=True)
 def fake_staging_db(monkeypatch):
     database = FakeStagingDatabase()
-    from apps.scientific.app.domains.execution import model_execution
-
-    class FakeCoreServiceClient:
-        def has_active_organization_membership(self, user_id, organization_id):
-            return any(
-                membership["user_id"] == str(user_id)
-                and membership["organization_id"] == str(organization_id)
-                and membership["status"] == "active"
-                and membership["organization_status"] == "active"
-                for membership in database.memberships
-            )
-
-        def get_dataset_version_for_training(self, version_id, organization_id):
-            version = next(
-                (
-                    row
-                    for row in database.versions
-                    if row["id"] == str(version_id) and row["state"] == "PUBLISHED"
-                ),
-                None,
-            )
-            if version is None:
-                return None
-            dataset = next(
-                (
-                    row
-                    for row in database.datasets
-                    if row["id"] == version["dataset_id"]
-                    and row["organization_id"] == str(organization_id)
-                ),
-                None,
-            )
-            return {**version, "dataset_id": dataset["id"]} if dataset else None
-
-        def get_dataset_provenance(self, version_id, organization_id):
-            version = self.get_dataset_version_for_training(version_id, organization_id)
-            if version is None:
-                return None
-            return {
-                "dataset_id": str(version["dataset_id"]),
-                "version_id": str(version["id"]),
-                "version_number": str(version.get("version_number", "1")),
-                "manifest_checksum": "a" * 64,
-                "origin": "real",
-                "sources": [],
-                "pilot_fixture": None,
-            }
-
-    monkeypatch.setattr(
-        model_execution,
-        "CoreServiceClient",
-        lambda: FakeCoreServiceClient(),
-    )
     from apps.api.app.domains.dataset import training_service_dataset
 
     monkeypatch.setattr(
@@ -260,7 +198,7 @@ def fake_staging_db(monkeypatch):
         "internal_service_token",
         SecretStr("test-secret-token"),
     )
-    _fake_lookup = lambda _client, vid, oid: _fake_get_version(database, vid, oid)
+    _fake_lookup = lambda vid, oid: _fake_get_version(database, vid, oid)
     monkeypatch.setattr(
         controller_internal, "get_dataset_version_for_training", _fake_lookup
     )
@@ -380,22 +318,9 @@ def fake_staging_db(monkeypatch):
         "insert_execution_audit_event",
         lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(
-        "apps.scientific.app.domains.execution.controller_execution.supabase",
-        database,
-    )
-    monkeypatch.setattr(
-        "apps.scientific.app.domains.execution.service_execution.supabase",
-        database,
-    )
     monkeypatch.setitem(
         app.dependency_overrides,
         get_current_user,
-        fake_authenticated_user,
-    )
-    monkeypatch.setitem(
-        app.dependency_overrides,
-        require_authenticated_user,
         fake_authenticated_user,
     )
     return database
@@ -483,87 +408,6 @@ def test_gateway_training_enqueue_keeps_correlation_id_and_persists_job(
     assert status_data["config"]["version_id"] == VERSION_ID
 
 
-@pytest.mark.parametrize(
-    "incoming_correlation_id",
-    ["trace-scientific-job-789", None],
-)
-def test_gateway_scientific_worker_execution_keeps_correlation_id(
-    fake_staging_db,
-    monkeypatch,
-    caplog,
-    incoming_correlation_id,
-):
-    caplog.set_level(logging.INFO)
-    monkeypatch.setitem(
-        scientific_app.dependency_overrides,
-        require_authenticated_user,
-        fake_authenticated_user,
-    )
-    monkeypatch.setitem(
-        scientific_app.dependency_overrides,
-        require_internal_service,
-        lambda: None,
-    )
-    monkeypatch.setattr(
-        controller_gateway.settings,
-        "scientific_service_url",
-        "http://scientific",
-    )
-    async_client_type = httpx.AsyncClient
-    monkeypatch.setattr(
-        service_gateway.httpx,
-        "AsyncClient",
-        lambda: async_client_type(
-            transport=httpx.ASGITransport(app=scientific_app),
-            base_url="http://scientific",
-        ),
-    )
-
-    request_headers = {
-        **AUTH_HEADERS,
-        "X-Internal-Token": "test-secret-token",
-    }
-    if incoming_correlation_id:
-        request_headers["X-Correlation-ID"] = incoming_correlation_id
-
-    response = client.post(
-        "/api/v1/scientific/api/v1/executions/",
-        json={
-            "job_type": "estimation",
-            "config": {
-                "model_id": "88888888-8888-4888-8888-888888888888",
-                "scene_id": "44444444-4444-4444-8444-444444444444",
-            },
-        },
-        headers=request_headers,
-    )
-
-    assert response.status_code == 202
-    correlation_id = response.headers["x-correlation-id"]
-    if incoming_correlation_id:
-        assert correlation_id == incoming_correlation_id
-    else:
-        uuid.UUID(correlation_id)
-
-    assert any(
-        record.name == "apps.api.app.main"
-        and getattr(record, "correlation_id", None) == correlation_id
-        for record in caplog.records
-    )
-    assert any(
-        record.name == "apps.scientific.app.main"
-        and getattr(record, "correlation_id", None) == correlation_id
-        for record in caplog.records
-    )
-    assert any(
-        record.name == "apps.scientific.app.domains.execution.service_execution"
-        and getattr(record, "correlation_id", None) == correlation_id
-        and "Ejecución científica iniciada" in record.getMessage()
-        for record in caplog.records
-    )
-    assert fake_staging_db.jobs[0]["status"] == "completed"
-
-
 def test_gateway_estimation_job_links_model_version_scene_and_requester(
     fake_staging_db,
 ):
@@ -626,7 +470,6 @@ def test_gateway_training_rejects_unpublished_version(fake_staging_db):
 def test_internal_dataset_version_is_isolated_bidirectionally(
     fake_staging_db, monkeypatch
 ):
-    monkeypatch.setattr(controller_internal, "supabase", fake_staging_db)
     fake_staging_db.datasets.append(
         {"id": OTHER_DATASET_ID, "organization_id": OTHER_ORGANIZATION_ID}
     )
@@ -730,12 +573,10 @@ def use_provenance_manifest(monkeypatch, fake_staging_db):
         drafts_service_dataset,
         training_service_dataset,
     )
-    from apps.api.app.domains.internal import controller_internal
 
     monkeypatch.setattr(
         settings, "internal_service_token", SecretStr("test-secret-token")
     )
-    monkeypatch.setattr(controller_internal, "supabase", fake_staging_db)
 
     def _use(manifest):
         monkeypatch.setattr(
@@ -746,7 +587,7 @@ def use_provenance_manifest(monkeypatch, fake_staging_db):
         monkeypatch.setattr(
             training_service_dataset,
             "get_dataset_version_for_training",
-            lambda _client, vid, oid: _fake_get_version(fake_staging_db, vid, oid),
+            lambda vid, oid: _fake_get_version(fake_staging_db, vid, oid),
         )
 
     return _use
