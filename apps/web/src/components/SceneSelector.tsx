@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Pagination } from './Pagination';
 import { ApiError, apiClient } from '../services/apiClient';
+import { localDateIso } from '../services/localDate';
 import type { PaginatedScenes, Scene } from '../types/scene';
 
 interface MockScene {
@@ -71,7 +72,7 @@ export function SceneSelector({
   const [registrationError, setRegistrationError] = useState<string | null>(
     null
   );
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateIso();
 
   useEffect(() => {
     if (!lakeId || !dateRange) return;

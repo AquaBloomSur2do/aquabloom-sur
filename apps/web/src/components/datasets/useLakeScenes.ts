@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '../../services/apiClient';
 import { fetchAllLakes } from '../../services/lakesCatalog';
 import { describeDatasetError } from '../../services/datasets';
+import { localDateIso } from '../../services/localDate';
 import type { LakeSummary } from '../../types/lake';
 
 export interface LakeScene {
@@ -17,7 +18,7 @@ interface ScenePage {
 }
 
 export const SCENE_SEARCH_START = '2020-01-01';
-export const todayIso = (): string => new Date().toISOString().slice(0, 10);
+export const todayIso = (): string => localDateIso();
 
 /**
  * Lagos del catálogo y escenas registradas de un lago en un rango de fechas

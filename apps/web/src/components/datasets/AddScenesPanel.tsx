@@ -3,6 +3,9 @@ import { datasetsApi, describeDatasetError } from '../../services/datasets';
 import { LakeSceneSearch } from './LakeSceneSearch';
 import { useLakeScenes } from './useLakeScenes';
 
+/** Máximo de `candidate_ids` que acepta la API por envío. */
+const MAX_SCENES_PER_REQUEST = 50;
+
 interface AddScenesPanelProps {
   versionId: string;
   /** `scene_external_id` de las escenas que ya están en la versión. */
@@ -25,16 +28,17 @@ export function AddScenesPanel({
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(sceneId)) next.delete(sceneId);
-      else next.add(sceneId);
+      else if (next.size < MAX_SCENES_PER_REQUEST) next.add(sceneId);
       return next;
     });
+  const isFull = selected.size >= MAX_SCENES_PER_REQUEST;
 
   const addable = search.scenes.filter(
     (scene) => !existingSceneIdentifiers.has(scene.scene_identifier),
   );
 
   const submit = async () => {
-    const ids = [...selected].slice(0, 50);
+    const ids = [...selected];
     setIsSaving(true);
     setError(null);
     try {
@@ -55,8 +59,8 @@ export function AddScenesPanel({
   return (
     <div className="card-body dataset-panel">
       <p className="card-note">
-        Solo se aceptan escenas de lagos activos de la organización del dataset (máximo 50
-        por envío).
+        Solo se aceptan escenas de lagos activos de la organización del dataset (máximo{' '}
+        {MAX_SCENES_PER_REQUEST} por envío).
       </p>
       <LakeSceneSearch state={search} idPrefix="add-scenes" />
 
@@ -78,7 +82,7 @@ export function AddScenesPanel({
                   <input
                     type="checkbox"
                     checked={alreadyIn || selected.has(scene.id)}
-                    disabled={alreadyIn}
+                    disabled={alreadyIn || (isFull && !selected.has(scene.id))}
                     onChange={() => toggle(scene.id)}
                   />
                   <span className="code-pill">{scene.scene_identifier}</span>
@@ -89,6 +93,12 @@ export function AddScenesPanel({
                 </label>
               );
             })}
+            {isFull && (
+              <p className="card-note" role="status">
+                Llegaste al máximo de {MAX_SCENES_PER_REQUEST} escenas por envío. Agrega estas y
+                luego marca las siguientes.
+              </p>
+            )}
           </fieldset>
         ))}
 

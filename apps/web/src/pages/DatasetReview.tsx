@@ -130,7 +130,8 @@ export function DatasetReview() {
   const tabs: Array<{ id: VersionTab; label: string }> = [
     { id: 'scenes', label: `Escenas (${summary.total})` },
     ...(canApprove && !locked ? [{ id: 'add' as const, label: 'Agregar escenas' }] : []),
-    ...(canWriteTrainingData && state !== 'ARCHIVED'
+    // Desde PUBLISHED el CSV ya está generado y no cambia: los datos nuevos no entrarían.
+    ...(canWriteTrainingData && state !== 'PUBLISHED' && state !== 'ARCHIVED'
       ? [{ id: 'training-data' as const, label: 'Datos de entrenamiento' }]
       : []),
     ...(state === 'PUBLISHED' ? [{ id: 'training-file' as const, label: 'CSV de entrenamiento' }] : []),

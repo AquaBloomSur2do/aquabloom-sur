@@ -13,6 +13,9 @@
 
 .dataset-detail {
   display: grid;
+  /* minmax(0, 1fr): sin esto la columna toma el ancho de la tabla de escenas
+     (~750 px) y desborda la página; así la tabla hace scroll en su .table-wrap. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   min-width: 0;
 }
@@ -180,11 +183,28 @@
 }
 
 .dataset-decision {
+  /* Dos filas (decisión + Guardar, y el motivo debajo) para que la tabla quepa sin
+     desplazarse en pantallas de 1024 px con la barra lateral abierta. */
   display: grid;
-  grid-template-columns: 110px minmax(140px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'decision save'
+    'reason reason';
   gap: 6px;
   align-items: center;
-  min-width: 320px;
+  min-width: 210px;
+}
+
+.dataset-decision > select {
+  grid-area: decision;
+}
+
+.dataset-decision > input {
+  grid-area: reason;
+}
+
+.dataset-decision > button {
+  grid-area: save;
 }
 
 .dataset-decision__error {
@@ -253,10 +273,15 @@
   gap: 6px;
 }
 
-@media (max-width: 960px) {
+/* Con la barra lateral (250 px), bajo 1280 px el detalle necesita todo el ancho:
+   la lista de datasets pasa arriba. */
+@media (max-width: 1280px) {
   .dataset-layout {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+@media (max-width: 960px) {
 
   .dataset-search {
     grid-template-columns: minmax(0, 1fr);

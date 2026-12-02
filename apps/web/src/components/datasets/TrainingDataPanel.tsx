@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiClient } from '../../services/apiClient';
 import { datasetsApi, describeDatasetError } from '../../services/datasets';
+import { sampleDateForScene } from '../../services/localDate';
 import { LakeSceneSearch } from './LakeSceneSearch';
 import { useLakeScenes } from './useLakeScenes';
 
@@ -82,8 +83,7 @@ export function TrainingDataPanel() {
       const sample = await datasetsApi.createSample({
         station_id: stationId,
         chlorophyll_a_ug_l: chlorophyllValue,
-        // La muestra se fecha el día de la captura de la escena (mediodía UTC).
-        collected_at: `${scene.acquisition_date}T12:00:00Z`,
+        collected_at: sampleDateForScene(scene.acquisition_date),
         metadata: { source: 'dataset-ui', scene_identifier: scene.scene_identifier },
       });
       try {
