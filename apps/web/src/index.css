@@ -303,6 +303,30 @@ p {
   font-size: 12px;
 }
 
+.library-card__footer {
+  flex-wrap: wrap;
+}
+
+.library-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.library-create-form {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.library-create-form textarea {
+  min-height: 90px;
+}
+
 .library-detail {
   max-width: 900px;
   padding: 24px;

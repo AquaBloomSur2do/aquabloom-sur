@@ -167,36 +167,8 @@ def test_examples_are_valid_against_contract_schema(
     validate_against_schema(example, _schema(contract, path, status_code), contract)
 
 
-def test_visible_resource_example_is_reproducible(client, monkeypatch, contract):
-    example = _example(contract, LIST_PATH, 200, "recurso_visible")
-    resource = example[0]
-    assert resource["visibility"] == "public"
-    assert resource["version"]["status"] == "published"
-    assert resource["owner_organization_id"] == OWNER_ORGANIZATION_ID
-    assert resource["owner_organization_id"] != REQUESTER_ORGANIZATION_ID
-    assert resource["version"]["license"]["spdx_id"]
-    assert resource["version"]["author"]["status"] == "known"
-
-    database = ContractExampleDatabase(
-        [_membership(REQUESTER_ORGANIZATION_ID)],
-        {"list_authorized_library_resources": example},
-        expected_params={
-            "list_authorized_library_resources": {
-                "p_owner_organization_id": REQUESTER_ORGANIZATION_ID
-            }
-        },
-    )
-    monkeypatch.setattr(controller_library, "supabase", database)
-    response = client.get(
-        f"{API_PREFIX}{LIST_PATH}",
-        headers={"X-Organization-ID": REQUESTER_ORGANIZATION_ID},
-    )
-
-    assert response.status_code == 200
-    assert response.json() == example
-    assert [name for name, _ in database.rpc_calls] == [
-        "list_authorized_library_resources"
-    ]
+# El listado `GET /library/resources` ya no usa Supabase ni `X-Organization-ID`: sus
+# pruebas viven en `test_library_resources_pg.py` (PostgreSQL real, AQU-493).
 
 
 def test_version_in_review_example_is_reproducible(client, monkeypatch, contract):
@@ -235,7 +207,6 @@ def test_version_in_review_example_is_reproducible(client, monkeypatch, contract
 @pytest.mark.parametrize(
     ("contract_path", "request_path"),
     [
-        (LIST_PATH, f"{API_PREFIX}{LIST_PATH}"),
         (
             VERSION_PATH,
             API_PREFIX
@@ -245,7 +216,7 @@ def test_version_in_review_example_is_reproducible(client, monkeypatch, contract
             ),
         ),
     ],
-    ids=["listado", "version"],
+    ids=["version"],
 )
 def test_access_denied_example_is_reproducible(
     client, monkeypatch, contract, contract_path, request_path

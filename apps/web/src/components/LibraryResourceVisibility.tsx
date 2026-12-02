@@ -1,11 +1,23 @@
-import type { LibraryResource } from '../types/library';
+import type { LibraryVersion } from '../types/library';
+
+/**
+ * Datos mínimos para mostrar visibilidad y estado. Acepta una `LibraryVersion`
+ * (`VersionOutput`) y también datos incompletos o en mayúsculas.
+ */
+export interface LibraryResourceSummary {
+  id: string;
+  title: string;
+  resource_type: string;
+  visibility?: LibraryVersion['visibility'] | Uppercase<LibraryVersion['visibility']> | null;
+  status?: LibraryVersion['status'] | Uppercase<LibraryVersion['status']> | null;
+}
 
 interface LibraryResourceProps {
-  resource: LibraryResource;
+  resource: LibraryResourceSummary;
 }
 
 interface LibraryResourceCardProps extends LibraryResourceProps {
-  onOpen?: (resource: LibraryResource) => void;
+  onOpen?: (resource: LibraryResourceSummary) => void;
 }
 
 interface LibraryResourceSheetProps extends LibraryResourceProps {
@@ -16,10 +28,12 @@ function normalizeValue(value: string | null | undefined): string {
   return value?.trim().toLowerCase() ?? '';
 }
 
-function getVisibilityBadge(visibility: LibraryResource['visibility']) {
+function getVisibilityBadge(visibility: LibraryResourceSummary['visibility']) {
   switch (normalizeValue(visibility)) {
     case 'public':
       return { label: 'Público', className: 'public' };
+    case 'organization':
+      return { label: 'Organización', className: 'restricted' };
     case 'private':
       return { label: 'Privado', className: 'restricted' };
     default:
@@ -27,18 +41,18 @@ function getVisibilityBadge(visibility: LibraryResource['visibility']) {
   }
 }
 
-function getStatusBadge(status: LibraryResource['status']) {
+function getStatusBadge(status: LibraryResourceSummary['status']) {
   switch (normalizeValue(status)) {
     case 'draft':
       return { label: 'Borrador', className: 'draft' };
-    case 'submitted':
+    case 'in_review':
       return { label: 'En revisión', className: 'review' };
     case 'approved':
       return { label: 'Aprobada', className: 'validated' };
     case 'published':
       return { label: 'Publicada', className: 'validated' };
-    case 'withdrawn':
-      return { label: 'Retirada', className: 'reported' };
+    case 'rejected':
+      return { label: 'Rechazada', className: 'reported' };
     default:
       return { label: 'Estado no informado', className: 'draft' };
   }

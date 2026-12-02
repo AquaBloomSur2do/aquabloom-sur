@@ -3,12 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { apiClient } from '../services/apiClient';
-import { getActiveOrganizationId } from '../services/executions';
 import type {
-  LibraryResource,
+  LegacyLibraryVersion,
   LibraryReviewDecision,
   LibraryVersionReviewResponse,
 } from '../services/library';
+import type { LibraryVersion } from '../types/library';
 import { LibraryResourceDetail } from './Library';
 
 vi.mock('../services/apiClient', async (importOriginal) => {
@@ -25,30 +25,45 @@ vi.mock('../services/apiClient', async (importOriginal) => {
   };
 });
 
-vi.mock('../services/executions', () => ({
-  getActiveOrganizationId: vi.fn(),
-}));
+const resourceVersion: LibraryVersion = {
+  id: 'version-1',
+  resource_id: 'resource-1',
+  title: 'Protocolo de monitoreo limnológico',
+  author: 'Autora principal',
+  resource_type: 'protocol',
+  license: 'CC-BY-4.0',
+  source_url: 'https://example.org/protocolo',
+  lake_id: 'lake-1',
+  visibility: 'private',
+  description: '',
+  number: 1,
+  revision: 1,
+  status: 'in_review',
+  organization_id: 'org-1',
+  owner_id: 'user-1',
+  selected_version_id: 'version-1',
+  published_version_id: null,
+  is_official_dataset: false,
+  attribution: 'Autora principal; CC-BY-4.0; versión 1; https://example.org/protocolo',
+  created_by: 'user-1',
+  created_at: '2026-11-29T00:00:00Z',
+  published_by: null,
+  published_at: null,
+  file: null,
+};
 
-function createInitialResource(): LibraryResource {
+// Historial con la forma anterior (rutas de versiones y revisión de A2/A4).
+function createInitialVersion(): LegacyLibraryVersion {
   return {
-    id: 'resource-1',
-    owner_organization_id: 'org-1',
-    title: 'Protocolo de monitoreo limnológico',
-    resource_type: 'document',
-    lake_id: 'lake-1',
-    visibility: 'private',
+    id: 'version-1',
+    resource_id: 'resource-1',
+    version: '1.0.0',
+    status: 'draft',
+    author: { status: 'known', name: 'Autora principal' },
+    license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
+    source: { name: 'Repositorio científico', url: null },
     created_at: '2026-11-29T00:00:00Z',
-    version: {
-      id: 'version-1',
-      resource_id: 'resource-1',
-      version: '1.0.0',
-      status: 'draft',
-      author: { status: 'known', name: 'Autora principal' },
-      license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
-      source: { name: 'Repositorio científico', url: null },
-      created_at: '2026-11-29T00:00:00Z',
-      review_request: null,
-    },
+    review_request: null,
   };
 }
 
@@ -66,21 +81,21 @@ function renderDetail() {
 }
 
 describe('S3-72 decisiones web de revisión', () => {
-  let persistedResource: LibraryResource;
+  let persistedVersion: LegacyLibraryVersion;
 
   beforeEach(() => {
     vi.resetAllMocks();
-    persistedResource = createInitialResource();
-    vi.mocked(getActiveOrganizationId).mockResolvedValue('org-1');
+    persistedVersion = createInitialVersion();
 
     vi.mocked(apiClient.get).mockImplementation(async (path) => {
-      if (path === 'library/resources') {
-        return [structuredClone(persistedResource)];
+      if (path === 'library/resources/resource-1') {
+        return structuredClone(resourceVersion);
       }
       if (path === 'library/resources/resource-1/versions') {
-        return persistedResource.version
-          ? [structuredClone(persistedResource.version)]
-          : [];
+        return [structuredClone(persistedVersion)];
+      }
+      if (path.startsWith('lakes?')) {
+        return { items: [], page: 1, page_size: 100, total: 0 };
       }
       throw new Error(`Ruta GET inesperada: ${path}`);
     });
@@ -102,16 +117,11 @@ describe('S3-72 decisiones web de revisión', () => {
             payload.decision === 'approved' ? 'approved' : 'draft',
           reviewed_at: '2026-11-29T12:30:00Z',
         };
-        if (persistedResource.version) {
-          persistedResource = {
-            ...persistedResource,
-            version: {
-              ...persistedResource.version,
-              status: response.resulting_status,
-              review_request: null,
-            },
-          };
-        }
+        persistedVersion = {
+          ...persistedVersion,
+          status: response.resulting_status,
+          review_request: null,
+        };
         return structuredClone(response);
       }
 
@@ -122,12 +132,7 @@ describe('S3-72 decisiones web de revisión', () => {
   afterEach(cleanup);
 
   it('aprueba una versión enviada y conserva el estado tras volver a montar', async () => {
-    if (persistedResource.version) {
-      persistedResource = {
-        ...persistedResource,
-        version: { ...persistedResource.version, status: 'submitted' },
-      };
-    }
+    persistedVersion = { ...persistedVersion, status: 'submitted' };
     const firstVisit = renderDetail();
 
     expect(
@@ -158,12 +163,7 @@ describe('S3-72 decisiones web de revisión', () => {
   });
 
   it('devuelve a borrador la versión cuando se solicitan cambios', async () => {
-    if (persistedResource.version) {
-      persistedResource = {
-        ...persistedResource,
-        version: { ...persistedResource.version, status: 'submitted' },
-      };
-    }
+    persistedVersion = { ...persistedVersion, status: 'submitted' };
     renderDetail();
 
     fireEvent.change(await screen.findByLabelText('Decisión de revisión'), {

@@ -30,9 +30,6 @@ from apps.api.app.domains.library.domain_library import (
 from apps.api.app.domains.library.schemas_library import (
     LibraryFileUploadResponse,
     LibraryPublicationResponse,
-    LibraryResourceCreate,
-    LibraryResourceCreated,
-    LibraryResourceListItem,
     LibraryResourceVersionCreate,
     LibraryResourceVersionDetails,
     LibraryResourceVersionUpdate,
@@ -43,7 +40,6 @@ from apps.api.app.domains.library.schemas_library import (
 )
 from apps.api.app.domains.library.service_library import (
     collect_application_route_paths,
-    create_library_resource_service,
     create_library_resource_version_service,
     create_library_version_service,
     decide_review_request_service,
@@ -52,7 +48,6 @@ from apps.api.app.domains.library.service_library import (
     get_library_startup_status,
     get_library_version_service,
     list_library_resource_versions_service,
-    list_library_resources_service,
     publish_library_version_service,
     update_library_resource_version_service,
     upload_library_file_service,
@@ -169,14 +164,7 @@ def library_module_status(
     )
 
 
-@router.get("/resources", response_model=list[LibraryResourceListItem])
-def list_library_resources(
-    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
-    payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    client = _require_database()
-    user_id = _extract_user_id(payload)
-    return list_library_resources_service(client, str(user_id), organization_id)
+# `GET` y `POST /resources` viven en `resources_controller_library.py` (PostgreSQL, AQU-493).
 
 
 @router.post(
@@ -225,23 +213,6 @@ def decide_review_request(
     reviewer_id = _extract_user_id(payload)
     return decide_review_request_service(
         client, review_request_id, str(reviewer_id), decision_input
-    )
-
-
-@router.post(
-    "/resources",
-    response_model=LibraryResourceCreated,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_library_resource(
-    resource_input: LibraryResourceCreate,
-    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
-    payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    client = _require_database()
-    user_id = _extract_user_id(payload)
-    return create_library_resource_service(
-        client, str(user_id), organization_id, resource_input
     )
 
 

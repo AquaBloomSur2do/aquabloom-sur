@@ -2,129 +2,156 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { ApiError, apiClient } from '../services/apiClient';
 import {
+  createResource,
   decideLibraryReviewRequest,
   fetchActiveLibraryLakes,
-  getLibraryResource,
+  getResource,
   listLibraryResourceVersions,
-  listLibraryResources,
+  listResources,
   reviewLibraryVersion,
-  type LibraryResource,
-  type LibraryVersion,
+  type LegacyLibraryVersion,
 } from '../services/library';
+import type { LibraryVersion } from '../types/library';
 import { LibraryPage, LibraryResourceDetail } from './Library';
 
-vi.mock('../services/library', () => ({
+vi.mock('../services/library', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/library')>()),
+  createResource: vi.fn(),
   decideLibraryReviewRequest: vi.fn(),
   fetchActiveLibraryLakes: vi.fn(),
-  getLibraryResource: vi.fn(),
+  getResource: vi.fn(),
   listLibraryResourceVersions: vi.fn(),
-  listLibraryResources: vi.fn(),
+  listResources: vi.fn(),
   reviewLibraryVersion: vi.fn(),
 }));
 
-const currentVersion: LibraryVersion = {
-  id: 'version-1',
-  resource_id: 'resource-1',
-  version: '1.0.0',
-  status: 'published',
-  author: { status: 'known', name: 'Equipo científico' },
-  license: { spdx_id: 'CC-BY-4.0', url: 'https://example.org/license' },
-  source: { name: 'Repositorio científico', url: 'https://example.org/source' },
-  created_at: '2026-11-29T00:00:00Z',
-};
+vi.mock('../services/apiClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/apiClient')>()),
+  apiClient: { get: vi.fn() },
+}));
 
-const villarricaResource: LibraryResource = {
-  id: 'resource-1',
-  owner_organization_id: 'org-1',
-  title: 'Guía del Lago Villarrica',
-  resource_type: 'document',
-  lake_id: 'lake-1',
-  visibility: 'public',
-  created_at: '2026-11-29T00:00:00Z',
-  version: currentVersion,
-};
+let currentRole = 'investigador';
+vi.mock('../contexts/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'user-1', app_metadata: { role: currentRole } } }),
+}));
 
-const llanquihueResource: LibraryResource = {
-  id: 'resource-2',
-  owner_organization_id: 'org-1',
-  title: 'Monitoreo del Lago Llanquihue',
-  resource_type: 'dataset',
-  lake_id: 'lake-2',
-  visibility: 'private',
-  created_at: '2026-11-29T00:00:00Z',
-  version: {
-    id: 'version-2',
-    resource_id: 'resource-2',
-    version: '2.0.0',
+function buildVersion(overrides: Partial<LibraryVersion> = {}): LibraryVersion {
+  return {
+    id: 'version-1',
+    resource_id: 'resource-1',
+    title: 'Guía del Lago Villarrica',
+    author: 'Equipo científico',
+    resource_type: 'protocol',
+    license: 'CC-BY-4.0',
+    source_url: 'https://example.org/source',
+    lake_id: 'lake-1',
+    visibility: 'public',
+    description: 'Protocolo de muestreo del lago.',
+    number: 1,
+    revision: 1,
     status: 'published',
-    author: { status: 'unknown', name: null },
-    license: null,
-    source: { name: 'Fuente no declarada', url: null },
+    organization_id: 'org-1',
+    owner_id: 'user-1',
+    selected_version_id: 'version-1',
+    published_version_id: 'version-1',
+    is_official_dataset: false,
+    attribution: 'Equipo científico; CC-BY-4.0; versión 1; https://example.org/source',
+    created_by: 'user-1',
     created_at: '2026-11-29T00:00:00Z',
-  },
-};
+    published_by: 'user-2',
+    published_at: '2026-11-29T01:00:00Z',
+    file: null,
+    ...overrides,
+  };
+}
+
+const villarrica = buildVersion();
+const llanquihue = buildVersion({
+  id: 'version-2',
+  resource_id: 'resource-2',
+  selected_version_id: 'version-2',
+  published_version_id: 'version-2',
+  title: 'Monitoreo del Lago Llanquihue',
+  author: null,
+  lake_id: 'lake-2',
+  visibility: 'organization',
+  attribution: 'CC0-1.0; versión 1; https://example.org/llanquihue',
+  license: 'CC0-1.0',
+  source_url: 'https://example.org/llanquihue',
+});
+
+function page(items: LibraryVersion[], total = items.length, offset = 0) {
+  return { items, total, limit: 20, offset };
+}
+
+function mockListByLake() {
+  vi.mocked(listResources).mockImplementation(async (_limit, _offset, lakeId) => {
+    if (lakeId === 'lake-1') return page([villarrica]);
+    if (lakeId === 'lake-2') return page([]);
+    return page([villarrica, llanquihue]);
+  });
+}
 
 function renderLibraryApp(initialEntry = '/library') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/library" element={<LibraryPage />} />
-        <Route
-          path="/library/:resourceId"
-          element={<LibraryResourceDetail />}
-        />
+        <Route path="/library/:resourceId" element={<LibraryResourceDetail />} />
       </Routes>
-    </MemoryRouter>
+    </MemoryRouter>,
   );
 }
 
 describe('Library pages', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    currentRole = 'investigador';
     vi.mocked(fetchActiveLibraryLakes).mockResolvedValue([
       { id: 'lake-1', name: 'Lago Villarrica' },
       { id: 'lake-2', name: 'Lago Llanquihue' },
     ]);
     vi.mocked(listLibraryResourceVersions).mockResolvedValue([]);
+    vi.mocked(apiClient.get).mockResolvedValue([
+      { id: 'org-1', name: 'Equipo Sur', role: 'member' },
+      { id: 'org-2', name: 'Solo lectura', role: 'auditor' },
+    ]);
   });
 
   afterEach(cleanup);
 
-  it('muestra el listado con autor, licencia y enlace al detalle', async () => {
-    vi.mocked(listLibraryResources).mockResolvedValue([villarricaResource]);
+  it('lista versiones visibles con atribución y enlaza al recurso por resource_id', async () => {
+    vi.mocked(listResources).mockResolvedValue(page([villarrica]));
 
     renderLibraryApp('/library');
 
     expect(
-      await screen.findByRole('link', { name: 'Guía del Lago Villarrica' })
+      await screen.findByRole('link', { name: 'Guía del Lago Villarrica' }),
     ).toHaveAttribute('href', '/library/resource-1');
+    expect(listResources).toHaveBeenCalledWith(20, 0, undefined, expect.any(AbortSignal));
     expect(screen.getByText('Equipo científico')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'CC-BY-4.0' })).toHaveAttribute(
-      'href',
-      'https://example.org/license'
-    );
+    expect(
+      screen.getByText('Equipo científico; CC-BY-4.0; versión 1; https://example.org/source'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Público')).toBeInTheDocument();
+    expect(screen.getByText('Publicada')).toBeInTheDocument();
+    expect(await screen.findByText('Lago Villarrica', { selector: 'span' })).toBeInTheDocument();
   });
 
-  it('muestra valores claros para autor desconocido y licencia ausente', async () => {
-    vi.mocked(listLibraryResources).mockResolvedValue([llanquihueResource]);
+  it('muestra un valor claro cuando el autor no se declaró', async () => {
+    vi.mocked(listResources).mockResolvedValue(page([llanquihue]));
 
     renderLibraryApp('/library');
 
-    expect(await screen.findByText('Autor desconocido')).toBeInTheDocument();
-    expect(screen.getByText('Sin licencia declarada')).toBeInTheDocument();
+    expect(await screen.findByText('Autor no declarado')).toBeInTheDocument();
+    expect(screen.getByText('Organización')).toBeInTheDocument();
   });
 
   it('mantiene lake_id al navegar al detalle y volver a la biblioteca', async () => {
-    vi.mocked(listLibraryResources).mockImplementation(async (options) => {
-      const lakeId =
-        options && !(options instanceof AbortSignal) ? options.lakeId : undefined;
-      if (lakeId === 'lake-1') {
-        return [villarricaResource];
-      }
-      return [villarricaResource, llanquihueResource];
-    });
-    vi.mocked(getLibraryResource).mockResolvedValue(villarricaResource);
+    mockListByLake();
+    vi.mocked(getResource).mockResolvedValue(villarrica);
 
     renderLibraryApp('/library');
 
@@ -135,91 +162,234 @@ describe('Library pages', () => {
       name: 'Guía del Lago Villarrica',
     });
     expect(detailLink).toHaveAttribute('href', '/library/resource-1?lake_id=lake-1');
+    expect(listResources).toHaveBeenLastCalledWith(20, 0, 'lake-1', expect.any(AbortSignal));
     expect(screen.queryByText('Monitoreo del Lago Llanquihue')).not.toBeInTheDocument();
 
     fireEvent.click(detailLink);
 
-    const backLink = await screen.findByRole('link', {
-      name: 'Volver a la biblioteca',
-    });
+    const backLink = await screen.findByRole('link', { name: 'Volver a la biblioteca' });
+    expect(getResource).toHaveBeenCalledWith('resource-1');
     expect(backLink).toHaveAttribute('href', '/library?lake_id=lake-1');
 
     fireEvent.click(backLink);
 
     expect(
-      await screen.findByRole('link', { name: 'Guía del Lago Villarrica' })
+      await screen.findByRole('link', { name: 'Guía del Lago Villarrica' }),
     ).toBeInTheDocument();
     expect(screen.queryByText('Monitoreo del Lago Llanquihue')).not.toBeInTheDocument();
   });
 
   it('permite limpiar el filtro por lago desde la biblioteca', async () => {
-    vi.mocked(listLibraryResources).mockImplementation(async (options) => {
-      const lakeId =
-        options && !(options instanceof AbortSignal) ? options.lakeId : undefined;
-      if (lakeId === 'lake-1') {
-        return [villarricaResource];
-      }
-      return [villarricaResource, llanquihueResource];
-    });
+    mockListByLake();
 
     renderLibraryApp('/library?lake_id=lake-1');
 
     expect(
-      await screen.findByRole('link', { name: 'Guía del Lago Villarrica' })
+      await screen.findByRole('link', { name: 'Guía del Lago Villarrica' }),
     ).toBeInTheDocument();
     expect(screen.queryByText('Monitoreo del Lago Llanquihue')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Limpiar filtro' }));
 
     expect(
-      await screen.findByRole('link', { name: 'Monitoreo del Lago Llanquihue' })
+      await screen.findByRole('link', { name: 'Monitoreo del Lago Llanquihue' }),
     ).toBeInTheDocument();
   });
 
   it('muestra aviso no bloqueante si falla la carga de lagos pero mantiene los recursos', async () => {
-    vi.mocked(fetchActiveLibraryLakes).mockRejectedValueOnce(
-      new Error('Error al cargar lagos')
-    );
-    vi.mocked(listLibraryResources).mockResolvedValueOnce([villarricaResource]);
+    vi.mocked(fetchActiveLibraryLakes).mockRejectedValueOnce(new Error('Error al cargar lagos'));
+    vi.mocked(listResources).mockResolvedValueOnce(page([villarrica]));
 
     renderLibraryApp('/library');
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Error al cargar lagos'
-    );
-    expect(
-      screen.getByRole('link', { name: 'Guía del Lago Villarrica' })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Error al cargar lagos');
+    expect(screen.getByRole('link', { name: 'Guía del Lago Villarrica' })).toBeInTheDocument();
   });
 
   it('muestra mensaje vacío contextual cuando no hay recursos para el lago seleccionado', async () => {
-    vi.mocked(listLibraryResources).mockImplementation(async (options) => {
-      const lakeId =
-        options && !(options instanceof AbortSignal) ? options.lakeId : undefined;
-      if (lakeId === 'lake-2') {
-        return [];
-      }
-      return [villarricaResource, llanquihueResource];
-    });
+    mockListByLake();
 
     renderLibraryApp('/library?lake_id=lake-2');
 
     expect(
-      await screen.findByText('No hay recursos visibles para el lago seleccionado.')
+      await screen.findByText('No hay recursos visibles para el lago seleccionado.'),
     ).toBeInTheDocument();
   });
 
-  it('permite registrar una decisión para una versión enviada a revisión', async () => {
-    const submittedVersion: LibraryVersion = {
-      ...currentVersion,
-      status: 'submitted',
-    };
-    const submittedResource: LibraryResource = {
-      ...villarricaResource,
-      version: submittedVersion,
-    };
+  it('pagina con offset y muestra el total que informa la API', async () => {
+    const items = Array.from({ length: 20 }, (_, index) =>
+      buildVersion({
+        id: `version-${index}`,
+        resource_id: `resource-${index}`,
+        title: `Recurso ${index}`,
+      }),
+    );
+    vi.mocked(listResources).mockImplementation(async (_limit, offset) =>
+      offset === 0 ? page(items, 23, 0) : page(items.slice(0, 3), 23, 20),
+    );
 
-    vi.mocked(getLibraryResource).mockResolvedValue(submittedResource);
+    renderLibraryApp('/library');
+
+    expect(await screen.findByText('Mostrando 1–20 de 23')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Anterior' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+
+    expect(await screen.findByText('Mostrando 21–23 de 23')).toBeInTheDocument();
+    expect(listResources).toHaveBeenLastCalledWith(20, 20, undefined, expect.any(AbortSignal));
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+  });
+
+  it('crea un recurso con organization_id en el cuerpo y recarga el listado', async () => {
+    vi.mocked(listResources).mockResolvedValue(page([]));
+    vi.mocked(createResource).mockResolvedValue(
+      buildVersion({ title: 'Protocolo nuevo', status: 'draft', published_version_id: null }),
+    );
+
+    renderLibraryApp('/library');
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ Registrar recurso' }));
+    const form = await screen.findByRole('form', { name: 'Registrar recurso' });
+    // Solo se ofrecen organizaciones con rol de autor (`admin` o `member`).
+    expect(screen.getByLabelText('Organización')).toHaveDisplayValue('Equipo Sur');
+    expect(screen.queryByRole('option', { name: 'Solo lectura' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Lago'), { target: { value: 'lake-1' } });
+    fireEvent.change(screen.getByLabelText('Título'), {
+      target: { value: '  Protocolo nuevo  ' },
+    });
+    fireEvent.change(screen.getByLabelText('Licencia'), { target: { value: 'CC-BY-4.0' } });
+    fireEvent.change(screen.getByLabelText('URL de procedencia'), {
+      target: { value: 'https://example.org/protocolo' },
+    });
+    fireEvent.change(screen.getByLabelText('Visibilidad al publicarse'), {
+      target: { value: 'organization' },
+    });
+    fireEvent.submit(form);
+
+    await waitFor(() =>
+      expect(createResource).toHaveBeenCalledWith({
+        organization_id: 'org-1',
+        title: 'Protocolo nuevo',
+        author: null,
+        resource_type: 'protocol',
+        license: 'CC-BY-4.0',
+        source_url: 'https://example.org/protocolo',
+        lake_id: 'lake-1',
+        visibility: 'organization',
+        description: '',
+      }),
+    );
+    expect(
+      await screen.findByText('Recurso "Protocolo nuevo" registrado como borrador (versión 1).'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(listResources).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('form', { name: 'Registrar recurso' })).not.toBeInTheDocument();
+  });
+
+  it('muestra el error de la API al crear y conserva el formulario', async () => {
+    vi.mocked(listResources).mockResolvedValue(page([]));
+    vi.mocked(createResource).mockRejectedValue(
+      new ApiError({ message: 'El lago no está disponible.', status: 400 }),
+    );
+
+    renderLibraryApp('/library');
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ Registrar recurso' }));
+    fireEvent.change(screen.getByLabelText('Lago'), { target: { value: 'lake-1' } });
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Protocolo' } });
+    fireEvent.change(screen.getByLabelText('Licencia'), { target: { value: 'CC-BY-4.0' } });
+    fireEvent.change(screen.getByLabelText('URL de procedencia'), {
+      target: { value: 'https://example.org/protocolo' },
+    });
+    fireEvent.submit(screen.getByRole('form', { name: 'Registrar recurso' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('El lago no está disponible.');
+    expect(screen.getByLabelText('Título')).toHaveValue('Protocolo');
+  });
+
+  it('no ofrece el alta a roles globales sin permiso de autor', async () => {
+    currentRole = 'auditor';
+    vi.mocked(listResources).mockResolvedValue(page([villarrica]));
+
+    renderLibraryApp('/library');
+
+    expect(
+      await screen.findByRole('link', { name: 'Guía del Lago Villarrica' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Registrar recurso' })).not.toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+
+  it('muestra la ficha del recurso con su versión, lago y archivo', async () => {
+    vi.mocked(getResource).mockResolvedValue(
+      buildVersion({
+        status: 'draft',
+        number: 2,
+        revision: 3,
+        visibility: 'private',
+        file: {
+          filename: 'protocolo.md',
+          content_type: 'text/plain; charset=utf-8',
+          checksum: 'a'.repeat(64),
+          size: 75,
+        },
+      }),
+    );
+
+    renderLibraryApp('/library/resource-1');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Guía del Lago Villarrica' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('2 · revisión 3')).toBeInTheDocument();
+    expect(screen.getByText('Borrador')).toBeInTheDocument();
+    expect(screen.getByText('Privado')).toBeInTheDocument();
+    expect(await screen.findByText('Lago Villarrica')).toBeInTheDocument();
+    expect(screen.getByText(/protocolo\.md \(75 B\)/)).toBeInTheDocument();
+    expect(screen.getByText('https://example.org/source')).toHaveAttribute(
+      'href',
+      'https://example.org/source',
+    );
+    expect(
+      screen.getByText('Recurso de biblioteca · No pertenece al dataset oficial'),
+    ).toBeInTheDocument();
+  });
+
+  it('muestra "Recurso no disponible" cuando la API responde 404', async () => {
+    vi.mocked(getResource).mockRejectedValue(
+      new ApiError({ message: 'El recurso no existe o no tienes acceso a él.', status: 404 }),
+    );
+
+    renderLibraryApp('/library/resource-x');
+
+    expect(await screen.findByText('Recurso no disponible')).toBeInTheDocument();
+  });
+
+  it('muestra la ficha aunque fallen las rutas de versiones', async () => {
+    vi.mocked(getResource).mockResolvedValue(villarrica);
+    vi.mocked(listLibraryResourceVersions).mockRejectedValue(new Error('No disponible'));
+
+    renderLibraryApp('/library/resource-1');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Guía del Lago Villarrica' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Seleccionar versión')).not.toBeInTheDocument();
+  });
+
+  it('permite registrar una decisión para una versión enviada a revisión', async () => {
+    const submittedVersion: LegacyLibraryVersion = {
+      id: 'version-1',
+      resource_id: 'resource-1',
+      version: '1.0.0',
+      status: 'submitted',
+      author: { status: 'known', name: 'Equipo científico' },
+      license: { spdx_id: 'CC-BY-4.0', url: null },
+      source: { name: 'Repositorio científico', url: null },
+      created_at: '2026-11-29T00:00:00Z',
+    };
+    vi.mocked(getResource).mockResolvedValue(villarrica);
     vi.mocked(listLibraryResourceVersions).mockResolvedValue([submittedVersion]);
     vi.mocked(reviewLibraryVersion).mockResolvedValue({
       review_id: 'review-1',
@@ -234,10 +404,7 @@ describe('Library pages', () => {
 
     renderLibraryApp('/library/resource-1');
 
-    fireEvent.change(await screen.findByLabelText('Decisión de revisión'), {
-      target: { value: 'approved' },
-    });
-    fireEvent.change(screen.getByLabelText('Motivo de la decisión'), {
+    fireEvent.change(await screen.findByLabelText('Motivo de la decisión'), {
       target: { value: 'Aprobado tras revisión técnica' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
@@ -246,98 +413,8 @@ describe('Library pages', () => {
       expect(reviewLibraryVersion).toHaveBeenCalledWith('version-1', {
         decision: 'approved',
         reason: 'Aprobado tras revisión técnica',
-      })
+      }),
     );
     expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
-  });
-
-  it('registra una decisión para una solicitud de revisión existente', async () => {
-    const reviewRequest = {
-      id: 'rev-1',
-      resource_version_id: 'version-1',
-      organization_id: 'org-1',
-      author_id: 'user-1',
-      status: 'submitted' as const,
-      decision: null,
-      reason: null,
-      submitted_at: '2026-11-29T01:00:00Z',
-      decided_by: null,
-      decided_at: null,
-    };
-    const submittedVersion: LibraryVersion = {
-      ...currentVersion,
-      status: 'submitted',
-      review_request: reviewRequest,
-    };
-    vi.mocked(getLibraryResource).mockResolvedValue({
-      ...villarricaResource,
-      version: submittedVersion,
-    });
-    vi.mocked(listLibraryResourceVersions).mockResolvedValue([submittedVersion]);
-    vi.mocked(decideLibraryReviewRequest).mockResolvedValue({
-      ...reviewRequest,
-      status: 'approved',
-      decision: 'approved',
-      reason: 'Aprobado tras revisión técnica',
-      decided_by: 'reviewer-1',
-      decided_at: '2026-11-29T02:00:00Z',
-    });
-
-    renderLibraryApp('/library/resource-1');
-
-    fireEvent.change(await screen.findByLabelText('Motivo de la decisión'), {
-      target: { value: 'Aprobado tras revisión técnica' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
-
-    await waitFor(() =>
-      expect(decideLibraryReviewRequest).toHaveBeenCalledWith('rev-1', {
-        decision: 'approved',
-        reason: 'Aprobado tras revisión técnica',
-      })
-    );
-    expect(reviewLibraryVersion).not.toHaveBeenCalled();
-  });
-
-  it('muestra los datos de la versión y permite seleccionar otra', async () => {
-    const previousVersion: LibraryVersion = {
-      id: 'version-0',
-      resource_id: 'resource-1',
-      version: '0.9.0',
-      status: 'approved',
-      author: { status: 'known', name: 'Equipo anterior' },
-      license: { spdx_id: 'CC-BY-4.0', url: null },
-      source: { name: 'Fuente anterior', url: null },
-      created_at: '2026-11-28T00:00:00Z',
-    };
-    vi.mocked(getLibraryResource).mockResolvedValue(villarricaResource);
-    vi.mocked(listLibraryResourceVersions).mockResolvedValue([
-      currentVersion,
-      previousVersion,
-    ]);
-
-    renderLibraryApp('/library/resource-1');
-
-    expect(await screen.findAllByText('1.0.0')).toHaveLength(2);
-    expect(await screen.findAllByText('Publicada')).not.toHaveLength(0);
-    expect(screen.getByText('Público')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Recurso de biblioteca · No pertenece al dataset oficial'
-      )
-    ).toBeInTheDocument();
-    expect(screen.getByText('Repositorio científico')).toHaveAttribute(
-      'href',
-      'https://example.org/source'
-    );
-
-    fireEvent.change(screen.getByLabelText('Seleccionar versión'), {
-      target: { value: 'version-0' },
-    });
-
-    expect(screen.getAllByText('0.9.0')).toHaveLength(2);
-    expect(await screen.findAllByText('Aprobada')).not.toHaveLength(0);
-    expect(screen.getByText('Equipo anterior')).toBeInTheDocument();
-    expect(screen.getByText('Fuente anterior')).toBeInTheDocument();
   });
 });

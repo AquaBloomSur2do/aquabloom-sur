@@ -1,5 +1,13 @@
-import { getActiveOrganizationId } from './executions';
 import { apiClient } from './apiClient';
+import type {
+  LibraryResourceInput,
+  LibraryResourceList,
+  LibraryVersion,
+} from '../types/library';
+
+// Ninguna llamada de biblioteca envía `X-Organization-ID`: la organización va en el
+// cuerpo del alta (`organization_id`) y la visibilidad la decide la API con las
+// membresías del usuario.
 
 export interface LibraryLakeOption {
   id: string;
@@ -22,7 +30,11 @@ export interface LibrarySource {
   url: string | null;
 }
 
-export interface LibraryVersion {
+/**
+ * Versión con la forma anterior (autor, licencia y fuente como objetos), que todavía
+ * usan las funciones de versiones y revisión. A2 y A4 las pasan a `VersionOutput`.
+ */
+export interface LegacyLibraryVersion {
   id: string;
   resource_id: string;
   version: string;
@@ -65,22 +77,6 @@ export interface LibraryVersionReviewResponse {
   previous_status: 'submitted';
   resulting_status: 'approved' | 'draft';
   reviewed_at: string;
-}
-
-export interface LibraryResource {
-  id: string;
-  owner_organization_id: string;
-  title: string;
-  resource_type: string;
-  lake_id: string | null;
-  visibility: 'private' | 'public';
-  created_at: string;
-  version: LibraryVersion | null;
-}
-
-export interface ListLibraryResourcesOptions {
-  lakeId?: string;
-  signal?: AbortSignal;
 }
 
 interface LakesPage {
@@ -160,47 +156,50 @@ export async function fetchActiveLibraryLakes(
     .map(({ id, name }) => ({ id, name }));
 }
 
-export async function listLibraryResources(
-  options?: AbortSignal | ListLibraryResourcesOptions,
-): Promise<LibraryResource[]> {
-  const resolvedOptions: ListLibraryResourcesOptions =
-    options instanceof AbortSignal ? { signal: options } : (options ?? {});
-  const { lakeId, signal } = resolvedOptions;
+export const LIBRARY_PAGE_SIZE = 20;
 
-  const organizationId = await getActiveOrganizationId(signal);
-  if (!organizationId) {
-    throw new Error('No se pudo determinar la organización activa.');
+/** `GET /library/resources`: versiones visibles por recurso, paginadas. */
+export async function listResources(
+  limit = LIBRARY_PAGE_SIZE,
+  offset = 0,
+  lakeId?: string,
+  signal?: AbortSignal,
+): Promise<LibraryResourceList> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (lakeId) {
+    params.set('lake_id', lakeId);
   }
-  const query = lakeId ? `?lake_id=${encodeURIComponent(lakeId)}` : '';
-  const resources = await apiClient.get<LibraryResource[]>(
-    `library/resources${query}`,
-    {
-      signal,
-      headers: { 'X-Organization-ID': organizationId },
-    }
+  return apiClient.get<LibraryResourceList>(`library/resources?${params.toString()}`, {
+    signal,
+  });
+}
+
+/** `GET /library/resources/{resource_id}`: versión seleccionada o publicada visible. */
+export async function getResource(
+  resourceId: string,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  return apiClient.get<LibraryVersion>(
+    `library/resources/${encodeURIComponent(resourceId)}`,
+    { signal },
   );
+}
 
-  if (!lakeId) {
-    return resources;
-  }
-
-  return resources.filter((resource) => resource.lake_id === lakeId);
+/** `POST /library/resources`: crea el recurso y su versión 1 en borrador. */
+export async function createResource(
+  input: LibraryResourceInput,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  return apiClient.post<LibraryVersion>('library/resources', input, { signal });
 }
 
 export async function listLibraryResourceVersions(
   resourceId: string,
   signal?: AbortSignal
-): Promise<LibraryVersion[]> {
-  const organizationId = await getActiveOrganizationId(signal);
-  if (!organizationId) {
-    throw new Error('No se pudo determinar la organización activa.');
-  }
-  return apiClient.get<LibraryVersion[]>(
+): Promise<LegacyLibraryVersion[]> {
+  return apiClient.get<LegacyLibraryVersion[]>(
     `library/resources/${encodeURIComponent(resourceId)}/versions`,
-    {
-      signal,
-      headers: { 'X-Organization-ID': organizationId },
-    }
+    { signal }
   );
 }
 
@@ -224,23 +223,11 @@ export async function submitLibraryVersionForReview(
   versionId: string,
   signal?: AbortSignal
 ): Promise<LibraryReviewRequest> {
-  const organizationId = await getActiveOrganizationId(signal);
-  if (!organizationId) {
-    throw new Error('No se pudo determinar la organización activa.');
-  }
   return apiClient.post<LibraryReviewRequest>(
     `library/versions/${encodeURIComponent(versionId)}/review-requests`,
     undefined,
-    { signal, headers: { 'X-Organization-ID': organizationId } }
+    { signal }
   );
-}
-
-export async function getLibraryResource(
-  resourceId: string,
-  signal?: AbortSignal
-): Promise<LibraryResource | null> {
-  const resources = await listLibraryResources({ signal });
-  return resources.find((resource) => resource.id === resourceId) ?? null;
 }
 
 export async function decideLibraryReviewRequest(
@@ -252,13 +239,9 @@ export async function decideLibraryReviewRequest(
   if (trimmedReason === '') {
     throw new Error('Debes indicar un motivo para registrar la decisión.');
   }
-  const organizationId = await getActiveOrganizationId(signal);
-  if (!organizationId) {
-    throw new Error('No se pudo determinar la organización activa.');
-  }
   return apiClient.post<LibraryReviewRequest>(
     `library/review-requests/${encodeURIComponent(reviewRequestId)}/decision`,
     { decision: input.decision, reason: trimmedReason },
-    { signal, headers: { 'X-Organization-ID': organizationId } }
+    { signal }
   );
 }
