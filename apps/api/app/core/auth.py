@@ -42,7 +42,7 @@ from uuid import UUID, uuid4
 
 import jwt
 import psycopg
-from fastapi import Depends, Header, HTTPException, Security, status
+from fastapi import Depends, Header, HTTPException, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
 
@@ -539,39 +539,74 @@ def get_user_memberships(user_id: UUID | str) -> list[dict[str, Any]]:
     )
 
 
-def require_organization_role(*allowed_roles: str) -> Callable[..., dict[str, Any]]:
-    """Exige membresía efectiva en `X-Organization-ID` con alguno de los roles dados.
+def _verify_organization_membership(
+    user_id: str,
+    organization_id: UUID,
+    normalized_roles: set[str],
+) -> dict[str, Any]:
+    membership = fetch_one(
+        """
+        SELECT m.id, m.role, m.status, m.organization_id
+        FROM public.memberships AS m
+        JOIN public.organizations AS o ON o.id = m.organization_id
+        JOIN public.users AS u ON u.id = m.user_id
+        WHERE m.user_id = %s
+          AND m.organization_id = %s
+          AND u.status = 'active'
+          AND m.status = 'active'
+          AND o.status = 'active'
+        """,
+        (user_id, str(organization_id)),
+    )
+    if membership is None or (
+        normalized_roles and str(membership["role"]).lower() not in normalized_roles
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes una membresía activa con el rol requerido.",
+        )
+    return membership
 
-    Política explícita: el rol GLOBAL (`public.users.role`) NO concede acceso a
-    organizaciones ajenas; solo cuenta `public.memberships`.
+
+def require_organization_role(
+    *allowed_roles: str,
+    org_id_param: str | None = None,
+) -> Callable[..., dict[str, Any]]:
+    """Exige membresía efectiva en la organización con alguno de los roles dados.
+
+    Por defecto lee `X-Organization-ID`; si se indica `org_id_param`, lee el UUID
+    desde `request.path_params[org_id_param]`. El rol GLOBAL (`public.users.role`)
+    NO concede acceso a organizaciones ajenas; solo cuenta `public.memberships`.
     """
     normalized = {role.strip().lower() for role in allowed_roles}
+
+    if org_id_param is not None:
+        def path_checker(
+            request: Request,
+            current_user: dict = Depends(get_current_user),  # noqa: B008
+        ) -> dict[str, Any]:
+            raw_org_id = request.path_params.get(org_id_param)
+            try:
+                organization_id = UUID(str(raw_org_id))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Identificador de organización inválido en la ruta.",
+                ) from exc
+            membership = _verify_organization_membership(
+                str(current_user["id"]), organization_id, normalized
+            )
+            return {**current_user, "membership": membership}
+
+        return path_checker
 
     def checker(
         organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
         payload: dict = Security(verify_supabase_jwt),  # noqa: B008
     ) -> dict[str, Any]:
-        membership = fetch_one(
-            """
-            SELECT m.id, m.role, m.status, m.organization_id
-            FROM public.memberships AS m
-            JOIN public.organizations AS o ON o.id = m.organization_id
-            JOIN public.users AS u ON u.id = m.user_id
-            WHERE m.user_id = %s
-              AND m.organization_id = %s
-              AND u.status = 'active'
-              AND m.status = 'active'
-              AND o.status = 'active'
-            """,
-            (payload["sub"], str(organization_id)),
+        membership = _verify_organization_membership(
+            str(payload["sub"]), organization_id, normalized
         )
-        if membership is None or (
-            normalized and str(membership["role"]).lower() not in normalized
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No tienes una membresía activa con el rol requerido.",
-            )
         return {**payload, "membership": membership}
 
     return checker

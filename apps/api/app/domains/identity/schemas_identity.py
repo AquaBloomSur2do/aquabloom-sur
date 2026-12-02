@@ -34,6 +34,16 @@ class OrganizationMemberResponse(BaseModel):
     updated_at: datetime
 
 
+class OrganizationMembershipOut(BaseModel):
+    id: UUID
+    organization_id: UUID
+    user_id: UUID
+    role: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
 class ProfileOption(BaseModel):
     id: UUID
     email: str | None = None
