@@ -288,6 +288,21 @@
         "title": "Body_upload_library_file_api_v1_library_files_post",
         "type": "object"
       },
+      "Body_upload_model_artifact_api_v1_executions__job_id__artifact_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "description": "Bytes del artefacto (1 B a 100 MiB).",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_model_artifact_api_v1_executions__job_id__artifact_post",
+        "type": "object"
+      },
       "CandidateState": {
         "enum": [
           "PENDING",
@@ -2638,6 +2653,59 @@
         "title": "MfaSessionResponse",
         "type": "object"
       },
+      "ModelArtifactResponse": {
+        "description": "Metadatos del artefacto. La ruta en disco (`storage_path`) no se expone.",
+        "properties": {
+          "checksum": {
+            "description": "SHA-256 en hexadecimal.",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Checksum",
+            "type": "string"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "file_size": {
+            "description": "Tamaño en bytes.",
+            "minimum": 1.0,
+            "title": "File Size",
+            "type": "integer"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "description": "Trabajo `training` dueño del artefacto.",
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "filename",
+          "content_type",
+          "file_size",
+          "checksum",
+          "created_at"
+        ],
+        "title": "ModelArtifactResponse",
+        "type": "object"
+      },
       "ModelConfig": {
         "properties": {
           "model_name": {
@@ -4872,7 +4940,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "c2bb008",
+      "commit": "ba31ea4",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -6353,6 +6421,174 @@
           }
         ],
         "summary": "Consultar estado y resultado de un trabajo científico",
+        "tags": [
+          "Executions"
+        ]
+      }
+    },
+    "/api/v1/executions/{job_id}/artifact": {
+      "get": {
+        "operationId": "get_model_artifact_api_v1_executions__job_id__artifact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Organization-ID",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "X-Organization-Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Usuario no autenticado o token inválido."
+          },
+          "403": {
+            "description": "Sin membresía activa en la organización solicitada."
+          },
+          "404": {
+            "description": "Trabajo o artefacto no encontrado en la organización."
+          },
+          "409": {
+            "description": "El trabajo no es de entrenamiento (`training`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Servicio de base de datos no disponible."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Consultar los metadatos del artefacto de un trabajo de entrenamiento",
+        "tags": [
+          "Executions"
+        ]
+      },
+      "post": {
+        "operationId": "upload_model_artifact_api_v1_executions__job_id__artifact_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Internal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_model_artifact_api_v1_executions__job_id__artifact_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelArtifactResponse"
+                }
+              }
+            },
+            "description": "El artefacto ya estaba guardado con el mismo checksum."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Archivo vacío."
+          },
+          "401": {
+            "description": "Credencial interna ausente o inválida."
+          },
+          "404": {
+            "description": "Trabajo científico no encontrado."
+          },
+          "409": {
+            "description": "El trabajo no es `training` o ya tiene otro artefacto."
+          },
+          "413": {
+            "description": "El archivo supera 100 MiB."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Base de datos o autenticación interna no disponible."
+          }
+        },
+        "summary": "Guardar el artefacto del modelo de un trabajo de entrenamiento (uso interno)",
         "tags": [
           "Executions"
         ]
