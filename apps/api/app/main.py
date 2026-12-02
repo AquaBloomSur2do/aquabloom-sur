@@ -53,6 +53,7 @@ from apps.api.app.domains.observations.controller_observations import (
     router as observations_router,
 )
 from apps.api.app.domains.reports.controller_reports import router as reports_router
+from apps.api.app.domains.samples.controller_samples import router as samples_router
 from apps.api.app.gateway.controller_gateway import router as gateway_router
 from apps.api.app.gateway.health_gateway import router as health_gateway_router
 
@@ -190,6 +191,7 @@ app.include_router(lakes_router)
 app.include_router(scenes_router)
 app.include_router(estimates_router)
 app.include_router(observations_router)
+app.include_router(samples_router)
 app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_router, responses=COMMON_RESPONSES)

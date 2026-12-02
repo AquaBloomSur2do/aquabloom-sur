@@ -16,7 +16,6 @@ from uuid import UUID
 import psycopg
 
 from apps.api.app.core.database import Jsonb
-from supabase import Client
 
 IMPORT_IDEMPOTENCY_KEY_CONSTRAINT = "imports_idempotency_key_key"
 PREPARED_SOURCE_KEY_CONSTRAINT = "prepared_inputs_source_key_key"
@@ -101,21 +100,3 @@ def insert_prepared_input(
         """,
         (str(original_import_id), source_key, Jsonb(metadata)),
     ).fetchone()
-
-
-def query_samples_from_db(
-    client: Client,
-    *,
-    quarantine: bool | None,
-    offset: int,
-    limit: int,
-) -> tuple[list[dict[str, Any]], int]:
-    query = client.table("samples").select("*", count="exact")
-    if quarantine is not None:
-        query = query.eq("is_quarantined", quarantine)
-    query = query.range(offset, limit)
-    response = query.execute()
-    return (
-        response.data or [],
-        response.count if response.count is not None else 0,
-    )

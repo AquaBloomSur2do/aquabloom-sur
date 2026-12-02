@@ -4,7 +4,7 @@
 - `POST /api/v1/ingestion/prepared` → 201 (`PreparedInputResponse`).
 
 Acceso: Bearer con sesión vigente. Contrato: `ENDPOINTS_API.md` (Importación e ingesta).
-`GET /api/v1/samples` sigue aquí hasta que lo migre el ticket de muestras.
+Las muestras in situ (`/api/v1/samples`) viven en `domains/samples`.
 """
 
 from typing import Annotated, Any
@@ -15,7 +15,6 @@ from fastapi import (
     File,
     Header,
     HTTPException,
-    Query,
     Response,
     UploadFile,
     status,
@@ -24,22 +23,18 @@ from starlette.concurrency import run_in_threadpool
 
 from apps.api.app.core import file_storage
 from apps.api.app.core.auth import get_current_principal
-from apps.api.app.core.database import supabase
 from apps.api.app.core.responses import COMMON_ERRORS
 from apps.api.app.domains.ingestion import service_ingestion
 from apps.api.app.domains.ingestion.schemas_ingestion import (
     ImportResponse,
     PreparedInputCreate,
     PreparedInputResponse,
-    SampleListResponse,
 )
-from apps.api.app.domains.ingestion.service_ingestion import list_samples_service
 
 router = APIRouter()
 
 imports_router = APIRouter(prefix="/api/v1/imports", tags=["Imports"])
 ingestion_router = APIRouter(prefix="/api/v1/ingestion", tags=["Ingestion"])
-samples_router = APIRouter(prefix="/api/v1/samples", tags=["Samples"])
 
 HTTP_413_STATUS = getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413)
 
@@ -138,25 +133,5 @@ def create_prepared_input(
         ) from None
 
 
-@samples_router.get("", response_model=SampleListResponse)
-async def list_samples(
-    quarantine: bool | None = Query(
-        None, description="Filtrar por estado de cuarentena (true/false)"
-    ),
-    page: int = Query(1, ge=1, description="Número de página"),
-    page_size: int = Query(20, ge=1, le=100, description="Tamaño de página"),
-):
-    try:
-        return list_samples_service(
-            supabase, quarantine=quarantine, page=page, page_size=page_size
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error al consultar las muestras: {e!s}",
-        ) from e
-
-
 router.include_router(imports_router)
 router.include_router(ingestion_router)
-router.include_router(samples_router)
