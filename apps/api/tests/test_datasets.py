@@ -983,103 +983,9 @@ def test_training_file_download_rejects_checksum_mismatch(monkeypatch):
 
 # --- Pruebas S2-143: Manifiesto y Cheksums (Añadidas) ---
 
-def test_manifest_includes_version_sources_checksums_and_synthetic_flag(monkeypatch):
-    database = setup_request(monkeypatch, "investigador")
-
-    database.dataset_rows["observations"] = []
-    database.dataset_rows["records"] = []
-
-    monkeypatch.setattr(
-        "apps.api.app.domains.dataset.service_dataset.fetch_manifest_sources_with_fallback",
-        lambda _client: [
-            {
-                "id": "scene-exp-1",
-                "scene_identifier": "Landsat experimental",
-                "is_experimental": True,
-            },
-            {"id": "pilot_sentinel2_l2a", "provider": "Sentinel-2"},
-        ],
-    )
-
-    from pathlib import Path
-
-    original_open = Path.open
-    original_exists = Path.exists
-
-    def fake_exists(self):
-        if "metadata.json" in str(self):
-            return True
-        return original_exists(self)
-
-    def fake_open(self, *args, **kwargs):
-        if "metadata.json" in str(self):
-            import io
-            content = (
-                '{"id": "pilot_sentinel2_l2a", '
-                '"provider": "Sentinel-2", '
-                '"is_synthetic": true, '
-                '"sha256": "xyz789", '
-                '"pilot_fixture": {'
-                '"dataset_version": "pilot-fixture-v1", '
-                '"dataset_is_synthetic": true, '
-                '"scene_identifier": "SYNTHETIC_SENTINEL2_L2A_PILOT_20250115", '
-                '"scene_is_synthetic": true, '
-                '"random_seed": 20250115, '
-                '"inputs": ['
-                '{"name": "B04", "is_synthetic": true}, '
-                '{"name": "B05", "is_synthetic": true}, '
-                '{"name": "water_mask", "is_synthetic": true}'
-                "]}}"
-            )
-            return io.StringIO(content)
-        return original_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "exists", fake_exists)
-    monkeypatch.setattr(Path, "open", fake_open)
-
-    try:
-        response = client.get(
-            f"/api/v1/datasets/{database.dataset_id}/versions/{database.version_id}/manifest"
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    data = response.json()
-
-    assert data["version_number"] == "1"
-    assert "manifest_checksum" in data
-    assert len(data["manifest_checksum"]) == 64
-
-    assert len(data["sources"]) == 2
-    experimental_source, pilot_source = data["sources"]
-
-    assert experimental_source["id"] == "scene-exp-1"
-    assert experimental_source["source_name"] == "Landsat experimental"
-    assert experimental_source["checksum"] != "xyz789"
-    assert experimental_source["is_synthetic"] is False
-    assert experimental_source["is_experimental"] is True
-
-    assert pilot_source["id"] == "pilot_sentinel2_l2a"
-    assert pilot_source["source_name"] == "Sentinel-2"
-    assert pilot_source["is_synthetic"] is True
-    assert pilot_source["is_experimental"] is False
-    assert pilot_source["checksum"] == "xyz789"
-    assert data["pilot_fixture"] == {
-        "dataset_version": "pilot-fixture-v1",
-        "dataset_is_synthetic": True,
-        "scene_identifier": "SYNTHETIC_SENTINEL2_L2A_PILOT_20250115",
-        "scene_is_synthetic": True,
-        "random_seed": 20250115,
-        "inputs": [
-            {"name": "B04", "is_synthetic": True},
-            {"name": "B05", "is_synthetic": True},
-            {"name": "water_mask", "is_synthetic": True},
-        ],
-    }
-
-
-def test_publishing_test_resource_preserves_official_dataset_and_manifest(monkeypatch):
+def test_publishing_test_resource_preserves_official_dataset(monkeypatch):
+    # El manifiesto (`GET .../manifest`) ya lee PostgreSQL: se cubre en
+    # `test_datasets_drafts_pg.py`. Aquí queda la parte que sigue en Supabase.
     database = setup_request(monkeypatch, "supervisor")
     official_version = database.dataset_rows["versions"][0]
     official_version.update(
@@ -1112,33 +1018,7 @@ def test_publishing_test_resource_preserves_official_dataset_and_manifest(monkey
             return FakeBucket()
 
     database.storage = FakeStorage()
-    database.external_rows = {
-        ("public", "scenes"): [
-            {
-                "id": "official-scene-1",
-                "scene_identifier": "Official Sentinel scene",
-                "acquisition_date": "2026-10-26",
-                "is_experimental": False,
-            }
-        ],
-        ("satellite", "spectral_observations"): [
-            {
-                "id": "official-observation-1",
-                "scene_id": "official-scene-1",
-                "sample_id": "official-record-1",
-                "spectral_index": "NDCI",
-                "index_value": 0.42,
-            }
-        ],
-        ("public", "samples"): [
-            {"id": "official-record-1", "station_id": "station-panguipulli"}
-        ],
-    }
 
-    official_manifest_path = (
-        f"/api/v1/datasets/{database.dataset_id}/versions/"
-        f"{database.version_id}/manifest"
-    )
     review_path = "/api/v1/datasets/review"
     training_file_path = (
         f"/api/v1/datasets/versions/{database.version_id}/training-file"
@@ -1157,7 +1037,6 @@ def test_publishing_test_resource_preserves_official_dataset_and_manifest(monkey
     library_version_before = deepcopy(database.library_rows["resource_versions"][0])
     try:
         review_before_response = client.get(review_path)
-        manifest_before_response = client.get(official_manifest_path)
         training_before_response = client.get(training_file_path)
         training_download_before_response = client.get(
             f"{training_file_path}/download"
@@ -1171,7 +1050,6 @@ def test_publishing_test_resource_preserves_official_dataset_and_manifest(monkey
         database.organization_memberships[0]["role"] = "supervisor"
         database.track_dataset_accesses = False
         review_after_response = client.get(review_path)
-        manifest_after_response = client.get(official_manifest_path)
         training_after_response = client.get(training_file_path)
         training_download_after_response = client.get(
             f"{training_file_path}/download"
@@ -1180,31 +1058,22 @@ def test_publishing_test_resource_preserves_official_dataset_and_manifest(monkey
         app.dependency_overrides.clear()
 
     assert review_before_response.status_code == 200
-    assert manifest_before_response.status_code == 200
     assert training_before_response.status_code == 200
     assert training_download_before_response.status_code == 200
     assert publish_library_response.status_code == 200
     assert publish_library_response.json()["status"] == "published"
     assert review_after_response.status_code == 200
-    assert manifest_after_response.status_code == 200
     assert training_after_response.status_code == 200
     assert training_download_after_response.status_code == 200
     assert database.dataset_table_accesses == []
 
     review_before = review_before_response.json()
-    manifest_before = manifest_before_response.json()
     training_before = training_before_response.json()
     review_after = review_after_response.json()
-    manifest_after = manifest_after_response.json()
     training_after = training_after_response.json()
     assert database.library_rows["resource_versions"][0]["status"] == "published"
     assert library_version_before["status"] == "approved"
     assert review_before["items"]
-    assert manifest_before["sources"]
-    assert manifest_before["observations"]
-    assert manifest_before["records"]
-    assert manifest_before["rules"]
-    assert manifest_before["manifest_checksum"]
     assert training_before["checksum"] == dataset_tables_before[
         "training_manifests"
     ][0]["checksum"]
@@ -1213,7 +1082,6 @@ def test_publishing_test_resource_preserves_official_dataset_and_manifest(monkey
     )
     assert training_download_before_response.content == training_file
     assert review_after == review_before
-    assert manifest_after == manifest_before
     assert training_after == training_before
     assert (
         training_download_after_response.content

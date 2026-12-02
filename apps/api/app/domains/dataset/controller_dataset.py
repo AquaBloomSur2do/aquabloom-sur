@@ -8,22 +8,13 @@ from apps.api.app.core.auth import verify_supabase_jwt
 from apps.api.app.core.correlation import resolve_correlation_id
 from apps.api.app.core.database import supabase
 from apps.api.app.domains.dataset.schemas_dataset import (
-    CandidateValidationPayload,
-    DatasetCandidateBase,
-    DatasetCandidateResponse,
-    DatasetDecisionCreate,
     DatasetDecisionInput,
-    DatasetManifest,
-    DatasetManifestBase,
-    DatasetManifestResponse,
-    DatasetVersionBase,
     DatasetVersionResponse,
     DatasetVersionStateUpdate,
     IncorporateCandidatesInput,
     TrainingManifestResponse,
 )
 from apps.api.app.domains.dataset.service_dataset import (
-    build_version_manifest_service,
     create_membership_decision_service,
     download_and_verify_training_bytes,
     extract_valid_user_id,
@@ -46,32 +37,8 @@ def _require_database():
     return supabase
 
 
-# --- Stubs de S2-105 para Especificación OpenAPI ---
-
-
-@router.post("/candidates", response_model=DatasetCandidateResponse, status_code=201)
-async def create_candidate(payload: DatasetCandidateBase):
-    """Registra un nuevo dataset candidato."""
-    raise HTTPException(status_code=501, detail="Endpoint en construcción (S2-105)")
-
-
-@router.post("/decisions", response_model=dict, status_code=201)
-async def create_decision(payload: DatasetDecisionCreate):
-    """Registra la decisión sobre un candidato."""
-    raise HTTPException(status_code=501, detail="Endpoint en construcción (S2-105)")
-
-
-@router.post("/versions", response_model=DatasetVersionResponse, status_code=201)
-async def create_version(payload: DatasetVersionBase):
-    """Genera una nueva versión de dataset."""
-    raise HTTPException(status_code=501, detail="Endpoint en construcción (S2-105)")
-
-
-@router.post("/manifests", response_model=DatasetManifestResponse, status_code=201)
-async def create_manifest(payload: DatasetManifestBase):
-    """Registra el manifiesto de una versión."""
-    raise HTTPException(status_code=501, detail="Endpoint en construcción (S2-105)")
-
+# Los borradores (`POST /candidates`, `/decisions`, `/versions`, `/manifests`),
+# `POST /candidates/validate` y `GET .../manifest` viven en `drafts_controller_dataset`.
 
 # --- Implementación Real Integrada ---
 
@@ -141,18 +108,6 @@ def create_membership_decision(
     )
 
 
-@router.post("/candidates/validate", status_code=200)
-def validate_candidate_fields(
-    payload: CandidateValidationPayload,
-    user_data: dict = Depends(verify_supabase_jwt),  # noqa: B008
-):
-    return {
-        "message": "Validación exitosa. Variables, unidades y fechas son compatibles.",
-        "candidate_id": str(payload.candidate_id),
-        "status": "VALIDATED",
-    }
-
-
 @router.post("/versions/{version_id}/candidates", status_code=201)
 def incorporate_candidates_to_version(
     version_id: UUID,
@@ -179,7 +134,8 @@ def update_version_state(
     "/versions/{version_id}/training-file", response_model=TrainingManifestResponse
 )
 def get_training_file_metadata(
-    version_id: UUID, payload: dict = Depends(verify_supabase_jwt)  # noqa: B008
+    version_id: UUID,
+    payload: dict = Depends(verify_supabase_jwt),  # noqa: B008
 ):
     client = _require_database()
     manifest = validate_training_file_access(
@@ -196,7 +152,8 @@ def get_training_file_metadata(
 
 @router.get("/versions/{version_id}/training-file/download")
 def download_training_file_proxy(
-    version_id: UUID, payload: dict = Depends(verify_supabase_jwt)  # noqa: B008
+    version_id: UUID,
+    payload: dict = Depends(verify_supabase_jwt),  # noqa: B008
 ):
     client = _require_database()
     manifest = validate_training_file_access(
@@ -210,17 +167,3 @@ def download_training_file_proxy(
             "Content-Disposition": f'attachment; filename="training_{version_id}.csv"'
         },
     )
-
-
-@router.get(
-    "/{dataset_id}/versions/{version_id}/manifest",
-    response_model=DatasetManifest,
-    status_code=status.HTTP_200_OK,
-)
-def build_version_manifest(
-    dataset_id: UUID,
-    version_id: str,
-    _token: dict = Depends(verify_supabase_jwt),  # noqa: B008
-):
-    client = _require_database()
-    return build_version_manifest_service(client, dataset_id, version_id)
