@@ -365,6 +365,46 @@ p {
   font-weight: 650;
 }
 
+.library-review-workflow {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.library-review-workflow form {
+  display: grid;
+  gap: 10px;
+  max-width: 560px;
+}
+
+.library-review-workflow textarea {
+  min-height: 90px;
+}
+
+.library-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.library-review-actions p {
+  margin: 0;
+  color: var(--navy);
+  font-size: 13px;
+}
+
+.library-review-history {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
 .estimation-map {
   height: 360px;
   min-height: 300px;

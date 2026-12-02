@@ -6,14 +6,14 @@ import { ApiError, apiClient } from '../services/apiClient';
 import {
   createResource,
   createVersion,
-  decideLibraryReviewRequest,
+  decideReview,
   deleteVersionFile,
   downloadVersionFile,
   fetchActiveLibraryLakes,
   getResource,
   listResources,
+  listReviews,
   listVersions,
-  reviewLibraryVersion,
   updateVersion,
   uploadVersionFile,
 } from '../services/library';
@@ -24,16 +24,19 @@ vi.mock('../services/library', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/library')>()),
   createResource: vi.fn(),
   createVersion: vi.fn(),
-  decideLibraryReviewRequest: vi.fn(),
+  decideReview: vi.fn(),
   deleteVersionFile: vi.fn(),
   downloadVersionFile: vi.fn(),
   fetchActiveLibraryLakes: vi.fn(),
   getResource: vi.fn(),
   listResources: vi.fn(),
+  listReviews: vi.fn(),
   listVersions: vi.fn(),
-  reviewLibraryVersion: vi.fn(),
+  publishVersion: vi.fn(),
+  requestReview: vi.fn(),
   updateVersion: vi.fn(),
   uploadVersionFile: vi.fn(),
+  withdrawVersion: vi.fn(),
 }));
 
 vi.mock('../services/apiClient', async (importOriginal) => ({
@@ -123,6 +126,7 @@ describe('Library pages', () => {
       { id: 'lake-2', name: 'Lago Llanquihue' },
     ]);
     vi.mocked(listVersions).mockResolvedValue({ items: [] });
+    vi.mocked(listReviews).mockResolvedValue({ items: [] });
     vi.mocked(apiClient.get).mockResolvedValue([
       { id: 'org-1', name: 'Equipo Sur', role: 'member' },
       { id: 'org-2', name: 'Solo lectura', role: 'auditor' },
@@ -387,19 +391,41 @@ describe('Library pages', () => {
     expect(screen.queryByLabelText('Seleccionar versión')).not.toBeInTheDocument();
   });
 
-  it('permite registrar una decisión para una versión enviada a revisión', async () => {
-    const submittedVersion = buildVersion({ status: 'in_review', published_version_id: null });
-    vi.mocked(getResource).mockResolvedValue(villarrica);
+  it('un revisor registra la decisión con la revisión que está viendo', async () => {
+    currentRole = 'supervisor';
+    const submittedVersion = buildVersion({
+      status: 'in_review',
+      revision: 2,
+      owner_id: 'user-2',
+      published_version_id: null,
+    });
+    vi.mocked(getResource).mockResolvedValue({ ...submittedVersion });
     vi.mocked(listVersions).mockResolvedValue({ items: [submittedVersion] });
-    vi.mocked(reviewLibraryVersion).mockResolvedValue({
-      review_id: 'review-1',
+    vi.mocked(listReviews).mockResolvedValue({
+      items: [
+        {
+          id: 'review-1',
+          version_id: 'version-1',
+          version_revision: 2,
+          requested_by: 'user-2',
+          requested_at: '2026-11-29T01:00:00Z',
+          status: 'pending',
+          decided_by: null,
+          decided_at: null,
+          reason: null,
+        },
+      ],
+    });
+    vi.mocked(decideReview).mockResolvedValue({
+      id: 'review-1',
       version_id: 'version-1',
-      reviewer_id: 'reviewer-1',
-      decision: 'approved',
+      version_revision: 2,
+      requested_by: 'user-2',
+      requested_at: '2026-11-29T01:00:00Z',
+      status: 'approved',
+      decided_by: 'user-1',
+      decided_at: '2026-11-29T02:00:00Z',
       reason: 'Aprobado tras revisión técnica',
-      previous_status: 'submitted',
-      resulting_status: 'approved',
-      reviewed_at: '2026-11-29T02:00:00Z',
     });
 
     renderLibraryApp('/library/resource-1');
@@ -410,12 +436,30 @@ describe('Library pages', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Registrar decisión' }));
 
     await waitFor(() =>
-      expect(reviewLibraryVersion).toHaveBeenCalledWith('version-1', {
+      expect(decideReview).toHaveBeenCalledWith('review-1', {
+        expected_revision: 2,
         decision: 'approved',
         reason: 'Aprobado tras revisión técnica',
       }),
     );
-    expect(decideLibraryReviewRequest).not.toHaveBeenCalled();
+  });
+
+  it('no ofrece decidir a un miembro sin rol de revisión', async () => {
+    const submittedVersion = buildVersion({
+      status: 'in_review',
+      owner_id: 'user-2',
+      published_version_id: null,
+    });
+    vi.mocked(getResource).mockResolvedValue({ ...submittedVersion });
+    vi.mocked(listVersions).mockResolvedValue({ items: [submittedVersion] });
+
+    renderLibraryApp('/library/resource-1');
+
+    expect(
+      await screen.findByRole('heading', { name: 'Guía del Lago Villarrica' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Motivo de la decisión')).not.toBeInTheDocument();
+    expect(listReviews).not.toHaveBeenCalled();
   });
 
   describe('archivo de la versión (A3)', () => {

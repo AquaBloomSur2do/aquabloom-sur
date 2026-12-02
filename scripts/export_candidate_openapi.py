@@ -75,24 +75,16 @@ CLIENT_OPERATION_EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
             },
         },
     },
-    ("/api/v1/library/status", "get"): {
-        "response": {
-            "name": "modulo_biblioteca_habilitado",
-            "summary": "Estado de arranque y autorización del módulo de biblioteca",
+    (
+        "/api/v1/library/resources/{resource_id}/versions/{version_id}/publish",
+        "post",
+    ): {
+        "request": {
+            "name": "publicar_version_aprobada",
+            "summary": "Publicación de la versión seleccionada y aprobada",
             "value": {
-                "module": "library",
-                "status": "ready",
-                "enabled": True,
-                "environment": "staging",
-                "authorization": {
-                    "provider": "core_supabase_jwt_rbac",
-                    "required_permission": "catalog:read",
-                    "authenticated_subject": "11111111-1111-4111-8111-111111111111",
-                },
-                "routes": [
-                    "/api/v1/library/resources",
-                    "/api/v1/library/status",
-                ],
+                "expected_revision": 2,
+                "expected_selected_version_id": "56b61000-9d1e-4c71-af3b-000000000026",
             },
         },
     },
@@ -177,13 +169,14 @@ CLIENT_OPERATION_EXAMPLES: dict[tuple[str, str], dict[str, Any]] = {
             },
         },
     },
-    ("/api/v1/library/review-requests/{review_request_id}/decision", "post"): {
+    ("/api/v1/library/reviews/{review_id}/decision", "post"): {
         "request": {
-            "name": "aprobar_solicitud_revision",
+            "name": "aprobar_revision",
             "summary": "Decisión de aprobación por un revisor autorizado",
             "value": {
+                "expected_revision": 2,
                 "decision": "approved",
-                "reason": "Metadatos, atribución y licencia validados.",
+                "reason": "La ficha y el archivo son consistentes.",
             },
         },
     },
@@ -362,9 +355,7 @@ def validate_published_candidate_spec(
             )
         tests = metadata.get("compatibility_tests")
         if not isinstance(tests, list) or not tests:
-            errors.append(
-                "`info.x-candidate-contract.compatibility_tests` está vacío."
-            )
+            errors.append("`info.x-candidate-contract.compatibility_tests` está vacío.")
 
     paths = published_spec.get("paths", {})
     for (route_path, method), bundle in CLIENT_OPERATION_EXAMPLES.items():
@@ -505,5 +496,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-

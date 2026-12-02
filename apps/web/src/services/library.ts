@@ -2,6 +2,9 @@ import { apiClient } from './apiClient';
 import type {
   LibraryResourceInput,
   LibraryResourceList,
+  LibraryReview,
+  LibraryReviewDecisionInput,
+  LibraryReviewList,
   LibraryVersion,
   LibraryVersionEdit,
   LibraryVersionInput,
@@ -15,39 +18,6 @@ import type {
 export interface LibraryLakeOption {
   id: string;
   name: string;
-}
-
-export type LibraryReviewDecision = 'approved' | 'changes_requested';
-
-export type LibraryReviewRequestStatus = 'submitted' | LibraryReviewDecision;
-
-export interface LibraryReviewRequest {
-  id: string;
-  resource_version_id: string;
-  organization_id: string;
-  author_id: string;
-  status: LibraryReviewRequestStatus;
-  decision: LibraryReviewDecision | null;
-  reason: string | null;
-  submitted_at: string;
-  decided_by: string | null;
-  decided_at: string | null;
-}
-
-export interface LibraryReviewDecisionInput {
-  decision: LibraryReviewDecision;
-  reason: string;
-}
-
-export interface LibraryVersionReviewResponse {
-  review_id: string;
-  version_id: string;
-  reviewer_id: string;
-  decision: LibraryReviewDecision;
-  reason: string;
-  previous_status: 'submitted';
-  resulting_status: 'approved' | 'draft';
-  reviewed_at: string;
 }
 
 interface LakesPage {
@@ -274,46 +244,89 @@ export async function deleteVersionFile(
   return getVersion(resourceId, versionId, signal);
 }
 
-export async function reviewLibraryVersion(
+// --- Revisión y publicación (A4) -------------------------------------------------------
+// Todas envían la revisión que se está viendo (`expected_revision`); si otra persona
+// cambió la versión, la API responde 409 y la página recarga la versión.
+
+/** Motivo de una decisión: de 1 a 2000 caracteres sin contar espacios de los extremos. */
+export const MAX_REVIEW_REASON_LENGTH = 2000;
+
+/** `POST .../reviews` (`RevisionInput`): la versión pasa a `in_review`. */
+export async function requestReview(
+  resourceId: string,
   versionId: string,
-  input: LibraryReviewDecisionInput,
-  signal?: AbortSignal
-): Promise<LibraryVersionReviewResponse> {
-  const trimmedReason = input.reason.trim();
-  if (trimmedReason === '') {
-    throw new Error('Debes indicar un motivo para registrar la decisión.');
-  }
-  return apiClient.post<LibraryVersionReviewResponse>(
-    `library/versions/${encodeURIComponent(versionId)}/reviews`,
-    { decision: input.decision, reason: trimmedReason },
-    { signal }
+  expectedRevision: number,
+  signal?: AbortSignal,
+): Promise<LibraryReview> {
+  return apiClient.post<LibraryReview>(
+    `${versionPath(resourceId, versionId)}/reviews`,
+    { expected_revision: expectedRevision },
+    { signal },
   );
 }
 
-export async function submitLibraryVersionForReview(
+/** `GET .../reviews`: revisiones de la versión (dueño, `admin` o rol de revisión). */
+export async function listReviews(
+  resourceId: string,
   versionId: string,
-  signal?: AbortSignal
-): Promise<LibraryReviewRequest> {
-  return apiClient.post<LibraryReviewRequest>(
-    `library/versions/${encodeURIComponent(versionId)}/review-requests`,
-    undefined,
-    { signal }
+  signal?: AbortSignal,
+): Promise<LibraryReviewList> {
+  return apiClient.get<LibraryReviewList>(
+    `${versionPath(resourceId, versionId)}/reviews`,
+    { signal },
   );
 }
 
-export async function decideLibraryReviewRequest(
-  reviewRequestId: string,
+/** `POST /library/reviews/{review_id}/decision` (`ReviewDecision`). */
+export async function decideReview(
+  reviewId: string,
   input: LibraryReviewDecisionInput,
-  signal?: AbortSignal
-): Promise<LibraryReviewRequest> {
-  const trimmedReason = input.reason.trim();
-  if (trimmedReason === '') {
-    throw new Error('Debes indicar un motivo para registrar la decisión.');
+  signal?: AbortSignal,
+): Promise<LibraryReview> {
+  const reason = input.reason.trim();
+  if (reason === '' || reason.length > MAX_REVIEW_REASON_LENGTH) {
+    throw new Error('El motivo de la decisión debe tener entre 1 y 2000 caracteres.');
   }
-  return apiClient.post<LibraryReviewRequest>(
-    `library/review-requests/${encodeURIComponent(reviewRequestId)}/decision`,
-    { decision: input.decision, reason: trimmedReason },
-    { signal }
+  return apiClient.post<LibraryReview>(
+    `library/reviews/${encodeURIComponent(reviewId)}/decision`,
+    {
+      expected_revision: input.expected_revision,
+      decision: input.decision,
+      reason,
+    },
+    { signal },
+  );
+}
+
+/** `POST .../withdraw` (`RevisionInput`): retira la revisión y la versión vuelve a `draft`. */
+export async function withdrawVersion(
+  resourceId: string,
+  versionId: string,
+  expectedRevision: number,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  return apiClient.post<LibraryVersion>(
+    `${versionPath(resourceId, versionId)}/withdraw`,
+    { expected_revision: expectedRevision },
+    { signal },
+  );
+}
+
+/** `POST .../publish` (`PublishInput`): publica la versión seleccionada y aprobada. */
+export async function publishVersion(
+  resourceId: string,
+  versionId: string,
+  expectedRevision: number,
+  expectedSelectedVersionId: string,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  return apiClient.post<LibraryVersion>(
+    `${versionPath(resourceId, versionId)}/publish`,
+    {
+      expected_revision: expectedRevision,
+      expected_selected_version_id: expectedSelectedVersionId,
+    },
+    { signal },
   );
 }
 

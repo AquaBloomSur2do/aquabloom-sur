@@ -3,7 +3,7 @@ import { apiClient } from './apiClient';
 import {
   createResource,
   createVersion,
-  decideLibraryReviewRequest,
+  decideReview,
   deleteVersionFile,
   downloadVersionFile,
   fetchActiveLibraryLakes,
@@ -12,13 +12,15 @@ import {
   listResources,
   listVersions,
   updateVersion,
-  reviewLibraryVersion,
   listResourceAudit,
   listResourceReports,
+  listReviews,
+  publishVersion,
   reportVersion,
+  requestReview,
   resolveResourceReport,
-  submitLibraryVersionForReview,
   uploadVersionFile,
+  withdrawVersion,
 } from './library';
 import type {
   LibraryResourceInput,
@@ -292,52 +294,74 @@ describe('library service', () => {
     expectNoOrganizationHeader();
   });
 
-  it('envía a revisión y decide sin X-Organization-ID', async () => {
+  it('pide revisión, lista y decide con los cuerpos del contrato y sin X-Organization-ID', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({ id: 'review-1' });
+    vi.mocked(apiClient.get).mockResolvedValue({ items: [] });
 
-    await submitLibraryVersionForReview('version-1');
-    await decideLibraryReviewRequest('review-1', {
+    await requestReview('res/1', 'ver/2', 2);
+    await listReviews('res/1', 'ver/2');
+    await decideReview('review/1', {
+      expected_revision: 2,
       decision: 'approved',
-      reason: '  Revisión completa.  ',
+      reason: '  La ficha y el archivo son consistentes.  ',
     });
 
-    expect(apiClient.post).toHaveBeenCalledWith(
-      'library/versions/version-1/review-requests',
-      undefined,
+    expect(apiClient.post).toHaveBeenNthCalledWith(
+      1,
+      'library/resources/res%2F1/versions/ver%2F2/reviews',
+      { expected_revision: 2 },
       { signal: undefined },
     );
-    expect(apiClient.post).toHaveBeenCalledWith(
-      'library/review-requests/review-1/decision',
-      { decision: 'approved', reason: 'Revisión completa.' },
+    expect(apiClient.get).toHaveBeenCalledWith(
+      'library/resources/res%2F1/versions/ver%2F2/reviews',
+      { signal: undefined },
+    );
+    expect(apiClient.post).toHaveBeenNthCalledWith(
+      2,
+      'library/reviews/review%2F1/decision',
+      {
+        expected_revision: 2,
+        decision: 'approved',
+        reason: 'La ficha y el archivo son consistentes.',
+      },
       { signal: undefined },
     );
     expectNoOrganizationHeader();
   });
 
-  it('registra una decisión de revisión con el motivo normalizado', async () => {
-    const reviewResponse = { review_id: 'review-1' };
-    vi.mocked(apiClient.post).mockResolvedValue(reviewResponse);
+  it('retira y publica con la revisión esperada y la versión seleccionada', async () => {
+    const version = buildVersion({ status: 'published' });
+    vi.mocked(apiClient.post).mockResolvedValue(version);
 
-    await expect(
-      reviewLibraryVersion('version-1', {
-        decision: 'approved',
-        reason: '  Revisión completa.  ',
-      }),
-    ).resolves.toBe(reviewResponse);
-    expect(apiClient.post).toHaveBeenCalledWith(
-      'library/versions/version-1/reviews',
-      { decision: 'approved', reason: 'Revisión completa.' },
+    await expect(withdrawVersion('res-1', 'ver-1', 2)).resolves.toBe(version);
+    await expect(publishVersion('res-1', 'ver-1', 3, 'ver-1')).resolves.toBe(version);
+
+    expect(apiClient.post).toHaveBeenNthCalledWith(
+      1,
+      'library/resources/res-1/versions/ver-1/withdraw',
+      { expected_revision: 2 },
       { signal: undefined },
     );
+    expect(apiClient.post).toHaveBeenNthCalledWith(
+      2,
+      'library/resources/res-1/versions/ver-1/publish',
+      { expected_revision: 3, expected_selected_version_id: 'ver-1' },
+      { signal: undefined },
+    );
+    expectNoOrganizationHeader();
   });
 
-  it('rechaza decisiones sin motivo y no envía la solicitud', async () => {
+  it('rechaza decisiones sin motivo o con más de 2000 caracteres sin llamar a la API', async () => {
     await expect(
-      decideLibraryReviewRequest('review-1', {
-        decision: 'changes_requested',
-        reason: '   ',
+      decideReview('review-1', { expected_revision: 1, decision: 'rejected', reason: '   ' }),
+    ).rejects.toThrow('El motivo de la decisión debe tener entre 1 y 2000 caracteres.');
+    await expect(
+      decideReview('review-1', {
+        expected_revision: 1,
+        decision: 'rejected',
+        reason: 'x'.repeat(2001),
       }),
-    ).rejects.toThrow('Debes indicar un motivo para registrar la decisión.');
+    ).rejects.toThrow('El motivo de la decisión debe tener entre 1 y 2000 caracteres.');
 
     expect(apiClient.post).not.toHaveBeenCalled();
   });
