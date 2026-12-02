@@ -3,6 +3,9 @@ import type {
   LibraryResourceInput,
   LibraryResourceList,
   LibraryVersion,
+  LibraryVersionEdit,
+  LibraryVersionInput,
+  LibraryVersionList,
 } from '../types/library';
 
 // Ninguna llamada de biblioteca envía `X-Organization-ID`: la organización va en el
@@ -12,38 +15,6 @@ import type {
 export interface LibraryLakeOption {
   id: string;
   name: string;
-}
-
-export interface LibraryAuthor {
-  status: 'known' | 'unknown';
-  name: string | null;
-  orcid?: string | null;
-}
-
-export interface LibraryLicense {
-  spdx_id: string;
-  url: string | null;
-}
-
-export interface LibrarySource {
-  name: string;
-  url: string | null;
-}
-
-/**
- * Versión con la forma anterior (autor, licencia y fuente como objetos), que todavía
- * usan las funciones de versiones y revisión. A2 y A4 las pasan a `VersionOutput`.
- */
-export interface LegacyLibraryVersion {
-  id: string;
-  resource_id: string;
-  version: string;
-  status: 'draft' | 'submitted' | 'approved' | 'published' | 'withdrawn' | 'changes_requested';
-  author: LibraryAuthor;
-  license: LibraryLicense | null;
-  source: LibrarySource;
-  created_at: string;
-  review_request?: LibraryReviewRequest | null;
 }
 
 export type LibraryReviewDecision = 'approved' | 'changes_requested';
@@ -193,14 +164,55 @@ export async function createResource(
   return apiClient.post<LibraryVersion>('library/resources', input, { signal });
 }
 
-export async function listLibraryResourceVersions(
+function versionsPath(resourceId: string): string {
+  return `library/resources/${encodeURIComponent(resourceId)}/versions`;
+}
+
+function versionPath(resourceId: string, versionId: string): string {
+  return `${versionsPath(resourceId)}/${encodeURIComponent(versionId)}`;
+}
+
+/** `GET .../versions`: versiones visibles del recurso, de la más nueva a la más antigua. */
+export async function listVersions(
   resourceId: string,
-  signal?: AbortSignal
-): Promise<LegacyLibraryVersion[]> {
-  return apiClient.get<LegacyLibraryVersion[]>(
-    `library/resources/${encodeURIComponent(resourceId)}/versions`,
-    { signal }
-  );
+  signal?: AbortSignal,
+): Promise<LibraryVersionList> {
+  return apiClient.get<LibraryVersionList>(versionsPath(resourceId), { signal });
+}
+
+/** `POST .../versions`: crea una versión en borrador y la deja seleccionada. */
+export async function createVersion(
+  resourceId: string,
+  input: LibraryVersionInput,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  return apiClient.post<LibraryVersion>(versionsPath(resourceId), input, { signal });
+}
+
+/** `GET .../versions/{version_id}`: una versión visible del recurso. */
+export async function getVersion(
+  resourceId: string,
+  versionId: string,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  return apiClient.get<LibraryVersion>(versionPath(resourceId, versionId), { signal });
+}
+
+/**
+ * `PATCH .../versions/{version_id}`: edita la ficha de una versión en `draft` o
+ * `rejected`. Si otra persona la cambió antes, la API responde 409 (revisión obsoleta).
+ */
+export async function updateVersion(
+  resourceId: string,
+  versionId: string,
+  ficha: LibraryVersionInput,
+  expectedRevision: number,
+  signal?: AbortSignal,
+): Promise<LibraryVersion> {
+  const body: LibraryVersionEdit = { ...ficha, expected_revision: expectedRevision };
+  return apiClient.patch<LibraryVersion>(versionPath(resourceId, versionId), body, {
+    signal,
+  });
 }
 
 export async function reviewLibraryVersion(

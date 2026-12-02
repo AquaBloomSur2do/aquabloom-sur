@@ -1,4 +1,4 @@
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import (
@@ -20,36 +20,19 @@ from apps.api.app.domains.library import domain_library
 from apps.api.app.domains.library.domain_library import (
     LIBRARY_READ_PERMISSION,
     LIBRARY_ROUTE_PREFIX,
-    LibraryAccessDeniedError,
-    LibraryDomainError,
-    LibraryIntegrityError,
-    LibraryResourceNotFoundError,
-    LibraryVersionConflictError,
-    LibraryVersionNotFoundError,
 )
 from apps.api.app.domains.library.schemas_library import (
     LibraryFileUploadResponse,
     LibraryPublicationResponse,
-    LibraryResourceVersionCreate,
-    LibraryResourceVersionDetails,
-    LibraryResourceVersionUpdate,
     LibraryStartupStatus,
-    LibraryVersionCreate,
-    LibraryVersionResponse,
     ReviewDecisionInput,
 )
 from apps.api.app.domains.library.service_library import (
     collect_application_route_paths,
-    create_library_resource_version_service,
-    create_library_version_service,
     decide_review_request_service,
     ensure_library_module_enabled,
-    get_library_resource_version_service,
     get_library_startup_status,
-    get_library_version_service,
-    list_library_resource_versions_service,
     publish_library_version_service,
-    update_library_resource_version_service,
     upload_library_file_service,
 )
 
@@ -115,33 +98,6 @@ def upload_library_file(
     )
 
 
-def _raise_http_from_domain_error(exc: LibraryDomainError) -> NoReturn:
-    if isinstance(exc, LibraryAccessDeniedError):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=str(exc),
-        ) from exc
-    if isinstance(exc, (LibraryResourceNotFoundError, LibraryVersionNotFoundError)):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-    if isinstance(exc, LibraryVersionConflictError):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        ) from exc
-    if isinstance(exc, LibraryIntegrityError):
-        raise HTTPException(
-            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
-            detail=str(exc),
-        ) from exc
-    raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail=str(exc),
-    ) from exc
-
-
 @router.get(
     "/status",
     response_model=LibraryStartupStatus,
@@ -165,42 +121,7 @@ def library_module_status(
 
 
 # `GET` y `POST /resources` viven en `resources_controller_library.py` (PostgreSQL, AQU-493).
-
-
-@router.post(
-    "/versions",
-    response_model=LibraryVersionResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_library_version(
-    payload: LibraryVersionCreate,
-    token_payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    """Crea una version de recurso de biblioteca con licencia y procedencia."""
-    client = _require_database()
-    user_id = _extract_user_id(token_payload)
-    try:
-        return create_library_version_service(client, payload, user_id)
-    except LibraryDomainError as exc:
-        _raise_http_from_domain_error(exc)
-
-
-@router.get(
-    "/versions/{version_id}",
-    response_model=LibraryVersionResponse,
-    status_code=status.HTTP_200_OK,
-)
-def get_library_version(
-    version_id: UUID,
-    token_payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    """Consulta una version de biblioteca conservando su licencia y procedencia."""
-    client = _require_database()
-    user_id = _extract_user_id(token_payload)
-    try:
-        return get_library_version_service(client, version_id, user_id)
-    except LibraryDomainError as exc:
-        _raise_http_from_domain_error(exc)
+# Las rutas de versiones de recursos viven en `versions_controller_library.py` (PostgreSQL, AQU-494).
 
 
 @router.post("/review-requests/{review_request_id}/decision")
@@ -213,68 +134,6 @@ def decide_review_request(
     reviewer_id = _extract_user_id(payload)
     return decide_review_request_service(
         client, review_request_id, str(reviewer_id), decision_input
-    )
-
-
-@router.post(
-    "/resources/{resource_id}/versions",
-    response_model=LibraryResourceVersionDetails,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_library_resource_version(
-    resource_id: UUID,
-    version_input: LibraryResourceVersionCreate,
-    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
-    payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    client = _require_database()
-    user_id = _extract_user_id(payload)
-    return create_library_resource_version_service(
-        client,
-        str(user_id),
-        organization_id,
-        resource_id,
-        version_input,
-    )
-
-
-@router.get(
-    "/resources/{resource_id}/versions",
-    response_model=list[LibraryResourceVersionDetails],
-)
-def list_library_resource_versions(
-    resource_id: UUID,
-    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
-    payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    client = _require_database()
-    user_id = _extract_user_id(payload)
-    return list_library_resource_versions_service(
-        client,
-        str(user_id),
-        organization_id,
-        resource_id,
-    )
-
-
-@router.get(
-    "/resources/{resource_id}/versions/{version_id}",
-    response_model=LibraryResourceVersionDetails,
-)
-def get_library_resource_version(
-    resource_id: UUID,
-    version_id: UUID,
-    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
-    payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    client = _require_database()
-    user_id = _extract_user_id(payload)
-    return get_library_resource_version_service(
-        client,
-        str(user_id),
-        organization_id,
-        resource_id,
-        version_id,
     )
 
 
@@ -296,25 +155,4 @@ def publish_library_version(
         version_id,
         user_id,
         organization_id=x_organization_id,
-    )
-
-
-@router.patch(
-    "/versions/{version_id}",
-    response_model=LibraryResourceVersionDetails,
-)
-def update_library_resource_version(
-    version_id: UUID,
-    version_update: LibraryResourceVersionUpdate,
-    organization_id: Annotated[UUID, Header(alias="X-Organization-ID")],
-    payload: Annotated[dict, Depends(verify_supabase_jwt)],
-):
-    client = _require_database()
-    user_id = _extract_user_id(payload)
-    return update_library_resource_version_service(
-        client,
-        str(user_id),
-        organization_id,
-        version_id,
-        version_update,
     )

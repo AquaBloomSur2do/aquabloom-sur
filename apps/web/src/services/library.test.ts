@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from './apiClient';
 import {
   createResource,
+  createVersion,
   decideLibraryReviewRequest,
   fetchActiveLibraryLakes,
   getResource,
-  listLibraryResourceVersions,
+  getVersion,
   listResources,
+  listVersions,
+  updateVersion,
   reviewLibraryVersion,
   listResourceAudit,
   listResourceReports,
@@ -14,10 +17,14 @@ import {
   resolveResourceReport,
   submitLibraryVersionForReview,
 } from './library';
-import type { LibraryResourceInput, LibraryVersion } from '../types/library';
+import type {
+  LibraryResourceInput,
+  LibraryVersion,
+  LibraryVersionInput,
+} from '../types/library';
 
 vi.mock('./apiClient', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }));
 
 afterEach(() => {
@@ -56,7 +63,11 @@ function buildVersion(overrides: Partial<LibraryVersion> = {}): LibraryVersion {
 
 /** Ninguna llamada de biblioteca debe enviar X-Organization-ID. */
 function expectNoOrganizationHeader() {
-  const calls = [...vi.mocked(apiClient.get).mock.calls, ...vi.mocked(apiClient.post).mock.calls];
+  const calls = [
+    ...vi.mocked(apiClient.get).mock.calls,
+    ...vi.mocked(apiClient.post).mock.calls,
+    ...vi.mocked(apiClient.patch).mock.calls,
+  ];
   for (const call of calls) {
     const options = call[call.length - 1] as { headers?: Record<string, string> } | undefined;
     expect(options?.headers?.['X-Organization-ID']).toBeUndefined();
@@ -160,20 +171,66 @@ describe('library service', () => {
     ]);
   });
 
-  it('consulta versiones, envía a revisión y decide sin X-Organization-ID', async () => {
-    vi.mocked(apiClient.get).mockResolvedValue([]);
+  it('lista y obtiene versiones por resource_id y version_id codificados', async () => {
+    const list = { items: [buildVersion()] };
+    const version = buildVersion({ id: 'ver/2', number: 2 });
+    vi.mocked(apiClient.get).mockResolvedValueOnce(list).mockResolvedValueOnce(version);
+
+    await expect(listVersions('res/1')).resolves.toBe(list);
+    await expect(getVersion('res/1', 'ver/2')).resolves.toBe(version);
+
+    expect(apiClient.get).toHaveBeenNthCalledWith(1, 'library/resources/res%2F1/versions', {
+      signal: undefined,
+    });
+    expect(apiClient.get).toHaveBeenNthCalledWith(
+      2,
+      'library/resources/res%2F1/versions/ver%2F2',
+      { signal: undefined },
+    );
+    expectNoOrganizationHeader();
+  });
+
+  it('crea una versión y edita la ficha con expected_revision en el cuerpo', async () => {
+    const ficha: LibraryVersionInput = {
+      title: 'Protocolo de muestreo v2',
+      author: null,
+      resource_type: 'protocol',
+      license: 'CC-BY-4.0',
+      source_url: 'https://example.invalid/protocolo-v2',
+      lake_id: 'lake-1',
+      visibility: 'organization',
+      description: '',
+    };
+    const created = buildVersion({ id: 'version-2', number: 2 });
+    const updated = buildVersion({ id: 'version-2', number: 2, revision: 2 });
+    vi.mocked(apiClient.post).mockResolvedValue(created);
+    vi.mocked(apiClient.patch).mockResolvedValue(updated);
+
+    await expect(createVersion('resource-1', ficha)).resolves.toBe(created);
+    await expect(updateVersion('resource-1', 'version-2', ficha, 1)).resolves.toBe(updated);
+
+    expect(apiClient.post).toHaveBeenCalledWith(
+      'library/resources/resource-1/versions',
+      ficha,
+      { signal: undefined },
+    );
+    expect(apiClient.patch).toHaveBeenCalledWith(
+      'library/resources/resource-1/versions/version-2',
+      { ...ficha, expected_revision: 1 },
+      { signal: undefined },
+    );
+    expectNoOrganizationHeader();
+  });
+
+  it('envía a revisión y decide sin X-Organization-ID', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({ id: 'review-1' });
 
-    await listLibraryResourceVersions('resource-1');
     await submitLibraryVersionForReview('version-1');
     await decideLibraryReviewRequest('review-1', {
       decision: 'approved',
       reason: '  Revisión completa.  ',
     });
 
-    expect(apiClient.get).toHaveBeenCalledWith('library/resources/resource-1/versions', {
-      signal: undefined,
-    });
     expect(apiClient.post).toHaveBeenCalledWith(
       'library/versions/version-1/review-requests',
       undefined,
