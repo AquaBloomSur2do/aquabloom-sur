@@ -1,9 +1,8 @@
-import importlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 
@@ -37,6 +36,9 @@ from apps.api.app.domains.dataset.training_controller_dataset import (
 )
 from apps.api.app.domains.estimates.controller_estimates import (
     router as estimates_router,
+)
+from apps.api.app.domains.executions.controller_executions import (
+    router as executions_router,
 )
 from apps.api.app.domains.identity.controller_auth import router as auth_router
 from apps.api.app.domains.identity.controller_mfa import router as mfa_router
@@ -97,6 +99,10 @@ tags_metadata = [
         "name": "Satellite Acquisition",
         "description": "Estado y encolado de trabajos de adquisición satelital.",
     },
+    {
+        "name": "Executions",
+        "description": "Creación y consulta de trabajos de ejecución científica.",
+    },
 ]
 
 logger = logging.getLogger(__name__)
@@ -117,32 +123,6 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     finally:
         close_db_pool()
 
-
-def _load_optional_router(module_path: str) -> APIRouter | None:
-    """Monta routers que aún dependen de configuración Supabase de otro servicio.
-
-    Compatibilidad temporal: `apps/scientific` exige SUPABASE_URL/SUPABASE_KEY al
-    importarse. Sin esas variables el router se omite (404) en vez de impedir que
-    el Gateway arranque. Se elimina cuando el microservicio migre a PostgreSQL.
-    """
-    try:
-        module = importlib.import_module(module_path)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "Router opcional deshabilitado | module=%s | exception_type=%s",
-            module_path,
-            type(exc).__name__,
-        )
-        return None
-    return module.router
-
-
-executions_bridge_router = _load_optional_router(
-    "apps.api.app.gateway.executions_bridge"
-)
-execution_router = _load_optional_router(
-    "apps.scientific.app.domains.execution.controller_execution"
-)
 
 app = FastAPI(
     title="AquaBloom Sur API",
@@ -198,8 +178,6 @@ app.include_router(mfa_router)
 app.include_router(system_router)
 app.include_router(health_gateway_router)
 app.include_router(gateway_router)
-if executions_bridge_router is not None:
-    app.include_router(executions_bridge_router)
 app.include_router(organizations_router)
 app.include_router(dashboard_router)
 app.include_router(stations_router)
@@ -215,8 +193,7 @@ app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_drafts_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_review_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_training_router, responses=COMMON_RESPONSES)
-if execution_router is not None:
-    app.include_router(execution_router)
+app.include_router(executions_router)
 app.include_router(reports_router, responses=COMMON_RESPONSES)
 app.include_router(internal_router)
 app.include_router(library_review_requests_router, responses=COMMON_RESPONSES)
