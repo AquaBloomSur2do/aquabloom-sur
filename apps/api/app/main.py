@@ -23,14 +23,14 @@ from apps.api.app.domains.catalog.controller_stations import router as stations_
 from apps.api.app.domains.dashboard.controller_dashboard import (
     router as dashboard_router,
 )
-from apps.api.app.domains.dataset.controller_dataset import (
-    router as dataset_router,
-)
 from apps.api.app.domains.dataset.drafts_controller_dataset import (
     router as dataset_drafts_router,
 )
 from apps.api.app.domains.dataset.review_controller_dataset import (
     router as dataset_review_router,
+)
+from apps.api.app.domains.dataset.training_controller_dataset import (
+    router as dataset_training_router,
 )
 from apps.api.app.domains.estimates.controller_estimates import (
     router as estimates_router,
@@ -202,7 +202,7 @@ app.include_router(ingestion_router)
 app.include_router(library_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_drafts_router, responses=COMMON_RESPONSES)
 app.include_router(dataset_review_router, responses=COMMON_RESPONSES)
-app.include_router(dataset_router, responses=COMMON_RESPONSES)
+app.include_router(dataset_training_router, responses=COMMON_RESPONSES)
 if execution_router is not None:
     app.include_router(execution_router)
 app.include_router(reports_router, responses=COMMON_RESPONSES)

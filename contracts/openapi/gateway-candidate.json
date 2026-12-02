@@ -5155,10 +5155,32 @@
             "title": "Download Url",
             "type": "string"
           },
+          "is_experimental": {
+            "default": false,
+            "title": "Is Experimental",
+            "type": "boolean"
+          },
+          "is_synthetic": {
+            "default": false,
+            "title": "Is Synthetic",
+            "type": "boolean"
+          },
           "manifest_id": {
             "format": "uuid",
             "title": "Manifest Id",
             "type": "string"
+          },
+          "manifest_version": {
+            "default": "1.0.0",
+            "title": "Manifest Version",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
           },
           "variables": {
             "items": {
@@ -5501,7 +5523,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "ff12fdb",
+      "commit": "bad8d10",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -6158,6 +6180,86 @@
         ]
       }
     },
+    "/api/v1/datasets/training-jobs/{job_id}/file": {
+      "get": {
+        "operationId": "download_training_job_file_api_v1_datasets_training_jobs__job_id__file_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Internal-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not Found",
+                  "message": "Recurso no encontrado"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": [],
+                  "error": "Validation Error",
+                  "message": "Parámetros inválidos"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Internal Error",
+                  "message": "Error inesperado"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Download Training Job File",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
     "/api/v1/datasets/versions": {
       "post": {
         "description": "Genera una nueva versión de dataset.",
@@ -6465,7 +6567,6 @@
             "name": "version_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "title": "Version Id",
               "type": "string"
             }
@@ -6537,7 +6638,6 @@
             "name": "version_id",
             "required": true,
             "schema": {
-              "format": "uuid",
               "title": "Version Id",
               "type": "string"
             }

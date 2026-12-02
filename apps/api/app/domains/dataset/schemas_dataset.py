@@ -1,7 +1,6 @@
 from typing import Literal
-from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 # Borradores, validación de candidatos y manifiesto viven en `drafts_schemas_dataset`;
 # revisión y estados, en `review_schemas_dataset` (AQU-490). Se reexportan aquí para
@@ -29,6 +28,9 @@ from apps.api.app.domains.dataset.review_schemas_dataset import (
     IncorporateCandidatesInput,
     VersionState,
 )
+from apps.api.app.domains.dataset.training_schemas_dataset import (
+    TrainingManifestResponse,
+)
 
 __all__ = [
     "CandidateState",
@@ -53,16 +55,6 @@ __all__ = [
     "TrainingManifestResponse",
     "VersionState",
 ]
-
-
-class TrainingManifestResponse(BaseModel):
-    version_id: UUID
-    manifest_id: UUID
-    variables: list[str] = Field(..., max_length=50)
-    checksum: str
-    download_url: str
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class DatasetProvenance(BaseModel):

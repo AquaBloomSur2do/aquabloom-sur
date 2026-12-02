@@ -145,9 +145,7 @@ def validate_fixture_version_reference(
 
     if "dataset_version" in fixture_data:
         try:
-            fixture_name = _normalize_version_reference(
-                fixture_data["dataset_version"]
-            )
+            fixture_name = _normalize_version_reference(fixture_data["dataset_version"])
         except InvalidFixtureVersionError as exc:
             raise InvalidFixtureVersionError(
                 "El fixture contiene una referencia de versión inválida "
@@ -526,9 +524,17 @@ def parse_training_csv(
         ) from exc
 
     reader = csv.DictReader(io.StringIO(csv_text))
-    if not reader.fieldnames or "clorofila_a" not in reader.fieldnames:
+    fieldnames = reader.fieldnames or []
+    target_column = (
+        "chlorophyll_a"
+        if "chlorophyll_a" in fieldnames
+        else "clorofila_a"
+        if "clorofila_a" in fieldnames
+        else None
+    )
+    if target_column is None:
         raise ValueError(
-            "El archivo CSV no contiene la columna objetivo 'clorofila_a'."
+            "El archivo CSV no contiene la columna objetivo 'chlorophyll_a' ni 'clorofila_a'."
         )
 
     rows = list(reader)
@@ -537,18 +543,21 @@ def parse_training_csv(
 
     validated_rows: list[dict[str, Any]] = []
     for row in rows:
-        value = row.get("clorofila_a")
+        value = row.get(target_column)
         if value is None or value.strip() == "":
-            raise ValueError("Valor faltante en la columna 'clorofila_a'.")
+            raise ValueError(f"Valor faltante en la columna '{target_column}'.")
         try:
             target = float(value)
         except ValueError as exc:
             raise ValueError(
-                f"Valor no numérico o inválido en 'clorofila_a': {value}"
+                f"Valor no numérico o inválido en '{target_column}': {value}"
             ) from exc
         if not math.isfinite(target):
-            raise ValueError(f"Valor no numérico o inválido en 'clorofila_a': {value}")
+            raise ValueError(
+                f"Valor no numérico o inválido en '{target_column}': {value}"
+            )
         row["clorofila_a"] = target
+        row["chlorophyll_a"] = target
         validated_rows.append(row)
 
     return validated_rows
@@ -712,10 +721,7 @@ def build_pilot_report(
         for limitation in report_limitations
         if isinstance(limitation, str)
     )
-    if (
-        processing_revision is None
-        and not missing_revision_notice_present
-    ):
+    if processing_revision is None and not missing_revision_notice_present:
         report_limitations.append(PROCESSING_REVISION_MISSING_LIMITATION)
     normalized_sources = (
         [
