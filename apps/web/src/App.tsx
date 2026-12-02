@@ -1,8 +1,9 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { Toaster } from 'sonner';
 
 import { PublicLayout } from './layouts/PublicLayout';
 import { PrivateLayout } from './layouts/PrivateLayout';
+import { FallbackLayout } from './layouts/FallbackLayout';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
@@ -10,6 +11,7 @@ import { Dashboard } from './pages/Dashboard';
 import { LakesList } from './pages/LakesList';
 import { StationsList } from './pages/StationsList';
 import { OrganizationsList } from './pages/OrganizationsList';
+import { OrganizationMembers } from './pages/OrganizationMembers';
 import { StationForm } from './pages/StationForm';
 import { LakeDetail } from './pages/LakeDetail';
 import { DatasetReview } from './pages/DatasetReview';
@@ -44,7 +46,14 @@ function App() {
               <Route path="/lakes" element={<LakesList />} />
               <Route path="/stations" element={<StationsList />} />
               <Route path="/organizations" element={<OrganizationsList />} />
+              <Route
+                path="/organizations/:organizationId/members"
+                element={<OrganizationMembers />}
+              />
+              {/* Enlace antiguo sin organización: vuelve a Administración. */}
+              <Route path="/members" element={<Navigate to="/organizations" replace />} />
               <Route path="/datasets/review" element={<DatasetReview />} />
+              <Route path="/datasets" element={<Navigate to="/datasets/review" replace />} />
               <Route path="/library" element={<LibraryPage />} />
               <Route
                 path="/library/:resourceId"
@@ -75,7 +84,10 @@ function App() {
             </Route>
           </Route>
 
-          <Route path="*" element={<NotFound />} />
+          {/* Con sesión, el 404 se muestra dentro del layout privado. */}
+          <Route element={<FallbackLayout />}>
+            <Route path="*" element={<NotFound />} />
+          </Route>
         </Routes>
       </BrowserRouter>
     </>

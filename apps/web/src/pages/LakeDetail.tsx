@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ApiError, apiClient } from '../services/apiClient';
+import { useAuth } from '../contexts/useAuth';
 import type { LakeDetailResponse } from '../types/lake';
 import type { Station } from '../types/station';
 import { NotFound } from './NotFound';
@@ -38,6 +39,11 @@ const mockScenes = [
 ];
 
 export function LakeDetail({ sandbox = false }: LakeDetailProps) {
+  const { user } = useAuth();
+  // Mismos roles que tienen `catalog:create` en la API (alta de escenas).
+  const canRegisterScenes = ['administrador', 'investigador'].includes(
+    String(user?.app_metadata?.role ?? '').toLowerCase(),
+  );
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [lake, setLake] = useState<LakeDetailResponse | null>(null);
@@ -321,6 +327,7 @@ export function LakeDetail({ sandbox = false }: LakeDetailProps) {
                 <SceneSelector
                   lakeId={lakeToDisplay.id}
                   onSceneSelect={setSelectedScene}
+                  canRegisterScenes={canRegisterScenes}
                 />
                 <SatelliteQueryPanel
                   lakeId={lakeToDisplay.id}

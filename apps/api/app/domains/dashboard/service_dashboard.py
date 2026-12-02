@@ -20,3 +20,7 @@ def get_summary(principal: dict) -> dict[str, int]:
 
 def list_profiles() -> list[dict]:
     return model_dashboard.list_profiles()
+
+
+def list_lake_activity(limit: int) -> list[dict]:
+    return model_dashboard.list_lake_activity(limit)

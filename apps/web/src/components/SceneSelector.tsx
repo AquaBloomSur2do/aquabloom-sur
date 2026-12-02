@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Pagination } from './Pagination';
 import { ApiError, apiClient } from '../services/apiClient';
 import type { PaginatedScenes, Scene } from '../types/scene';
@@ -19,6 +19,8 @@ interface SceneSelectorProps {
   scenes?: MockScene[];
   selectedSceneId?: string | null;
   onSelectScene?: (id: string) => void;
+  /** Muestra el alta de escenas (POST /lakes/{id}/scenes, permiso `catalog:create`). */
+  canRegisterScenes?: boolean;
 }
 
 interface DateRange {
@@ -46,6 +48,7 @@ export function SceneSelector({
   scenes: mockScenes = [],
   selectedSceneId = null,
   onSelectScene,
+  canRegisterScenes = false,
 }: SceneSelectorProps) {
   const isSandbox = lakeId === undefined;
   const [startDate, setStartDate] = useState(desde ?? '');
@@ -61,18 +64,14 @@ export function SceneSelector({
   const [retryCount, setRetryCount] = useState(0);
   const [newSceneId, setNewSceneId] = useState('');
   const [newSceneDate, setNewSceneDate] = useState('');
-  const [isSimulatingPost, setIsSimulatingPost] = useState(false);
+  const [isRegistering, setIsRegistering] = useState(false);
   const [registrationSuccess, setRegistrationSuccess] = useState<string | null>(
     null
   );
-  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-
-  useEffect(() => {
-    return () => {
-      timersRef.current.forEach(clearTimeout);
-      timersRef.current = [];
-    };
-  }, []);
+  const [registrationError, setRegistrationError] = useState<string | null>(
+    null
+  );
+  const today = new Date().toISOString().slice(0, 10);
 
   useEffect(() => {
     if (!lakeId || !dateRange) return;
@@ -134,25 +133,49 @@ export function SceneSelector({
     setDateRange({ startDate, endDate });
   };
 
-  const handleSimulatedRegister = (event: FormEvent<HTMLFormElement>) => {
+  const handleRegister = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setIsSimulatingPost(true);
+    if (!lakeId) return;
+    const identifier = newSceneId.trim();
+    setIsRegistering(true);
     setRegistrationSuccess(null);
+    setRegistrationError(null);
 
-    const registrationTimer = setTimeout(() => {
-      setIsSimulatingPost(false);
+    try {
+      await apiClient.post(`lakes/${lakeId}/scenes`, {
+        scene_identifier: identifier,
+        acquisition_date: newSceneDate,
+      });
+      const isInSearchedRange =
+        dateRange !== null &&
+        newSceneDate >= dateRange.startDate &&
+        newSceneDate <= dateRange.endDate;
       setRegistrationSuccess(
-        `Escena ${newSceneId} simulada y "registrada" exitosamente en staging (API pendiente).`
+        isInSearchedRange
+          ? `Escena ${identifier} registrada. La lista se actualizó.`
+          : `Escena ${identifier} registrada. Búscala con un rango que incluya el ${newSceneDate}.`
       );
       setNewSceneId('');
       setNewSceneDate('');
-
-      const successTimer = setTimeout(() => {
-        setRegistrationSuccess(null);
-      }, 4000);
-      timersRef.current.push(successTimer);
-    }, 1000);
-    timersRef.current.push(registrationTimer);
+      if (isInSearchedRange) {
+        // Recarga la búsqueda vigente para que la escena nueva aparezca.
+        setRetryCount((count) => count + 1);
+      }
+    } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.status === 409) {
+        setRegistrationError('El lago ya tiene una escena con ese identificador.');
+      } else if (requestError instanceof ApiError && requestError.status === 403) {
+        setRegistrationError('No tienes permisos para registrar escenas.');
+      } else {
+        setRegistrationError(
+          requestError instanceof Error && requestError.message
+            ? requestError.message
+            : 'No se pudo registrar la escena.'
+        );
+      }
+    } finally {
+      setIsRegistering(false);
+    }
   };
 
   const scenesToDisplay: DisplayScene[] = isSandbox
@@ -174,53 +197,58 @@ export function SceneSelector({
 
   return (
     <div className="grid">
-      {!isSandbox && (
-        <section className="card">
+      {!isSandbox && canRegisterScenes && (
+        <section className="card" aria-labelledby="scene-register-title">
           <div className="card-head">
-            <h2>Registrar nueva escena (Demostración Staging)</h2>
+            <h2 id="scene-register-title">Registrar nueva escena</h2>
           </div>
           <div className="card-body">
             <p className="lake-meta">
-              Simulación de registro de insumo Sentinel-2 L2A (el endpoint POST
-              en Satellite está en desarrollo).
+              Registra una escena Sentinel-2 L2A del lago con su identificador y
+              fecha de captura.
             </p>
             {registrationSuccess && (
               <p className="card-note" role="status">{registrationSuccess}</p>
             )}
-            <form className="grid grid-2" onSubmit={handleSimulatedRegister}>
+            {registrationError && (
+              <p className="lake-meta" role="alert">{registrationError}</p>
+            )}
+            <form className="grid grid-2" onSubmit={(event) => void handleRegister(event)}>
               <div className="field">
-                <label htmlFor="sim-scene-id" className="label">
+                <label htmlFor="new-scene-id" className="label">
                   Identificador Sentinel-2 L2A
                 </label>
                 <input
-                  id="sim-scene-id"
+                  id="new-scene-id"
                   className="control"
                   type="text"
                   required
+                  maxLength={255}
                   placeholder="Ej: S2A_MSIL2A_20261028..."
                   value={newSceneId}
                   onChange={(event) => setNewSceneId(event.target.value)}
                 />
               </div>
               <div className="field">
-                <label htmlFor="sim-scene-date" className="label">
+                <label htmlFor="new-scene-date" className="label">
                   Fecha de Captura
                 </label>
                 <input
-                  id="sim-scene-date"
+                  id="new-scene-date"
                   className="control"
                   type="date"
                   required
+                  max={today}
                   value={newSceneDate}
                   onChange={(event) => setNewSceneDate(event.target.value)}
                 />
               </div>
               <button
                 type="submit"
-                disabled={isSimulatingPost}
+                disabled={isRegistering || newSceneId.trim() === ''}
                 className="btn btn-primary"
               >
-                {isSimulatingPost ? 'Registrando...' : 'Simular Registro'}
+                {isRegistering ? 'Registrando...' : 'Registrar escena'}
               </button>
             </form>
           </div>

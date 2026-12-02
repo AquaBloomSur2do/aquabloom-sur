@@ -41,3 +41,52 @@ def list_profiles() -> list[dict]:
         ORDER BY name, id
         """
     )
+
+
+def list_lake_activity(limit: int) -> list[dict]:
+    """Lagos activos ordenados por su último registro subido.
+
+    Un registro es una muestra de una de sus estaciones (`samples.collected_at`) o una
+    escena satelital del lago (`satellite.scenes.created_at`). Los lagos sin registros
+    van al final, por nombre.
+    """
+    return fetch_all(
+        """
+        WITH last_sample AS (
+            SELECT st.lake_id, max(sm.collected_at) AS last_at
+            FROM public.samples AS sm
+            JOIN public.stations AS st ON st.id = sm.station_id
+            GROUP BY st.lake_id
+        ),
+        last_scene AS (
+            SELECT sc.lake_id, max(sc.created_at) AS last_at
+            FROM satellite.scenes AS sc
+            GROUP BY sc.lake_id
+        ),
+        active_stations AS (
+            SELECT lake_id, count(*) AS total
+            FROM public.stations
+            WHERE status = 'active'
+            GROUP BY lake_id
+        )
+        SELECT l.id,
+               l.name,
+               l.region,
+               l.status,
+               COALESCE(ast.total, 0)::int AS active_stations_count,
+               GREATEST(ls.last_at, lsc.last_at) AS last_activity_at,
+               CASE
+                   WHEN ls.last_at IS NULL AND lsc.last_at IS NULL THEN NULL
+                   WHEN lsc.last_at IS NULL OR ls.last_at >= lsc.last_at THEN 'sample'
+                   ELSE 'scene'
+               END AS last_activity_source
+        FROM public.lakes AS l
+        LEFT JOIN last_sample AS ls ON ls.lake_id = l.id
+        LEFT JOIN last_scene AS lsc ON lsc.lake_id = l.id
+        LEFT JOIN active_stations AS ast ON ast.lake_id = l.id
+        WHERE l.status = 'active'
+        ORDER BY GREATEST(ls.last_at, lsc.last_at) DESC NULLS LAST, l.name, l.id
+        LIMIT %s
+        """,
+        (limit,),
+    )

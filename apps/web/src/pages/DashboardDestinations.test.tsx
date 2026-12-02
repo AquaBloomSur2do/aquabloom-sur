@@ -85,6 +85,55 @@ describe('Dashboard destinations', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
+  it('la cobertura muestra los lagos con el último registro subido', async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === 'dashboard/lake-activity?limit=5') {
+        return Promise.resolve([
+          {
+            id: 'lake-2',
+            name: 'Lago Reciente',
+            region: 'Los Ríos',
+            status: 'active',
+            active_stations_count: 1,
+            last_activity_at: '2026-11-30T15:00:00Z',
+            last_activity_source: 'sample',
+          },
+          {
+            id: 'lake-1',
+            name: 'Lago Sin Datos',
+            region: 'Los Lagos',
+            status: 'active',
+            active_stations_count: 0,
+            last_activity_at: null,
+            last_activity_source: null,
+          },
+        ]);
+      }
+      return new Promise(() => {});
+    });
+
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>,
+    );
+
+    const recent = await screen.findByRole('link', { name: /Lago Reciente/ });
+    expect(recent).toHaveAttribute('href', '/lakes/lake-2');
+    expect(recent).toHaveTextContent('1 estación activa');
+    expect(recent).toHaveTextContent(/Muestra · 30.*nov.*2026/i);
+    expect(screen.getByRole('link', { name: /Lago Sin Datos/ })).toHaveTextContent(
+      'Sin registros',
+    );
+    const coverage = screen.getAllByRole('link').filter((link) =>
+      link.classList.contains('coverage-row'),
+    );
+    expect(coverage.map((link) => link.getAttribute('href'))).toEqual([
+      '/lakes/lake-2',
+      '/lakes/lake-1',
+    ]);
+  });
+
   it('muestra el acceso al formulario de creación desde el catálogo', () => {
     render(
       <MemoryRouter>
@@ -100,7 +149,7 @@ describe('Dashboard destinations', () => {
 
   it('muestra estaciones activas junto al lago correspondiente', async () => {
     mockGet.mockImplementation((path: string) => {
-      if (path === 'lakes?status=active&limit=100') {
+      if (path === 'lakes?page=1&limit=100') {
         return Promise.resolve({
           items: [{ id: 'lake-1', name: 'Lago Uno', region: 'Los Ríos' }],
         });

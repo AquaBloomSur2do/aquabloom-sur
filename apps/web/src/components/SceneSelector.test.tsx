@@ -1,12 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiClient } from '../services/apiClient';
+import { ApiError, apiClient } from '../services/apiClient';
 import { SceneSelector } from './SceneSelector';
 
 vi.mock('../services/apiClient', async (importOriginal) => {
   const original = await importOriginal<typeof import('../services/apiClient')>();
-  return { ...original, apiClient: { ...original.apiClient, get: vi.fn() } };
+  return { ...original, apiClient: { ...original.apiClient, get: vi.fn(), post: vi.fn() } };
 });
 
 const scene = {
@@ -112,6 +112,80 @@ describe('SceneSelector', () => {
 
     await waitFor(() => {
       expect(screen.getByText('S2A_20260320')).toBeInTheDocument();
+    });
+  });
+
+  describe('registro de escenas', () => {
+    const page = (items: unknown[]) => ({ items, page: 1, page_size: 20, total: items.length });
+
+    const search = (desde: string, hasta: string) => {
+      fireEvent.change(screen.getByLabelText('Desde'), { target: { value: desde } });
+      fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: hasta } });
+      fireEvent.click(screen.getByRole('button', { name: 'Buscar escenas' }));
+    };
+
+    const register = (identifier: string, date: string) => {
+      fireEvent.change(screen.getByLabelText('Identificador Sentinel-2 L2A'), {
+        target: { value: identifier },
+      });
+      fireEvent.change(screen.getByLabelText('Fecha de Captura'), { target: { value: date } });
+      fireEvent.click(screen.getByRole('button', { name: 'Registrar escena' }));
+    };
+
+    it('no muestra el alta sin permiso de catálogo', () => {
+      render(<SceneSelector lakeId="lake-1" />);
+      expect(screen.queryByRole('heading', { name: 'Registrar nueva escena' })).not.toBeInTheDocument();
+    });
+
+    it('guarda la escena en la API y la muestra al estar dentro del rango buscado', async () => {
+      const created = { ...scene, id: 'scene-2', scene_identifier: 'S2B_20260325', acquisition_date: '2026-03-25' };
+      vi.mocked(apiClient.get)
+        .mockResolvedValueOnce(page([scene]))
+        .mockResolvedValueOnce(page([scene, created]));
+      vi.mocked(apiClient.post).mockResolvedValueOnce(created);
+
+      render(<SceneSelector lakeId="lake-1" canRegisterScenes />);
+      search('2026-03-01', '2026-03-31');
+      await screen.findByText('S2A_20260320');
+
+      register('S2B_20260325', '2026-03-25');
+
+      expect(await screen.findByText('S2B_20260325')).toBeInTheDocument();
+      expect(apiClient.post).toHaveBeenCalledWith('lakes/lake-1/scenes', {
+        scene_identifier: 'S2B_20260325',
+        acquisition_date: '2026-03-25',
+      });
+      expect(apiClient.get).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/Escena S2B_20260325 registrada. La lista se actualizó./)).toBeInTheDocument();
+    });
+
+    it('fuera del rango buscado avisa qué fechas usar y no recarga', async () => {
+      vi.mocked(apiClient.get).mockResolvedValueOnce(page([scene]));
+      vi.mocked(apiClient.post).mockResolvedValueOnce({});
+
+      render(<SceneSelector lakeId="lake-1" canRegisterScenes />);
+      search('2026-03-01', '2026-03-31');
+      await screen.findByText('S2A_20260320');
+
+      register('S2B_20260410', '2026-04-10');
+
+      expect(
+        await screen.findByText(/Búscala con un rango que incluya el 2026-04-10/),
+      ).toBeInTheDocument();
+      expect(apiClient.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('muestra el conflicto 409 de identificador duplicado', async () => {
+      vi.mocked(apiClient.post).mockRejectedValueOnce(
+        new ApiError({ message: 'Conflict', status: 409 }),
+      );
+
+      render(<SceneSelector lakeId="lake-1" canRegisterScenes />);
+      register('S2A_20260320', '2026-03-20');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'El lago ya tiene una escena con ese identificador.',
+      );
     });
   });
 });

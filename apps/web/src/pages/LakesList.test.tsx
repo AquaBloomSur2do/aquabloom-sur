@@ -2,7 +2,8 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAKES_PAGE_SIZE, LakesList } from './LakesList';
+import { LakesList } from './LakesList';
+import { LAKES_PAGE_SIZE } from '../services/lakesCatalog';
 import { apiClient } from '../services/apiClient';
 
 vi.mock('../services/apiClient', () => ({

@@ -862,3 +862,22 @@
   outline: 3px solid var(--teal, #087f78);
   outline-offset: 3px;
 }
+
+/* Acciones del 404: volver atrás (principal) e ir al dashboard (secundaria). */
+.access-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.access-error-action--ghost {
+  background: transparent;
+  color: #0e7490;
+  border: 1px solid #0e7490;
+}
+
+.access-error-action--ghost:hover {
+  background: rgba(14, 116, 144, 0.08);
+  color: #155e75;
+}

@@ -1608,6 +1608,67 @@
         "type": "object"
       },
       "JsonValue": {},
+      "LakeActivityItem": {
+        "properties": {
+          "active_stations_count": {
+            "title": "Active Stations Count",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity At"
+          },
+          "last_activity_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sample",
+                  "scene"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity Source"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "region",
+          "status",
+          "active_stations_count"
+        ],
+        "title": "LakeActivityItem",
+        "type": "object"
+      },
       "LakeCreate": {
         "properties": {
           "description": {
@@ -5523,7 +5584,7 @@
     "title": "AquaBloom Sur API",
     "version": "v1",
     "x-candidate-contract": {
-      "commit": "bad8d10",
+      "commit": "e2c2bf2",
       "compatibility_tests": [
         "apps/api/tests/test_candidate_openapi_contract.py",
         "apps/api/tests/test_openapi_contract_diff.py",
@@ -5587,6 +5648,60 @@
         "summary": "Test Permission Route",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/api/v1/dashboard/lake-activity": {
+      "get": {
+        "operationId": "dashboard_lake_activity_api_v1_dashboard_lake_activity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LakeActivityItem"
+                  },
+                  "title": "Response Dashboard Lake Activity Api V1 Dashboard Lake Activity Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dashboard Lake Activity",
+        "tags": [
+          "Dashboard"
         ]
       }
     },
