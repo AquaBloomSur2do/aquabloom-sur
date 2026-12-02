@@ -7,8 +7,7 @@ Este repositorio es un monorepo: el frontend (`apps/web`) y la API (`apps/api`) 
 Para comandos de operación, variables de entorno, consulta de fallos y
 recuperación básica, consulta la [guía de operación mínima](docs/operacion-minima.md).
 Las reglas para trabajar sobre la base de datos están en
-[`CONTEXTO_MIGRACION_POSTGRES.md`](CONTEXTO_MIGRACION_POSTGRES.md), y el recorrido de un dato
-de punta a punta, en [`ANALISIS_FINAL.md`](ANALISIS_FINAL.md).
+[`CONTEXTO_MIGRACION_POSTGRES.md`](CONTEXTO_MIGRACION_POSTGRES.md).
 
 ## Stack Tecnológico
 
