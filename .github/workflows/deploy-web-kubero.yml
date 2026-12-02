@@ -1,0 +1,149 @@
+name: Deploy Web to Kubero
+
+# Construye la SPA (Vite) servida por Nginx, la publica en ghcr.io y pide a
+# Kubero UCT que redespliegue la app. Solo corre en `main`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - ".github/workflows/deploy-web-kubero.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web-kubero
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: aquabloom-sur-web
+
+jobs:
+  build:
+    name: Build y push a ghcr.io
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Metadatos y variables de build
+        id: meta
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+        run: |
+          if [ -z "${VITE_API_URL}" ]; then
+            echo "::error::Define la variable de repositorio VITE_API_URL (URL pública de la API con /api/v1)."
+            exit 1
+          fi
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Login a GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build y push
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/web
+          file: apps/web/Dockerfile
+          target: production
+          push: true
+          # Valores PÚBLICOS (se incrustan en el bundle): van como Variables, no Secrets.
+          build-args: |
+            VITE_API_URL=${{ vars.VITE_API_URL }}
+            GIT_SHA=${{ steps.meta.outputs.short_sha }}
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/${{ env.IMAGE_NAME }}:latest
+            ghcr.io/${{ steps.meta.outputs.owner }}/${{ env.IMAGE_NAME }}:sha-${{ steps.meta.outputs.short_sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  deploy:
+    name: Redesplegar en Kubero
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reiniciar la app en Kubero
+        shell: bash
+        env:
+          KUBERO_TOKEN: ${{ secrets.KUBERO_TOKEN }}
+          KUBERO_PIPELINE: ${{ vars.KUBERO_PIPELINE }}
+          KUBERO_APP: ${{ vars.KUBERO_WEB_APP }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${KUBERO_TOKEN}" ] || missing+=("secret KUBERO_TOKEN")
+          [ -n "${KUBERO_PIPELINE}" ] || missing+=("variable KUBERO_PIPELINE")
+          [ -n "${KUBERO_APP}" ] || missing+=("variable KUBERO_WEB_APP")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            for item in "${missing[@]}"; do
+              echo "::error::Falta ${item} (Settings → Secrets and variables → Actions). La imagen se publicó en ghcr.io, pero Kubero NO se redesplegó."
+            done
+            exit 1
+          fi
+          for value in "${KUBERO_PIPELINE}" "${KUBERO_APP}"; do
+            if ! [[ "${value}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+              echo "::error::Nombre de pipeline/app inválido: ${value}"
+              exit 1
+            fi
+          done
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 -X GET \
+            "https://kubero.inf.uct.cl/api/apps/${KUBERO_PIPELINE}/production/${KUBERO_APP}/restart" \
+            -H "Authorization: Bearer ${KUBERO_TOKEN}")
+          echo "Web: ${code}"
+          case "${code}" in
+            200) ;;
+            401) echo "::error::401: KUBERO_TOKEN inválido, vencido o revocado."; exit 1 ;;
+            403) echo "::error::403: el dueño del token no tiene acceso al equipo del pipeline."; exit 1 ;;
+            404) echo "::error::404: revisa KUBERO_PIPELINE='${KUBERO_PIPELINE}' y KUBERO_WEB_APP='${KUBERO_APP}'."; exit 1 ;;
+            *) echo "::error::Kubero respondió ${code}."; exit 1 ;;
+          esac
+
+      - name: Verificar la web en producción
+        shell: bash
+        env:
+          WEB_PUBLIC_URL: ${{ vars.KUBERO_WEB_PUBLIC_URL }}
+          EXPECTED: ${{ needs.build.outputs.short_sha }}
+        run: |
+          set -uo pipefail
+          if [ -z "${WEB_PUBLIC_URL}" ]; then
+            echo "::notice::KUBERO_WEB_PUBLIC_URL no definida: se omite la verificación posterior."
+            exit 0
+          fi
+          base="${WEB_PUBLIC_URL%/}"
+          for attempt in $(seq 1 30); do
+            # /version.txt lo escribe el build: confirma que corre la imagen NUEVA (no basta /healthz).
+            deployed=$(curl -fsS --max-time 10 "${base}/version.txt" 2>/dev/null | tr -d '[:space:]' || true)
+            if [ "${deployed}" = "${EXPECTED}" ]; then
+              code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "${base}/healthz" || true)
+              echo "Web en producción con commit ${deployed}; /healthz -> ${code}."
+              if [ "${code}" != "200" ]; then
+                echo "::error::/healthz respondió ${code}."
+                exit 1
+              fi
+              exit 0
+            fi
+            echo "Intento ${attempt}/30: commit desplegado='${deployed:-sin respuesta}', esperado='${EXPECTED}'."
+            sleep 10
+          done
+          echo "::error::La web no reportó el commit ${EXPECTED} en /version.txt en 5 minutos. Revisa Registros y Eventos en Kubero (y que el paquete de ghcr.io sea público)."
+          exit 1

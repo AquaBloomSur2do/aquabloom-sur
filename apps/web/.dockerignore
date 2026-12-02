@@ -1,9 +1,15 @@
+# Contexto de build de apps/web: solo código fuente y lockfile.
 node_modules
+dist
+build
+coverage
+playwright-report
+test-results
 npm-debug.log
 yarn-error.log
 pnpm-debug.log
-dist
-build
 .env
 .env.*
 .git
+Dockerfile
+.dockerignore
