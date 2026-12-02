@@ -6,6 +6,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
+import { ApiError } from '../../services/apiClient';
 import {
   ACQUISITION_WRITER_ROLES,
   copernicusApi,
@@ -182,8 +183,10 @@ export function SatelliteEstimatesPanel({
       setSubmitError(
         describeCopernicusError(error, 'No se pudo solicitar la descarga.')
       );
-      // La clave de solicitud se renueva para el próximo intento.
-      await refresh({ withStatus: true });
+      // Si falló la red, el trabajo pudo crearse igual: se conserva la misma clave
+      // para que el reintento sea idempotente. Con una respuesta de la API, se renueva.
+      const networkFailure = error instanceof ApiError && error.isNetworkError;
+      await refresh({ withStatus: !networkFailure });
     } finally {
       if (mountedRef.current) setIsSubmitting(false);
     }

@@ -193,4 +193,38 @@ describe('SatelliteEstimatesPanel', () => {
     );
     expect(api.acquisitionStatus).toHaveBeenCalledTimes(2);
   });
+
+  it('tras un error de red reintenta con la misma clave de solicitud', async () => {
+    const user = userEvent.setup();
+    api.acquisitionStatus.mockResolvedValue(status({ request_key: 'key-1' }));
+    api.createJob
+      .mockRejectedValueOnce(
+        new ApiError({
+          message: 'Error de red',
+          status: 0,
+          isNetworkError: true,
+        })
+      )
+      .mockResolvedValueOnce(job());
+
+    render(<SatelliteEstimatesPanel lakeId="lake-1" role="investigador" />);
+    const submit = await screen.findByRole('button', {
+      name: 'Solicitar estimaciones',
+    });
+    api.acquisitionStatus.mockResolvedValue(status({ request_key: 'key-2' }));
+
+    await user.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Error de red');
+    expect(api.acquisitionStatus).toHaveBeenCalledTimes(1);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Solicitar estimaciones' })
+    );
+    expect(api.createJob).toHaveBeenLastCalledWith(
+      'lake-1',
+      '2026-11-26',
+      '2026-12-02',
+      'key-1'
+    );
+  });
 });

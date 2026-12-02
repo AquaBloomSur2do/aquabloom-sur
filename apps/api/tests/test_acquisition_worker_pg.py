@@ -106,9 +106,7 @@ def lake_jobs(pg_pool: None) -> Iterator[list[str]]:
 
 
 def _scene(days_ago: int = 1) -> Scene:
-    acquired = datetime.now(UTC).replace(microsecond=0) - timedelta(
-        days=days_ago
-    )
+    acquired = datetime.now(UTC).replace(microsecond=0) - timedelta(days=days_ago)
     stamp = acquired.strftime("%Y%m%dT%H%M%S")
     return Scene(f"S2B_MSIL2A_{stamp}_N0511_R053_T18HYG_{stamp}", acquired, 5.0)
 
